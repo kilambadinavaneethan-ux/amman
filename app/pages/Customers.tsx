@@ -50,6 +50,7 @@ export default function Customers() {
   const { theme } = useTheme();
   const { colors, spacing, radius, shadows } = theme;
   const {
+    insets,
     scrollBottomPadding,
     compactBadgeTextProps,
     currencyKpiTextProps,
@@ -1696,8 +1697,8 @@ setContactsVisible(true);
         onRequestClose={() => setIsDueModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsDueModalOpen(false)} />
           <View style={styles.modalContent}>
@@ -1708,7 +1709,7 @@ setContactsVisible(true);
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {selectedCustomer && (
                 <View style={styles.modalCustomerBadge}>
                   <Text style={styles.modalCustomerBadgeText}>Client: {(selectedCustomer as any).name}</Text>
@@ -1781,8 +1782,8 @@ setContactsVisible(true);
         onRequestClose={() => setIsPayModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsPayModalOpen(false)} />
           <View style={styles.modalContent}>
@@ -1793,7 +1794,7 @@ setContactsVisible(true);
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {selectedCustomer && (
                 <View style={styles.modalCustomerBadge}>
                   <Text style={styles.modalCustomerBadgeText}>Client: {(selectedCustomer as any).name}</Text>
@@ -2039,8 +2040,8 @@ setContactsVisible(true);
         onRequestClose={() => setIsRefundModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsRefundModalOpen(false)} />
           <View style={[styles.modalContent, { maxHeight: "90%" }]}>
@@ -2061,7 +2062,7 @@ setContactsVisible(true);
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {selectedCustomer && (() => {
                 const balNum = Number(
                   (selectedCustomer as any).totalPending !== undefined
@@ -2327,8 +2328,8 @@ setContactsVisible(true);
         onRequestClose={() => setIsSummaryModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsSummaryModalOpen(false)} />
           <View style={[styles.modalContent, { width: "92%", maxWidth: 480, maxHeight: "88%", padding: 16 }]}>
@@ -2350,7 +2351,6 @@ setContactsVisible(true);
 
             <ScrollView
               showsVerticalScrollIndicator={false}
-              style={{ flex: 1 }}
               contentContainerStyle={{ paddingBottom: 16 }}
               keyboardShouldPersistTaps="handled"
             >
@@ -3444,7 +3444,6 @@ const getStyles = (theme: any) => {
     width: "92%",
     maxWidth: 480,
     maxHeight: "88%",
-    minHeight: 260,
     backgroundColor: colors.bg.card,
     borderRadius: 20,
     padding: 20,

@@ -4,7 +4,6 @@ import {
   Animated,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -288,7 +287,7 @@ export function TransactionShareBottomSheet({
 
         {/* Bottom Sheet Animated Panel */}
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior="padding"
           style={{ width: '100%', alignItems: 'center' }}
         >
           <Animated.View

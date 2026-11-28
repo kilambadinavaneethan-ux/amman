@@ -1,53 +1,52 @@
-import React, { useState, useMemo, useContext, useEffect, useCallback } from 'react';
+import { MaterialIcons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Pressable,
-  TextInput,
-  Modal,
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
+  Pressable,
   Share as RNShare,
-  Platform,
-  Switch,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View
 } from 'react-native';
-import Animated, { FadeInDown, FadeInRight } from 'react-native-reanimated';
-import { useRouter } from 'expo-router';
-import { MaterialIcons } from '@expo/vector-icons';
-import { useTheme } from '../context/ThemeContext';
-import { useResponsive } from '../../utils/responsive';
-import { OrderContext } from '../context/OrderContext';
-import { CustomerContext } from '../context/CustomerContext';
-import { ItemContext } from '../context/ItemContext';
-import { DeliveryPartnerContext } from '../context/DeliveryPartnerContext';
-import { UserContext } from '../context/UserContext';
-import ProtectedRoute from '../components/ProtectedRoute';
-import BackButton from '../components/BackButton';
+import { TransactionShareBottomSheet } from '../../src/components/sharing/TransactionShareBottomSheet';
 import {
-  ReportPeriod,
-  SalesReportFilter,
-  SalesReportConfig,
-  DEFAULT_SALES_REPORT_CONFIG,
+  attachUnavailableOrdersToTrends,
   computeSalesReportData,
-  exportSalesReportPdf,
+  computeUnavailableOrdersForReport,
+  computeUnavailableProductMap,
+  DEFAULT_SALES_REPORT_CONFIG,
   exportSalesReportCsv,
-  printSalesReport,
-  formatSalesReportWhatsApp,
-  loadSalesReportConfig,
-  saveSalesReportConfig,
+  exportSalesReportPdf,
   formatCurrency,
   formatCurrencyCompact,
   formatDate,
-  formatDateShort,
-  TrendPoint,
+  formatSalesReportWhatsApp,
   ItemSalesSummary,
+  loadSalesReportConfig,
+  printSalesReport,
+  ReportPeriod,
+  SalesReportConfig,
+  SalesReportFilter,
+  saveSalesReportConfig,
+  TrendPoint
 } from '../../src/services/sharing/salesReportService';
-import { adaptToTransactionData } from '../../src/utils/transactionAdapter';
-import { TransactionShareBottomSheet } from '../../src/components/sharing/TransactionShareBottomSheet';
 import { TransactionData } from '../../src/types/sharing';
+import { adaptToTransactionData } from '../../src/utils/transactionAdapter';
+import { useResponsive } from '../../utils/responsive';
+import BackButton from '../components/BackButton';
+import ProtectedRoute from '../components/ProtectedRoute';
+import { CustomerContext } from '../context/CustomerContext';
+import { DeliveryPartnerContext } from '../context/DeliveryPartnerContext';
+import { ItemContext } from '../context/ItemContext';
+import { OrderContext } from '../context/OrderContext';
+import { useTheme } from '../context/ThemeContext';
+import { UserContext } from '../context/UserContext';
 
 const PERIOD_OPTIONS: { id: ReportPeriod; label: string; icon: keyof typeof MaterialIcons.glyphMap }[] = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -68,6 +67,7 @@ const TAB_OPTIONS = [
   { id: 'items', label: 'Products', icon: 'inventory-2' },
   { id: 'logistics', label: 'Logistics', icon: 'local-shipping' },
   { id: 'orders', label: 'Invoices', icon: 'receipt-long' },
+  { id: 'unavailable', label: 'Unavailable', icon: 'event-busy' },
 ];
 
 type TrendGranularity = 'day' | 'month' | 'quarter' | 'year';
@@ -82,12 +82,12 @@ const GRANULARITY_OPTIONS: { id: TrendGranularity; label: string; icon: keyof ty
 export default function SalesReportScreen() {
   const { theme } = useTheme();
   const { colors, spacing, radius, shadows } = theme;
-  const { kavBehavior } = useResponsive();
+  const { insets, kavBehavior } = useResponsive();
   const styles = useMemo(() => getStyles(theme), [theme]);
   const router = useRouter();
 
   // Contexts
-  const { orders = [], loading: loadingOrders } = (useContext(OrderContext) as any) || {};
+  const { orders = [], unavailableOrders = [], loading: loadingOrders } = (useContext(OrderContext) as any) || {};
   const { customers = [] } = (useContext(CustomerContext) as any) || {};
   const { items = [] } = (useContext(ItemContext) as any) || {};
   const { partners = [] } = (useContext(DeliveryPartnerContext) as any) || {};
@@ -161,20 +161,31 @@ export default function SalesReportScreen() {
     return computeSalesReportData(orders, customers, items, partners, filter);
   }, [orders, customers, items, partners, filter]);
 
-  // Active trend series based on granularity (Day / Month / Quarter / Year)
+  // Compute Unavailable to Deliver Orders separately (never included in sales metrics)
+  const reportUnavailableOrders = useMemo(() => {
+    return computeUnavailableOrdersForReport(unavailableOrders, filter);
+  }, [unavailableOrders, filter]);
+
+  // Active trend series based on granularity (Day / Month / Quarter / Year) with unavailable orders attached separately
   const currentTrends = useMemo(() => {
+    let baseTrends: TrendPoint[] = [];
     switch (trendGranularity) {
       case 'month':
-        return reportData.monthlyTrends || [];
+        baseTrends = reportData.monthlyTrends || [];
+        break;
       case 'quarter':
-        return reportData.quarterlyTrends || [];
+        baseTrends = reportData.quarterlyTrends || [];
+        break;
       case 'year':
-        return reportData.yearlyTrends || [];
+        baseTrends = reportData.yearlyTrends || [];
+        break;
       case 'day':
       default:
-        return reportData.dailyTrends || [];
+        baseTrends = reportData.dailyTrends || [];
+        break;
     }
-  }, [reportData, trendGranularity]);
+    return attachUnavailableOrdersToTrends(baseTrends, reportUnavailableOrders, trendGranularity);
+  }, [reportData, reportUnavailableOrders, trendGranularity]);
 
   const companyData = useMemo(() => {
     return {
@@ -330,7 +341,7 @@ export default function SalesReportScreen() {
   const handleExportPdf = async () => {
     setExportingPdf(true);
     try {
-      await exportSalesReportPdf(reportData, companyData, config);
+      await exportSalesReportPdf(reportData, companyData, config, reportUnavailableOrders);
     } catch (e: any) {
       Alert.alert('Export Error', e?.message || 'Failed to export PDF');
     } finally {
@@ -342,7 +353,7 @@ export default function SalesReportScreen() {
   const handleExportCsv = async () => {
     setExportingCsv(true);
     try {
-      await exportSalesReportCsv(reportData, companyData);
+      await exportSalesReportCsv(reportData, companyData, reportUnavailableOrders);
     } catch (e: any) {
       Alert.alert('CSV Error', e?.message || 'Failed to export CSV');
     } finally {
@@ -353,7 +364,7 @@ export default function SalesReportScreen() {
   // Handle Direct Print
   const handlePrint = async () => {
     try {
-      await printSalesReport(reportData, companyData, config);
+      await printSalesReport(reportData, companyData, config, reportUnavailableOrders);
     } catch (e: any) {
       Alert.alert('Print Error', e?.message || 'Failed to print');
     }
@@ -362,7 +373,7 @@ export default function SalesReportScreen() {
   // Handle Share WhatsApp
   const handleShareWhatsApp = async () => {
     try {
-      const text = formatSalesReportWhatsApp(reportData, companyData, config);
+      const text = formatSalesReportWhatsApp(reportData, companyData, config, reportUnavailableOrders);
       await RNShare.share({
         message: text,
         title: `Sales Report (${reportData.formattedDateRange})`,
@@ -470,6 +481,27 @@ export default function SalesReportScreen() {
       topProduct,
     };
   }, [productsSummaryMode, selectedTimelineTrend, reportData.itemSummaries]);
+
+  const modalUnavailableOrders = useMemo(() => {
+    const list =
+      productsSummaryMode === 'timeline_point' && selectedTimelineTrend
+        ? selectedTimelineTrend.unavailableOrders || []
+        : reportUnavailableOrders;
+
+    if (!productSummarySearch.trim()) return list;
+    const q = productSummarySearch.toLowerCase();
+    return list.filter(
+      (u) =>
+        u.customerName.toLowerCase().includes(q) ||
+        u.reason.toLowerCase().includes(q) ||
+        (u.itemName || '').toLowerCase().includes(q) ||
+        u.items.some((itm: any) => (itm.itemName || itm.name || '').toLowerCase().includes(q))
+    );
+  }, [productsSummaryMode, selectedTimelineTrend, reportUnavailableOrders, productSummarySearch]);
+
+  const modalUnavailableByProduct = useMemo(() => {
+    return computeUnavailableProductMap(modalUnavailableOrders);
+  }, [modalUnavailableOrders]);
 
   return (
     <ProtectedRoute>
@@ -719,7 +751,9 @@ export default function SalesReportScreen() {
                       color={isTabActive ? colors.accent.primary : colors.text.secondary}
                     />
                     <Text style={[styles.tabNavText, isTabActive && styles.tabNavTextActive]}>
-                      {tab.label}
+                      {tab.id === 'unavailable' && reportUnavailableOrders.length > 0
+                        ? `${tab.label} (${reportUnavailableOrders.length})`
+                        : tab.label}
                     </Text>
                   </Pressable>
                 );
@@ -788,8 +822,23 @@ export default function SalesReportScreen() {
                 ) : (
                   <View style={styles.trendList}>
                     {currentTrends.map((trend) => {
-                      const maxDaily = Math.max(...currentTrends.map((t) => t.salesAmount || 1));
-                      const barPercent = Math.min(100, Math.max(6, Math.round((trend.salesAmount / maxDaily) * 100)));
+                      const maxDaily = Math.max(
+                        1,
+                        ...currentTrends.map((t) => Math.max(t.salesAmount || 0, t.unavailableAmount || 0))
+                      );
+                      const barPercent =
+                        trend.salesAmount > 0
+                          ? Math.min(100, Math.max(6, Math.round((trend.salesAmount / maxDaily) * 100)))
+                          : 0;
+                      const unavailCount = trend.unavailableCount || 0;
+                      const unavailAmt = trend.unavailableAmount || 0;
+                      const unavailPercent =
+                        unavailCount > 0
+                          ? unavailAmt > 0
+                            ? Math.min(100, Math.max(12, Math.round((unavailAmt / maxDaily) * 100)))
+                            : Math.min(100, Math.max(18, unavailCount * 22))
+                          : 0;
+
                       return (
                         <Pressable
                           key={trend.key || trend.dateKey}
@@ -806,29 +855,48 @@ export default function SalesReportScreen() {
                               </Text>
                             ) : null}
                           </View>
-                          <View style={styles.trendBarContainer}>
-                            <View
-                              style={[
-                                styles.trendBarFill,
-                                {
-                                  width: `${barPercent}%`,
-                                  backgroundColor:
-                                    trendGranularity === 'year'
-                                      ? colors.accent.info
-                                      : trendGranularity === 'quarter'
-                                      ? '#8B5CF6'
-                                      : trendGranularity === 'month'
-                                      ? colors.accent.success
-                                      : colors.accent.primary,
-                                },
-                              ]}
-                            />
+                          <View style={styles.trendBarsColumn}>
+                            <View style={styles.trendBarContainer}>
+                              {barPercent > 0 && (
+                                <View
+                                  style={[
+                                    styles.trendBarFill,
+                                    {
+                                      width: `${barPercent}%`,
+                                      backgroundColor:
+                                        trendGranularity === 'year'
+                                          ? colors.accent.info
+                                          : trendGranularity === 'quarter'
+                                            ? '#8B5CF6'
+                                            : trendGranularity === 'month'
+                                              ? colors.accent.success
+                                              : colors.accent.primary,
+                                    },
+                                  ]}
+                                />
+                              )}
+                            </View>
+                            {unavailCount > 0 && (
+                              <View style={styles.trendUnavailableBarContainer}>
+                                <View
+                                  style={[
+                                    styles.trendUnavailableBarFill,
+                                    { width: `${unavailPercent}%` },
+                                  ]}
+                                />
+                              </View>
+                            )}
                           </View>
                           <View style={styles.trendMeta}>
                             <Text style={styles.trendAmount}>{formatCurrency(trend.salesAmount)}</Text>
                             <Text style={styles.trendOrdersCount}>
                               {trend.ordersCount} ord{trend.unitsCount ? ` • ${trend.unitsCount}u` : ''}
                             </Text>
+                            {unavailCount > 0 && (
+                              <Text style={styles.trendUnavailText} numberOfLines={1}>
+                                {unavailCount} unavail{unavailAmt > 0 ? ` • ${formatCurrencyCompact(unavailAmt)}` : ''}
+                              </Text>
+                            )}
                           </View>
                           <MaterialIcons name="chevron-right" size={16} color={colors.text.muted} />
                         </Pressable>
@@ -1070,10 +1138,10 @@ export default function SalesReportScreen() {
                                   o._computedStatus === 'completed'
                                     ? '#DCFCE7'
                                     : o._computedStatus === 'partial'
-                                    ? '#FEF3C7'
-                                    : o._computedStatus === 'cancelled'
-                                    ? '#F1F5F9'
-                                    : '#FEE2E2',
+                                      ? '#FEF3C7'
+                                      : o._computedStatus === 'cancelled'
+                                        ? '#F1F5F9'
+                                        : '#FEE2E2',
                               },
                             ]}
                           >
@@ -1085,10 +1153,10 @@ export default function SalesReportScreen() {
                                     o._computedStatus === 'completed'
                                       ? '#166534'
                                       : o._computedStatus === 'partial'
-                                      ? '#92400E'
-                                      : o._computedStatus === 'cancelled'
-                                      ? '#475569'
-                                      : '#991B1B',
+                                        ? '#92400E'
+                                        : o._computedStatus === 'cancelled'
+                                          ? '#475569'
+                                          : '#991B1B',
                                 },
                               ]}
                             >
@@ -1135,12 +1203,106 @@ export default function SalesReportScreen() {
             </View>
           )}
 
+          {/* Tab Content 6: Unavailable to Deliver Orders (Separate from Sales) */}
+          {activeTab === 'unavailable' && (
+            <View style={styles.tabContent}>
+              <View style={[styles.sectionCard, { borderColor: '#F59E0B45' }]}>
+                <View style={styles.sectionHeader}>
+                  <View style={styles.sectionTitleWrap}>
+                    <MaterialIcons name="event-busy" size={18} color="#D97706" />
+                    <Text style={styles.sectionTitle}>
+                      Unavailable to Deliver Orders ({reportUnavailableOrders.length})
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={{ fontSize: 11.5, color: colors.text.muted, marginBottom: 12 }}>
+                  Orders marked as unavailable to deliver. These records are excluded from sales totals, stock deductions, and customer balances.
+                </Text>
+
+                {reportUnavailableOrders.length === 0 ? (
+                  <View style={styles.emptyWrap}>
+                    <MaterialIcons name="event-available" size={32} color={colors.text.muted} />
+                    <Text style={styles.emptyText}>No unavailable-to-deliver orders found for this filter.</Text>
+                  </View>
+                ) : (
+                  reportUnavailableOrders.map((u) => {
+                    const itemsText =
+                      u.items.length > 0
+                        ? u.items.map((it: any) => `${it.itemName || it.name} (x${it.quantity || it.qty || 1})`).join(', ')
+                        : u.itemName
+                          ? `${u.itemName}${u.quantity ? ` (x${u.quantity})` : ''}`
+                          : '';
+
+                    return (
+                      <View
+                        key={u.id}
+                        style={[
+                          styles.orderCard,
+                          { borderColor: '#F59E0B40' },
+                        ]}
+                      >
+                        <View style={styles.orderCardHeader}>
+                          <View style={{ flex: 1, marginRight: 8 }}>
+                            <Text style={styles.orderCustomer}>{u.customerName}</Text>
+                            <Text style={styles.orderDate}>
+                              {formatDate(u._orderDate)}
+                              {u.customerPhone ? ` • ${u.customerPhone}` : ''}
+                            </Text>
+                          </View>
+                          <View style={[styles.statusTag, { backgroundColor: '#FEF3C7' }]}>
+                            <Text style={[styles.statusTagText, { color: '#B45309' }]}>
+                              UNAVAILABLE
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View
+                          style={{
+                            backgroundColor: theme.isDark ? '#78350F25' : '#FFFBEB',
+                            borderRadius: radius.sm,
+                            padding: 8,
+                            borderLeftWidth: 3,
+                            borderLeftColor: '#D97706',
+                            marginTop: 4,
+                            marginBottom: itemsText || u.total > 0 ? 8 : 0,
+                          }}
+                        >
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: '#B45309', textTransform: 'uppercase', marginBottom: 2 }}>
+                            Reason
+                          </Text>
+                          <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.text.primary }}>
+                            {u.reason}
+                          </Text>
+                        </View>
+
+                        {(itemsText || u.total > 0) && (
+                          <View style={styles.orderFooterRow}>
+                            <Text style={[styles.orderItemsSummary, { flex: 1, marginBottom: 0, marginRight: 8 }]} numberOfLines={2}>
+                              {itemsText || 'Order Details'}
+                            </Text>
+                            {u.total > 0 && (
+                              <View style={{ alignItems: 'flex-end' }}>
+                                <Text style={styles.orderTotalLabel}>Est. Value</Text>
+                                <Text style={styles.orderTotalVal}>{formatCurrency(u.total)}</Text>
+                              </View>
+                            )}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            </View>
+          )}
+
           <View style={{ height: 40 }} />
         </ScrollView>
 
         {/* Custom Date Range Modal */}
         <Modal visible={customModalVisible} transparent animationType="fade" onRequestClose={() => setCustomModalVisible(false)}>
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={styles.modalContent}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Custom Date Range</Text>
@@ -1148,76 +1310,78 @@ export default function SalesReportScreen() {
                   <MaterialIcons name="close" size={20} color={colors.text.muted} />
                 </Pressable>
               </View>
+              <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
 
-              <Text style={styles.inputLabel}>Start Date (YYYY-MM-DD)</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="2026-02-01"
-                placeholderTextColor={colors.text.muted}
-                value={customStartInput}
-                onChangeText={setCustomStartInput}
-              />
+                <Text style={styles.inputLabel}>Start Date (YYYY-MM-DD)</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="2026-02-01"
+                  placeholderTextColor={colors.text.muted}
+                  value={customStartInput}
+                  onChangeText={setCustomStartInput}
+                />
 
-              <Text style={styles.inputLabel}>End Date (YYYY-MM-DD)</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="2026-02-28"
-                placeholderTextColor={colors.text.muted}
-                value={customEndInput}
-                onChangeText={setCustomEndInput}
-              />
+                <Text style={styles.inputLabel}>End Date (YYYY-MM-DD)</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="2026-02-28"
+                  placeholderTextColor={colors.text.muted}
+                  value={customEndInput}
+                  onChangeText={setCustomEndInput}
+                />
 
-              {/* Quick Presets */}
-              <Text style={[styles.inputLabel, { marginTop: 12 }]}>Quick Date Presets</Text>
-              <View style={styles.presetButtonsRow}>
-                <Pressable
-                  style={styles.presetBtn}
-                  onPress={() => {
-                    const end = new Date();
-                    const start = new Date();
-                    start.setDate(start.getDate() - 7);
-                    setCustomStartInput(start.toISOString().split('T')[0]);
-                    setCustomEndInput(end.toISOString().split('T')[0]);
-                  }}
-                >
-                  <Text style={styles.presetBtnText}>Last 7d</Text>
+                {/* Quick Presets */}
+                <Text style={[styles.inputLabel, { marginTop: 12 }]}>Quick Date Presets</Text>
+                <View style={styles.presetButtonsRow}>
+                  <Pressable
+                    style={styles.presetBtn}
+                    onPress={() => {
+                      const end = new Date();
+                      const start = new Date();
+                      start.setDate(start.getDate() - 7);
+                      setCustomStartInput(start.toISOString().split('T')[0]);
+                      setCustomEndInput(end.toISOString().split('T')[0]);
+                    }}
+                  >
+                    <Text style={styles.presetBtnText}>Last 7d</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.presetBtn}
+                    onPress={() => {
+                      const end = new Date();
+                      const start = new Date();
+                      start.setDate(start.getDate() - 30);
+                      setCustomStartInput(start.toISOString().split('T')[0]);
+                      setCustomEndInput(end.toISOString().split('T')[0]);
+                    }}
+                  >
+                    <Text style={styles.presetBtnText}>Last 30d</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.presetBtn}
+                    onPress={() => {
+                      const end = new Date();
+                      const start = new Date();
+                      start.setDate(start.getDate() - 90);
+                      setCustomStartInput(start.toISOString().split('T')[0]);
+                      setCustomEndInput(end.toISOString().split('T')[0]);
+                    }}
+                  >
+                    <Text style={styles.presetBtnText}>Last 90d</Text>
+                  </Pressable>
+                </View>
+
+                <Pressable style={styles.modalPrimaryBtn} onPress={handleApplyCustomDates}>
+                  <Text style={styles.modalPrimaryBtnText}>Apply Filter</Text>
                 </Pressable>
-                <Pressable
-                  style={styles.presetBtn}
-                  onPress={() => {
-                    const end = new Date();
-                    const start = new Date();
-                    start.setDate(start.getDate() - 30);
-                    setCustomStartInput(start.toISOString().split('T')[0]);
-                    setCustomEndInput(end.toISOString().split('T')[0]);
-                  }}
-                >
-                  <Text style={styles.presetBtnText}>Last 30d</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.presetBtn}
-                  onPress={() => {
-                    const end = new Date();
-                    const start = new Date();
-                    start.setDate(start.getDate() - 90);
-                    setCustomStartInput(start.toISOString().split('T')[0]);
-                    setCustomEndInput(end.toISOString().split('T')[0]);
-                  }}
-                >
-                  <Text style={styles.presetBtnText}>Last 90d</Text>
-                </Pressable>
-              </View>
-
-              <Pressable style={styles.modalPrimaryBtn} onPress={handleApplyCustomDates}>
-                <Text style={styles.modalPrimaryBtnText}>Apply Filter</Text>
-              </Pressable>
+              </ScrollView>
             </View>
           </KeyboardAvoidingView>
         </Modal>
 
         {/* Set Target Modal */}
         <Modal visible={targetModalVisible} transparent animationType="fade" onRequestClose={() => setTargetModalVisible(false)}>
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={styles.modalContent}>
               <View style={styles.modalHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -1228,69 +1392,71 @@ export default function SalesReportScreen() {
                   <MaterialIcons name="close" size={20} color={colors.text.muted} />
                 </Pressable>
               </View>
+              <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
 
-              <Text style={styles.modalDesc}>
-                Set your baseline monthly sales revenue target. Your daily pacing, milestone progress bars, and required run-rates will update automatically across all period views.
-              </Text>
+                <Text style={styles.modalDesc}>
+                  Set your baseline monthly sales revenue target. Your daily pacing, milestone progress bars, and required run-rates will update automatically across all period views.
+                </Text>
 
-              <Text style={styles.inputLabel}>Monthly Target Goal (₹)</Text>
-              <TextInput
-                style={styles.modalInput}
-                keyboardType="numeric"
-                placeholder="500000"
-                placeholderTextColor={colors.text.muted}
-                value={targetInput}
-                onChangeText={setTargetInput}
-              />
+                <Text style={styles.inputLabel}>Monthly Target Goal (₹)</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  keyboardType="numeric"
+                  placeholder="500000"
+                  placeholderTextColor={colors.text.muted}
+                  value={targetInput}
+                  onChangeText={setTargetInput}
+                />
 
-              {/* Formatted Preview Badge */}
-              {parseFloat(targetInput) > 0 && !isNaN(parseFloat(targetInput)) ? (
-                <View style={styles.targetPreviewBadge}>
-                  <MaterialIcons name="check-circle" size={14} color={colors.accent.success} />
-                  <Text style={styles.targetPreviewText}>
-                    Monthly Goal: <Text style={{ fontWeight: '800' }}>{formatCurrency(parseFloat(targetInput))}</Text> ({formatCurrencyCompact(parseFloat(targetInput))})
-                  </Text>
+                {/* Formatted Preview Badge */}
+                {parseFloat(targetInput) > 0 && !isNaN(parseFloat(targetInput)) ? (
+                  <View style={styles.targetPreviewBadge}>
+                    <MaterialIcons name="check-circle" size={14} color={colors.accent.success} />
+                    <Text style={styles.targetPreviewText}>
+                      Monthly Goal: <Text style={{ fontWeight: '800' }}>{formatCurrency(parseFloat(targetInput))}</Text> ({formatCurrencyCompact(parseFloat(targetInput))})
+                    </Text>
+                  </View>
+                ) : null}
+
+                {/* Quick Presets */}
+                <Text style={[styles.inputLabel, { marginTop: 12 }]}>Quick Presets</Text>
+                <View style={styles.presetButtonsRow}>
+                  {[
+                    { label: '₹1 Lakh', val: '100000' },
+                    { label: '₹2.5 Lakh', val: '250000' },
+                    { label: '₹5 Lakh', val: '500000' },
+                    { label: '₹10 Lakh', val: '1000000' },
+                    { label: '₹25 Lakh', val: '2500000' },
+                    { label: '₹50 Lakh', val: '5000000' },
+                    { label: '₹1 Crore', val: '10000000' },
+                  ].map((item) => {
+                    const isPresetActive = targetInput === item.val;
+                    return (
+                      <Pressable
+                        key={item.val}
+                        style={[styles.presetBtn, isPresetActive && styles.presetBtnActive]}
+                        onPress={() => setTargetInput(item.val)}
+                      >
+                        <Text style={[styles.presetBtnText, isPresetActive && styles.presetBtnTextActive]}>
+                          {item.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
-              ) : null}
 
-              {/* Quick Presets */}
-              <Text style={[styles.inputLabel, { marginTop: 12 }]}>Quick Presets</Text>
-              <View style={styles.presetButtonsRow}>
-                {[
-                  { label: '₹1 Lakh', val: '100000' },
-                  { label: '₹2.5 Lakh', val: '250000' },
-                  { label: '₹5 Lakh', val: '500000' },
-                  { label: '₹10 Lakh', val: '1000000' },
-                  { label: '₹25 Lakh', val: '2500000' },
-                  { label: '₹50 Lakh', val: '5000000' },
-                  { label: '₹1 Crore', val: '10000000' },
-                ].map((item) => {
-                  const isPresetActive = targetInput === item.val;
-                  return (
-                    <Pressable
-                      key={item.val}
-                      style={[styles.presetBtn, isPresetActive && styles.presetBtnActive]}
-                      onPress={() => setTargetInput(item.val)}
-                    >
-                      <Text style={[styles.presetBtnText, isPresetActive && styles.presetBtnTextActive]}>
-                        {item.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <Pressable style={styles.modalPrimaryBtn} onPress={handleSaveTarget}>
-                <MaterialIcons name="flag" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <Text style={styles.modalPrimaryBtnText}>Save Target Goal</Text>
-              </Pressable>
+                <Pressable style={styles.modalPrimaryBtn} onPress={handleSaveTarget}>
+                  <MaterialIcons name="flag" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
+                  <Text style={styles.modalPrimaryBtnText}>Save Target Goal</Text>
+                </Pressable>
+              </ScrollView>
             </View>
           </KeyboardAvoidingView>
         </Modal>
 
         {/* Report Preferences Modal */}
         <Modal visible={settingsModalVisible} transparent animationType="fade" onRequestClose={() => setSettingsModalVisible(false)}>
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={styles.modalContent}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Report Preferences</Text>
@@ -1298,43 +1464,45 @@ export default function SalesReportScreen() {
                   <MaterialIcons name="close" size={20} color={colors.text.muted} />
                 </Pressable>
               </View>
+              <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
 
-              <Text style={styles.inputLabel}>Business GSTIN (for PDF reports)</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="33AAAAA0000A1Z5"
-                placeholderTextColor={colors.text.muted}
-                value={config.companyGstNo || ''}
-                onChangeText={(t) => setConfig((prev) => ({ ...prev, companyGstNo: t }))}
-              />
+                <Text style={styles.inputLabel}>Business GSTIN (for PDF reports)</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="33AAAAA0000A1Z5"
+                  placeholderTextColor={colors.text.muted}
+                  value={config.companyGstNo || ''}
+                  onChangeText={(t) => setConfig((prev) => ({ ...prev, companyGstNo: t }))}
+                />
 
-              <Text style={styles.inputLabel}>Custom Footer Note on PDF</Text>
-              <TextInput
-                style={[styles.modalInput, { height: 64, textAlignVertical: 'top' }]}
-                multiline
-                placeholder="Thank you for your business..."
-                placeholderTextColor={colors.text.muted}
-                value={config.customFooterNote || ''}
-                onChangeText={(t) => setConfig((prev) => ({ ...prev, customFooterNote: t }))}
-              />
+                <Text style={styles.inputLabel}>Custom Footer Note on PDF</Text>
+                <TextInput
+                  style={[styles.modalInput, { height: 64, textAlignVertical: 'top' }]}
+                  multiline
+                  placeholder="Thank you for your business..."
+                  placeholderTextColor={colors.text.muted}
+                  value={config.customFooterNote || ''}
+                  onChangeText={(t) => setConfig((prev) => ({ ...prev, customFooterNote: t }))}
+                />
 
-              <Pressable
-                style={styles.modalPrimaryBtn}
-                onPress={async () => {
-                  await saveSalesReportConfig(config);
-                  setSettingsModalVisible(false);
-                  Alert.alert('Preferences Saved', 'Report settings updated successfully.');
-                }}
-              >
-                <Text style={styles.modalPrimaryBtnText}>Save Settings</Text>
-              </Pressable>
+                <Pressable
+                  style={styles.modalPrimaryBtn}
+                  onPress={async () => {
+                    await saveSalesReportConfig(config);
+                    setSettingsModalVisible(false);
+                    Alert.alert('Preferences Saved', 'Report settings updated successfully.');
+                  }}
+                >
+                  <Text style={styles.modalPrimaryBtnText}>Save Settings</Text>
+                </Pressable>
+              </ScrollView>
             </View>
           </KeyboardAvoidingView>
         </Modal>
 
         {/* Order Drill-Down Detail Modal */}
         <Modal visible={!!selectedOrder} transparent animationType="fade" onRequestClose={() => setSelectedOrder(null)}>
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={[styles.modalContent, { maxHeight: '88%' }]}>
               {selectedOrder && (
                 <ScrollView showsVerticalScrollIndicator={false}>
@@ -1432,7 +1600,7 @@ export default function SalesReportScreen() {
           animationType="fade"
           onRequestClose={() => setProductsSummaryModalVisible(false)}
         >
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={[styles.modalContent, styles.productSummaryModalContent]}>
               {/* Modal Header */}
               <View style={styles.modalHeader}>
@@ -1445,7 +1613,7 @@ export default function SalesReportScreen() {
                   </View>
                   <Text style={styles.modalSubTitle} numberOfLines={1}>
                     {productsSummaryMode === 'timeline_point' && selectedTimelineTrend
-                      ? `${selectedTimelineTrend.label} (${selectedTimelineTrend.subLabel || ''}) • ${selectedTimelineTrend.ordersCount} orders`
+                      ? `${selectedTimelineTrend.label} (${selectedTimelineTrend.subLabel || ''}) • ${selectedTimelineTrend.ordersCount} orders${selectedTimelineTrend.unavailableCount ? ` • ${selectedTimelineTrend.unavailableCount} unavail` : ''}`
                       : `${reportData.formattedDateRange} • Total Portfolio`}
                   </Text>
                 </View>
@@ -1458,237 +1626,310 @@ export default function SalesReportScreen() {
                 </Pressable>
               </View>
 
-              {/* Mode Segmented Selector (if opened from a timeline entry) */}
-              {selectedTimelineTrend && (
-                <View style={styles.modalSegmentContainer}>
-                  <Pressable
-                    style={[
-                      styles.modalSegmentBtn,
-                      productsSummaryMode === 'timeline_point' && styles.modalSegmentBtnActive,
-                    ]}
-                    onPress={() => setProductsSummaryMode('timeline_point')}
-                  >
-                    <MaterialIcons
-                      name="event"
-                      size={14}
-                      color={productsSummaryMode === 'timeline_point' ? '#FFFFFF' : colors.text.secondary}
-                    />
-                    <Text
+              <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+
+                {/* Mode Segmented Selector (if opened from a timeline entry) */}
+                {selectedTimelineTrend && (
+                  <View style={styles.modalSegmentContainer}>
+                    <Pressable
                       style={[
-                        styles.modalSegmentText,
-                        productsSummaryMode === 'timeline_point' && styles.modalSegmentTextActive,
+                        styles.modalSegmentBtn,
+                        productsSummaryMode === 'timeline_point' && styles.modalSegmentBtnActive,
                       ]}
-                      numberOfLines={1}
+                      onPress={() => setProductsSummaryMode('timeline_point')}
                     >
-                      {selectedTimelineTrend.label} Products
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    style={[
-                      styles.modalSegmentBtn,
-                      productsSummaryMode === 'all_products' && styles.modalSegmentBtnActive,
-                    ]}
-                    onPress={() => setProductsSummaryMode('all_products')}
-                  >
-                    <MaterialIcons
-                      name="all-inclusive"
-                      size={14}
-                      color={productsSummaryMode === 'all_products' ? '#FFFFFF' : colors.text.secondary}
-                    />
-                    <Text
-                      style={[
-                        styles.modalSegmentText,
-                        productsSummaryMode === 'all_products' && styles.modalSegmentTextActive,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      All Products Total
-                    </Text>
-                  </Pressable>
-                </View>
-              )}
-
-              {/* KPI Summary Cards */}
-              <View style={styles.modalKpiCardsRow}>
-                <View style={[styles.modalKpiCard, { borderColor: `${colors.accent.primary}30` }]}>
-                  <Text style={styles.modalKpiLabel}>TOTAL REVENUE</Text>
-                  <Text style={[styles.modalKpiValue, { color: colors.accent.primary }]} numberOfLines={1}>
-                    {formatCurrency(productSummaryTotals.totalRevenue)}
-                  </Text>
-                  <Text style={styles.modalKpiSub}>
-                    {productSummaryTotals.totalCount} {productSummaryTotals.totalCount === 1 ? 'product' : 'products'}
-                  </Text>
-                </View>
-
-                <View style={[styles.modalKpiCard, { borderColor: `${colors.accent.success}30` }]}>
-                  <Text style={styles.modalKpiLabel}>UNITS SOLD</Text>
-                  <Text style={[styles.modalKpiValue, { color: colors.accent.success }]} numberOfLines={1}>
-                    {productSummaryTotals.totalUnits}
-                  </Text>
-                  <Text style={styles.modalKpiSub}>units total</Text>
-                </View>
-              </View>
-
-              {/* Search & Sort Controls */}
-              <View style={styles.modalFilterRow}>
-                <View style={styles.modalSearchBox}>
-                  <MaterialIcons name="search" size={16} color={colors.text.muted} />
-                  <TextInput
-                    style={styles.modalSearchInput}
-                    placeholder="Search product..."
-                    placeholderTextColor={colors.text.muted}
-                    value={productSummarySearch}
-                    onChangeText={setProductSummarySearch}
-                  />
-                  {productSummarySearch.length > 0 && (
-                    <Pressable onPress={() => setProductSummarySearch('')} hitSlop={6}>
-                      <MaterialIcons name="cancel" size={16} color={colors.text.muted} />
+                      <MaterialIcons
+                        name="event"
+                        size={14}
+                        color={productsSummaryMode === 'timeline_point' ? '#FFFFFF' : colors.text.secondary}
+                      />
+                      <Text
+                        style={[
+                          styles.modalSegmentText,
+                          productsSummaryMode === 'timeline_point' && styles.modalSegmentTextActive,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {selectedTimelineTrend.label} Products
+                      </Text>
                     </Pressable>
-                  )}
-                </View>
 
-                <View style={styles.modalSortGroup}>
-                  <Pressable
-                    style={[
-                      styles.modalSortBtn,
-                      productSummarySortBy === 'revenue' && styles.modalSortBtnActive,
-                    ]}
-                    onPress={() => setProductSummarySortBy('revenue')}
-                  >
-                    <Text
+                    <Pressable
                       style={[
-                        styles.modalSortBtnText,
-                        productSummarySortBy === 'revenue' && styles.modalSortBtnTextActive,
+                        styles.modalSegmentBtn,
+                        productsSummaryMode === 'all_products' && styles.modalSegmentBtnActive,
                       ]}
+                      onPress={() => setProductsSummaryMode('all_products')}
                     >
-                      ₹ High
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    style={[
-                      styles.modalSortBtn,
-                      productSummarySortBy === 'units' && styles.modalSortBtnActive,
-                    ]}
-                    onPress={() => setProductSummarySortBy('units')}
-                  >
-                    <Text
-                      style={[
-                        styles.modalSortBtnText,
-                        productSummarySortBy === 'units' && styles.modalSortBtnTextActive,
-                      ]}
-                    >
-                      Units
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    style={[
-                      styles.modalSortBtn,
-                      productSummarySortBy === 'name' && styles.modalSortBtnActive,
-                    ]}
-                    onPress={() => setProductSummarySortBy('name')}
-                  >
-                    <Text
-                      style={[
-                        styles.modalSortBtnText,
-                        productSummarySortBy === 'name' && styles.modalSortBtnTextActive,
-                      ]}
-                    >
-                      A-Z
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
+                      <MaterialIcons
+                        name="all-inclusive"
+                        size={14}
+                        color={productsSummaryMode === 'all_products' ? '#FFFFFF' : colors.text.secondary}
+                      />
+                      <Text
+                        style={[
+                          styles.modalSegmentText,
+                          productsSummaryMode === 'all_products' && styles.modalSegmentTextActive,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        All Products Total
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
 
-              {/* Scrollable Products Breakdown */}
-              <ScrollView
-                style={styles.modalProductScroll}
-                contentContainerStyle={{ paddingBottom: spacing.sm }}
-                showsVerticalScrollIndicator={true}
-              >
-                {displayedProductSummaries.length === 0 ? (
-                  <View style={styles.modalEmptyWrap}>
-                    <MaterialIcons name="inventory" size={36} color={colors.text.muted} />
-                    <Text style={styles.modalEmptyText}>
-                      {productSummarySearch
-                        ? `No products match "${productSummarySearch}"`
-                        : 'No product sales recorded for this timeframe.'}
+                {/* KPI Summary Cards */}
+                <View style={styles.modalKpiCardsRow}>
+                  <View style={[styles.modalKpiCard, { borderColor: `${colors.accent.primary}30` }]}>
+                    <Text style={styles.modalKpiLabel}>TOTAL REVENUE</Text>
+                    <Text style={[styles.modalKpiValue, { color: colors.accent.primary }]} numberOfLines={1}>
+                      {formatCurrency(productSummaryTotals.totalRevenue)}
+                    </Text>
+                    <Text style={styles.modalKpiSub}>
+                      {productSummaryTotals.totalCount} {productSummaryTotals.totalCount === 1 ? 'product' : 'products'}
                     </Text>
                   </View>
-                ) : (
-                  displayedProductSummaries.map((item, idx) => {
-                    const sharePct =
-                      productSummaryTotals.totalRevenue > 0
-                        ? Math.min(100, (item.totalRevenue / productSummaryTotals.totalRevenue) * 100)
-                        : 0;
 
-                    return (
-                      <View key={item.itemId || idx} style={styles.modalProductCard}>
-                        <View style={styles.modalRankBadge}>
-                          <Text style={styles.modalRankText}>#{idx + 1}</Text>
-                        </View>
-                        <View style={styles.modalProductMain}>
-                          <View style={styles.modalProductTitleRow}>
-                            <Text style={styles.modalProductName} numberOfLines={1}>
-                              {item.itemName}
-                            </Text>
-                            <Text style={styles.modalProductAmount}>
-                              {formatCurrency(item.totalRevenue)}
-                            </Text>
-                          </View>
-                          <Text style={styles.modalProductSub}>
-                            {item.totalUnits} Units sold • Avg {formatCurrency(item.unitPriceAvg)} • {item.ordersCount} Orders
-                          </Text>
+                  <View style={[styles.modalKpiCard, { borderColor: `${colors.accent.success}30` }]}>
+                    <Text style={styles.modalKpiLabel}>UNITS SOLD</Text>
+                    <Text style={[styles.modalKpiValue, { color: colors.accent.success }]} numberOfLines={1}>
+                      {productSummaryTotals.totalUnits}
+                    </Text>
+                    <Text style={styles.modalKpiSub}>units total</Text>
+                  </View>
+                </View>
 
-                          {/* Contribution Progress Bar */}
-                          <View style={styles.modalProgressBarWrap}>
-                            <View style={styles.modalProgressTrack}>
-                              <View
-                                style={[
-                                  styles.modalProgressFill,
-                                  {
-                                    width: `${Math.max(4, sharePct)}%`,
-                                    backgroundColor:
-                                      idx === 0
-                                        ? colors.accent.success
-                                        : idx === 1
-                                        ? colors.accent.primary
-                                        : colors.accent.info,
-                                  },
-                                ]}
-                              />
+                {/* Search & Sort Controls */}
+                <View style={styles.modalFilterRow}>
+                  <View style={styles.modalSearchBox}>
+                    <MaterialIcons name="search" size={16} color={colors.text.muted} />
+                    <TextInput
+                      style={styles.modalSearchInput}
+                      placeholder="Search product..."
+                      placeholderTextColor={colors.text.muted}
+                      value={productSummarySearch}
+                      onChangeText={setProductSummarySearch}
+                    />
+                    {productSummarySearch.length > 0 && (
+                      <Pressable onPress={() => setProductSummarySearch('')} hitSlop={6}>
+                        <MaterialIcons name="cancel" size={16} color={colors.text.muted} />
+                      </Pressable>
+                    )}
+                  </View>
+
+                  <View style={styles.modalSortGroup}>
+                    <Pressable
+                      style={[
+                        styles.modalSortBtn,
+                        productSummarySortBy === 'revenue' && styles.modalSortBtnActive,
+                      ]}
+                      onPress={() => setProductSummarySortBy('revenue')}
+                    >
+                      <Text
+                        style={[
+                          styles.modalSortBtnText,
+                          productSummarySortBy === 'revenue' && styles.modalSortBtnTextActive,
+                        ]}
+                      >
+                        ₹ High
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={[
+                        styles.modalSortBtn,
+                        productSummarySortBy === 'units' && styles.modalSortBtnActive,
+                      ]}
+                      onPress={() => setProductSummarySortBy('units')}
+                    >
+                      <Text
+                        style={[
+                          styles.modalSortBtnText,
+                          productSummarySortBy === 'units' && styles.modalSortBtnTextActive,
+                        ]}
+                      >
+                        Units
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={[
+                        styles.modalSortBtn,
+                        productSummarySortBy === 'name' && styles.modalSortBtnActive,
+                      ]}
+                      onPress={() => setProductSummarySortBy('name')}
+                    >
+                      <Text
+                        style={[
+                          styles.modalSortBtnText,
+                          productSummarySortBy === 'name' && styles.modalSortBtnTextActive,
+                        ]}
+                      >
+                        A-Z
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                {/* Scrollable Products Breakdown */}
+                <ScrollView
+                  style={styles.modalProductScroll}
+                  nestedScrollEnabled
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ paddingBottom: spacing.sm }}
+                  showsVerticalScrollIndicator={true}
+                >
+                  {displayedProductSummaries.length === 0 && modalUnavailableOrders.length === 0 ? (
+                    <View style={styles.modalEmptyWrap}>
+                      <MaterialIcons name="inventory" size={36} color={colors.text.muted} />
+                      <Text style={styles.modalEmptyText}>
+                        {productSummarySearch
+                          ? `No products match "${productSummarySearch}"`
+                          : 'No product sales recorded for this timeframe.'}
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      {displayedProductSummaries.map((item, idx) => {
+                        const sharePct =
+                          productSummaryTotals.totalRevenue > 0
+                            ? Math.min(100, (item.totalRevenue / productSummaryTotals.totalRevenue) * 100)
+                            : 0;
+                        const unavailProd =
+                          modalUnavailableByProduct[String(item.itemId)] ||
+                          modalUnavailableByProduct[(item.itemName || '').trim().toLowerCase()];
+                        const unavailProdPct =
+                          unavailProd && item.totalUnits + unavailProd.units > 0
+                            ? Math.min(100, Math.max(10, (unavailProd.units / (item.totalUnits + unavailProd.units)) * 100))
+                            : unavailProd
+                              ? 25
+                              : 0;
+
+                        return (
+                          <View key={item.itemId || idx} style={styles.modalProductCard}>
+                            <View style={styles.modalRankBadge}>
+                              <Text style={styles.modalRankText}>#{idx + 1}</Text>
                             </View>
-                            <Text style={styles.modalProgressLabel}>
-                              {sharePct.toFixed(1)}% of sales
+                            <View style={styles.modalProductMain}>
+                              <View style={styles.modalProductTitleRow}>
+                                <Text style={styles.modalProductName} numberOfLines={1}>
+                                  {item.itemName}
+                                </Text>
+                                <Text style={styles.modalProductAmount}>
+                                  {formatCurrency(item.totalRevenue)}
+                                </Text>
+                              </View>
+                              <Text style={styles.modalProductSub}>
+                                {item.totalUnits} Units sold • Avg {formatCurrency(item.unitPriceAvg)} • {item.ordersCount} Orders
+                              </Text>
+
+                              {/* Contribution Progress Bar */}
+                              <View style={styles.modalProgressBarWrap}>
+                                <View style={styles.modalProgressTrack}>
+                                  <View
+                                    style={[
+                                      styles.modalProgressFill,
+                                      {
+                                        width: `${Math.max(4, sharePct)}%`,
+                                        backgroundColor:
+                                          idx === 0
+                                            ? colors.accent.success
+                                            : idx === 1
+                                              ? colors.accent.primary
+                                              : colors.accent.info,
+                                      },
+                                    ]}
+                                  />
+                                </View>
+                                <Text style={styles.modalProgressLabel}>
+                                  {sharePct.toFixed(1)}% of sales
+                                </Text>
+                              </View>
+
+                              {/* Red Line for Unavailable to Deliver Orders of this Product */}
+                              {unavailProd && unavailProd.count > 0 && (
+                                <View style={[styles.modalProgressBarWrap, { marginTop: 5 }]}>
+                                  <View style={[styles.modalProgressTrack, { backgroundColor: '#FEE2E2' }]}>
+                                    <View
+                                      style={[
+                                        styles.modalProgressFill,
+                                        {
+                                          width: `${unavailProdPct}%`,
+                                          backgroundColor: '#EF4444',
+                                        },
+                                      ]}
+                                    />
+                                  </View>
+                                  <Text style={[styles.modalProgressLabel, { color: '#EF4444', width: 88 }]}>
+                                    {unavailProd.units > 0 ? `${unavailProd.units}u unavail` : `${unavailProd.count} unavail`}
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+                          </View>
+                        );
+                      })}
+
+                      {/* Compact Short-Form Unavailable to Deliver Box inside Products Summary */}
+                      {modalUnavailableOrders.length > 0 && (
+                        <View style={styles.modalUnavailableSection}>
+                          <View style={styles.modalUnavailableHeader}>
+                            <MaterialIcons name="event-busy" size={14} color="#EF4444" />
+                            <Text style={styles.modalUnavailableTitle}>
+                              Unavailable ({modalUnavailableOrders.length})
                             </Text>
                           </View>
+
+                          {modalUnavailableOrders.map((u) => {
+                            const itemsText =
+                              u.items.length > 0
+                                ? u.items.map((it: any) => `${it.itemName || it.name} x${it.quantity || it.qty || 1}`).join(', ')
+                                : u.itemName
+                                  ? `${u.itemName}${u.quantity ? ` x${u.quantity}` : ''}`
+                                  : '';
+
+                            return (
+                              <View key={u.id} style={styles.modalUnavailableCard}>
+                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.text.primary, flex: 1 }} numberOfLines={1}>
+                                    {u.customerName}{itemsText ? ` • ${itemsText}` : ''}
+                                  </Text>
+                                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#EF4444' }}>
+                                    {u.total > 0 ? formatCurrency(u.total) : 'UNAVAIL'}
+                                  </Text>
+                                </View>
+                                <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#DC2626', marginTop: 1 }} numberOfLines={1}>
+                                  Reason: {u.reason}
+                                </Text>
+                              </View>
+                            );
+                          })}
                         </View>
-                      </View>
-                    );
-                  })
-                )}
+                      )}
+                    </>
+                  )}
+                </ScrollView>
+
+                {/* Modal Footer Actions */}
+                <View style={styles.modalFooterRow}>
+                  <Pressable
+                    style={styles.modalSecondaryActionBtn}
+                    onPress={() => {
+                      setProductsSummaryModalVisible(false);
+                      setActiveTab('items');
+                    }}
+                  >
+                    <MaterialIcons name="open-in-new" size={16} color={colors.accent.primary} />
+                    <Text style={styles.modalSecondaryActionBtnText}>Full Products Tab</Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={styles.modalPrimaryActionBtn}
+                    onPress={() => setProductsSummaryModalVisible(false)}
+                  >
+                    <Text style={styles.modalPrimaryActionBtnText}>Done</Text>
+                  </Pressable>
+                </View>
               </ScrollView>
-
-              {/* Modal Footer Actions */}
-              <View style={styles.modalFooterRow}>
-                <Pressable
-                  style={styles.modalSecondaryActionBtn}
-                  onPress={() => {
-                    setProductsSummaryModalVisible(false);
-                    setActiveTab('items');
-                  }}
-                >
-                  <MaterialIcons name="open-in-new" size={16} color={colors.accent.primary} />
-                  <Text style={styles.modalSecondaryActionBtnText}>Full Products Tab</Text>
-                </Pressable>
-
-                <Pressable
-                  style={styles.modalPrimaryActionBtn}
-                  onPress={() => setProductsSummaryModalVisible(false)}
-                >
-                  <Text style={styles.modalPrimaryActionBtnText}>Done</Text>
-                </Pressable>
-              </View>
             </View>
           </KeyboardAvoidingView>
         </Modal>
@@ -2370,8 +2611,12 @@ const getStyles = (theme: any) => {
       marginTop: 1,
       fontWeight: '500',
     },
-    trendBarContainer: {
+    trendBarsColumn: {
       flex: 1,
+      gap: 4,
+      justifyContent: 'center',
+    },
+    trendBarContainer: {
       height: 12,
       backgroundColor: colors.bg.elevated,
       borderRadius: 6,
@@ -2382,8 +2627,19 @@ const getStyles = (theme: any) => {
       backgroundColor: colors.accent.primary,
       borderRadius: 6,
     },
+    trendUnavailableBarContainer: {
+      height: 6,
+      backgroundColor: '#FEE2E2',
+      borderRadius: 3,
+      overflow: 'hidden',
+    },
+    trendUnavailableBarFill: {
+      height: '100%',
+      backgroundColor: '#EF4444',
+      borderRadius: 3,
+    },
     trendMeta: {
-      width: 82,
+      width: 92,
       alignItems: 'flex-end',
     },
     trendAmount: {
@@ -2395,6 +2651,12 @@ const getStyles = (theme: any) => {
       fontSize: 9,
       fontWeight: '500',
       color: colors.text.muted,
+    },
+    trendUnavailText: {
+      fontSize: 9,
+      fontWeight: '700',
+      color: '#EF4444',
+      marginTop: 1,
     },
 
     // Payment Summary Row
@@ -3137,6 +3399,35 @@ const getStyles = (theme: any) => {
       fontSize: 12,
       fontWeight: '700',
       color: '#FFFFFF',
+    },
+    modalUnavailableSection: {
+      marginTop: 6,
+      backgroundColor: theme.isDark ? '#7F1D1D20' : '#FEF2F2',
+      borderRadius: radius.sm,
+      padding: 6,
+      borderWidth: 1,
+      borderColor: '#FCA5A5',
+      borderLeftWidth: 3,
+      borderLeftColor: '#EF4444',
+      gap: 4,
+    },
+    modalUnavailableHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    modalUnavailableTitle: {
+      fontSize: 11.5,
+      fontWeight: '800',
+      color: '#DC2626',
+    },
+    modalUnavailableCard: {
+      backgroundColor: colors.bg.card,
+      borderRadius: radius.sm,
+      paddingVertical: 5,
+      paddingHorizontal: 7,
+      borderWidth: 1,
+      borderColor: '#FECACA',
     },
   });
 };

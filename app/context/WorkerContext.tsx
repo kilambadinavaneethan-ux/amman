@@ -25,17 +25,18 @@ import { syncWastageStockOnConsumption } from "../../src/services/wastageService
 import type { Worker, WorkerAttendance } from "../../src/types/models";
 import { getDocsOfflineSafe } from "../../src/utils/offlineHelpers";
 import { roundCurrency } from "../../utils/currency";
+import { getAttendanceUnitRate, getAttendanceWage } from "../../utils/ledgerCalculations";
 
 export type RawMaterialCheckResult =
   | { ok: true }
   | {
-      ok: false;
-      error: "insufficient_stock" | "low_stock";
-      materialName: string;
-      required: number;
-      available: number;
-      threshold?: number;
-    };
+    ok: false;
+    error: "insufficient_stock" | "low_stock";
+    materialName: string;
+    required: number;
+    available: number;
+    threshold?: number;
+  };
 
 export type BulkAttendanceResult =
   | string[]
@@ -130,8 +131,8 @@ export const WorkerContext = createContext<WorkerContextType>({
   editWorkerPayment: async () => false,
   deleteWorkerBonus: async () => false,
   editWorkerBonus: async () => false,
-  adjustRawMaterialBags: async () => {},
-  syncRawMaterialBagsForAttendance: async () => {},
+  adjustRawMaterialBags: async () => { },
+  syncRawMaterialBagsForAttendance: async () => { },
 });
 
 function getTodayDateString(): string {
@@ -344,15 +345,17 @@ function computeWorkerDayWage(
   status: string,
   piecesProduced: number,
   overtimeHours: number,
+  customRate?: number,
 ): number {
   let dayWage = 0;
   if (worker.billingSystem === "Piece-Rate") {
     if (status !== "absent") {
-      dayWage = piecesProduced * Number(worker.pieceRate || 0);
+      const rate = customRate !== undefined && !isNaN(customRate) ? customRate : Number(worker.pieceRate || 0);
+      dayWage = piecesProduced * rate;
     }
   } else {
-    const dailyWage = Number(worker.dailyWage || 0);
-    const overtimeRate = Number(worker.overtimeRate || dailyWage / 8);
+    const dailyWage = customRate !== undefined && !isNaN(customRate) ? customRate : Number(worker.dailyWage || 0);
+    const overtimeRate = Number(worker.overtimeRate || (dailyWage > 0 ? dailyWage / 8 : 0));
 
     if (status === "present" || status === "half-day") {
       dayWage = status === "half-day" ? dailyWage / 2 : dailyWage;
@@ -466,20 +469,16 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
     return () => unsubscribe();
   }, [_deferReady]);
 
-  // Real-time listener for recent attendance records (last 30 days)
+  // Real-time listener for all attendance records
   useEffect(() => {
     if (!_deferReady) {
       setLoadingAttendance(false);
       return;
     }
     const attCol = collection(db, "workerAttendance");
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    thirtyDaysAgo.setHours(0, 0, 0, 0);
-    const attQuery = query(attCol, where("createdAt", ">=", Timestamp.fromDate(thirtyDaysAgo)));
 
     const unsubscribe = onSnapshot(
-      attQuery,
+      attCol,
       (snapshot) => {
         const records = snapshot.docs.map((d) => {
           const data = d.data();
@@ -536,7 +535,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
           setAttendanceSchedulerConfig(null);
         }
       },
-      () => {},
+      () => { },
     );
 
     return () => unsubscribe();
@@ -694,7 +693,85 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
       workerData: Partial<Worker> & Record<string, any>,
     ): Promise<boolean> => {
       try {
+        const worker = (workersRef.current || []).find((w) => w.id === workerId);
         const workerRef = doc(db, "workers", workerId);
+
+        let updatedRateHistory = Array.isArray(worker?.rateHistory) ? [...worker.rateHistory] : [];
+        const nowIso = new Date().toISOString();
+
+        const oldRate =
+          worker?.billingSystem === "Piece-Rate"
+            ? Number(worker?.pieceRate || 0)
+            : Number(worker?.dailyWage || 0);
+
+        const newBillingSystem = workerData.billingSystem ?? worker?.billingSystem ?? "Time-Based";
+        const newRate =
+          newBillingSystem === "Piece-Rate"
+            ? Number(workerData.pieceRate !== undefined ? workerData.pieceRate : worker?.pieceRate || 0)
+            : Number(workerData.dailyWage !== undefined ? workerData.dailyWage : worker?.dailyWage || 0);
+
+        const hasRateChanged = worker && (oldRate !== newRate || worker.billingSystem !== newBillingSystem);
+
+        if (hasRateChanged) {
+          if (updatedRateHistory.length === 0 && oldRate > 0) {
+            const initialStart = worker.createdAt
+              ? (worker.createdAt instanceof Date ? worker.createdAt.toISOString() : String(worker.createdAt))
+              : nowIso;
+            updatedRateHistory.push({
+              rate: oldRate,
+              billingSystem: worker.billingSystem || "Time-Based",
+              effectiveFrom: initialStart,
+              effectiveTo: nowIso,
+              notes: "Initial Rate before update",
+              createdAt: new Date(),
+            });
+          } else if (updatedRateHistory.length > 0) {
+            const lastIdx = updatedRateHistory.length - 1;
+            updatedRateHistory[lastIdx] = {
+              ...updatedRateHistory[lastIdx],
+              effectiveTo: nowIso,
+            };
+          }
+
+          updatedRateHistory.push({
+            rate: newRate,
+            billingSystem: newBillingSystem,
+            effectiveFrom: nowIso,
+            notes: `Rate changed from ₹${oldRate} to ₹${newRate}`,
+            createdAt: new Date(),
+          });
+
+          workerData.rateHistory = updatedRateHistory;
+
+          // Backfill & lock in existing attendance records for this worker that do not have a snapshot rate/wage
+          try {
+            const attQ = query(collection(db, "workerAttendance"), where("workerId", "==", workerId));
+            const attSnap = await getDocsOfflineSafe(attQ);
+            for (const attDoc of attSnap.docs) {
+              const data = attDoc.data();
+              if (data.wageEarned === undefined || data.wageEarned === null || data.pieceRate === undefined) {
+                const attWage = computeWorkerDayWage(
+                  worker,
+                  String(data.status || "present"),
+                  Number(data.piecesProduced || 0),
+                  Number(data.overtimeHours || 0),
+                  oldRate,
+                );
+                await updateDoc(doc(db, "workerAttendance", attDoc.id), {
+                  pieceRate: worker.billingSystem === "Piece-Rate" ? oldRate : 0,
+                  dailyWage: worker.billingSystem === "Time-Based" ? oldRate : 0,
+                  rate: oldRate,
+                  wageEarned: attWage,
+                  billingSystem: worker.billingSystem || "Time-Based",
+                  updatedAt: new Date(),
+                });
+              }
+            }
+          } catch (backfillErr) {
+            console.error("Error backfilling attendance rate snapshots on worker rate change:", backfillErr);
+          }
+        }
+
         await updateDoc(workerRef, {
           ...workerData,
           updatedAt: new Date(),
@@ -756,10 +833,39 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
           );
         }
 
+        const worker = (workersRef.current || []).find((w) => w.id === workerId);
+        const isPieceRate = (attendanceData.billingSystem || worker?.billingSystem) === "Piece-Rate";
+        const snapshotPieceRate = attendanceData.pieceRate !== undefined
+          ? Number(attendanceData.pieceRate)
+          : Number(worker?.pieceRate || 0);
+        const snapshotDailyWage = attendanceData.dailyWage !== undefined
+          ? Number(attendanceData.dailyWage)
+          : Number(worker?.dailyWage || 0);
+        const snapshotOvertimeRate = attendanceData.overtimeRate !== undefined
+          ? Number(attendanceData.overtimeRate)
+          : Number(worker?.overtimeRate || (snapshotDailyWage > 0 ? snapshotDailyWage / 8 : 0));
+        const snapshotRate = isPieceRate ? snapshotPieceRate : snapshotDailyWage;
+
+        const dayWage = worker
+          ? computeWorkerDayWage(
+            worker,
+            String(attendanceData.status || "present"),
+            Number(attendanceData.piecesProduced || 0),
+            Number(attendanceData.overtimeHours || 0),
+            snapshotRate,
+          )
+          : 0;
+
         const docRef = await addDoc(collection(db, "workerAttendance"), {
           workerId,
           ...attendanceData,
           workerType,
+          billingSystem: isPieceRate ? "Piece-Rate" : "Time-Based",
+          pieceRate: isPieceRate ? snapshotPieceRate : 0,
+          dailyWage: !isPieceRate ? snapshotDailyWage : 0,
+          overtimeRate: !isPieceRate ? snapshotOvertimeRate : 0,
+          rate: snapshotRate,
+          wageEarned: dayWage,
           createdAt: createdAtDate,
         });
 
@@ -811,15 +917,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
             });
           }
         } else {
-          const worker = (workersRef.current || []).find((w) => w.id === workerId);
           if (worker) {
-            const dayWage = computeWorkerDayWage(
-              worker,
-              String(attendanceData.status || "present"),
-              Number(attendanceData.piecesProduced || 0),
-              Number(attendanceData.overtimeHours || 0),
-            );
-
             const workerRef = doc(db, "workers", workerId);
             const updatePayload: Record<string, any> = {
               attendanceDays:
@@ -910,6 +1008,9 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         const prevData = existingDoc.data();
         const existingDocRef = doc(db, "workerAttendance", existingDoc.id);
 
+        let calculatedWage = prevData.wageEarned !== undefined ? Number(prevData.wageEarned) : 0;
+        let appliedUnitRate = prevData.pieceRate !== undefined ? Number(prevData.pieceRate) : Number(prevData.rate || 0);
+
         if (workerType === "contract") {
           const contractWorkerRef = doc(db, "contractWorkers", workerId);
           const docSnap = await getDoc(contractWorkerRef);
@@ -928,21 +1029,24 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         } else {
           const worker = (workersRef.current || []).find((w) => w.id === workerId);
           if (worker) {
-            const prevWage = computeWorkerDayWage(
-              worker,
-              String(prevData.status || "present"),
-              Number(prevData.piecesProduced || 0),
-              Number(prevData.overtimeHours || 0),
-            );
+            const prevWage = getAttendanceWage(prevData, worker);
+            appliedUnitRate =
+              newAttendanceData.pieceRate !== undefined
+                ? Number(newAttendanceData.pieceRate)
+                : (newAttendanceData.rate !== undefined
+                  ? Number(newAttendanceData.rate)
+                  : getAttendanceUnitRate(prevData, worker));
+
             const newPiecesProduced =
               newAttendanceData.piecesProduced !== undefined
                 ? Number(newAttendanceData.piecesProduced)
                 : 0;
-            const newWage = computeWorkerDayWage(
+            calculatedWage = computeWorkerDayWage(
               worker,
               String(newAttendanceData.status || "present"),
               newPiecesProduced,
               Number(newAttendanceData.overtimeHours || 0),
+              appliedUnitRate,
             );
 
             const prevDays = prevData.status !== "absent" ? 1 : 0;
@@ -956,10 +1060,10 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
               ),
               totalWages: Math.max(
                 0,
-                roundCurrency(Number(worker.totalWages || 0) - prevWage + newWage),
+                roundCurrency(Number(worker.totalWages || 0) - prevWage + calculatedWage),
               ),
               totalPending: roundCurrency(
-                Number(worker.totalPending || 0) - prevWage + newWage,
+                Number(worker.totalPending || 0) - prevWage + calculatedWage,
               ),
               updatedAt: new Date(),
             };
@@ -1019,7 +1123,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
           await syncRawMaterialBagsForAttendance(existingDoc.id, finalPieces, prevPieces);
         }
 
-        await updateDoc(existingDocRef, {
+        const attUpdateFields: Record<string, any> = {
           status: newAttendanceData.status,
           overtimeHours: Number(newAttendanceData.overtimeHours || 0),
           piecesProduced,
@@ -1028,7 +1132,16 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
               ? newAttendanceData.notes
               : prevData.notes || "",
           updatedAt: new Date(),
-        });
+        };
+        if (workerType !== "contract") {
+          attUpdateFields.wageEarned = calculatedWage;
+          attUpdateFields.rate = appliedUnitRate;
+          if (prevData.billingSystem === "Piece-Rate" || !prevData.billingSystem) {
+            attUpdateFields.pieceRate = appliedUnitRate;
+          }
+        }
+
+        await updateDoc(existingDocRef, attUpdateFields);
 
         return existingDoc.id;
       } catch {
@@ -1114,6 +1227,29 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
             saveDate.setHours(12, 0, 0, 0);
           }
 
+          const worker = (workersRef.current || []).find((w) => w.id === workerId);
+          const isPieceRate = (entry.billingSystem || worker?.billingSystem) === "Piece-Rate";
+          const snapshotPieceRate = entry.pieceRate !== undefined
+            ? Number(entry.pieceRate)
+            : Number(worker?.pieceRate || 0);
+          const snapshotDailyWage = entry.dailyWage !== undefined
+            ? Number(entry.dailyWage)
+            : Number(worker?.dailyWage || 0);
+          const snapshotOvertimeRate = entry.overtimeRate !== undefined
+            ? Number(entry.overtimeRate)
+            : Number(worker?.overtimeRate || (snapshotDailyWage > 0 ? snapshotDailyWage / 8 : 0));
+          const snapshotRate = isPieceRate ? snapshotPieceRate : snapshotDailyWage;
+
+          const dayWage = worker
+            ? computeWorkerDayWage(
+              worker,
+              String(status || "present"),
+              piecesProduced,
+              Number(overtimeHours || 0),
+              snapshotRate,
+            )
+            : 0;
+
           const docRef = await addDoc(collection(db, "workerAttendance"), {
             workerId,
             status,
@@ -1121,6 +1257,12 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
             piecesProduced,
             notes,
             workerType,
+            billingSystem: isPieceRate ? "Piece-Rate" : "Time-Based",
+            pieceRate: isPieceRate ? snapshotPieceRate : 0,
+            dailyWage: !isPieceRate ? snapshotDailyWage : 0,
+            overtimeRate: !isPieceRate ? snapshotOvertimeRate : 0,
+            rate: snapshotRate,
+            wageEarned: dayWage,
             createdAt: saveDate,
             createdAutomatically: entry.createdAutomatically || false,
           });
@@ -1172,15 +1314,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
               });
             }
           } else {
-            const worker = (workersRef.current || []).find((w) => w.id === workerId);
             if (worker) {
-              const dayWage = computeWorkerDayWage(
-                worker,
-                String(status || "present"),
-                piecesProduced,
-                Number(overtimeHours || 0),
-              );
-
               const workerRef = doc(db, "workers", workerId);
               const updatePayload: Record<string, any> = {
                 attendanceDays:
@@ -1325,12 +1459,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
               workerRollbacks[wId] = { wageRollback: 0, dayRollback: 0 };
             }
 
-            const dayWage = computeWorkerDayWage(
-              worker,
-              String(data.status || "present"),
-              Number(data.piecesProduced || 0),
-              Number(data.overtimeHours || 0),
-            );
+            const dayWage = getAttendanceWage(data, worker);
 
             workerRollbacks[wId].wageRollback = roundCurrency(
               workerRollbacks[wId].wageRollback + dayWage,
@@ -1499,12 +1628,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         } else {
           const worker = (workersRef.current || []).find((w) => w.id === workerId);
           if (worker) {
-            const dayWage = computeWorkerDayWage(
-              worker,
-              String(status || "present"),
-              Number(piecesProduced || 0),
-              Number(overtimeHours || 0),
-            );
+            const dayWage = getAttendanceWage(attPayload, worker);
 
             const prevDays = status !== "absent" ? 1 : 0;
             const workerRef = doc(db, "workers", String(workerId));
@@ -1592,6 +1716,9 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         const newPieces = Number(newPiecesRaw || 0);
         const oldPieces = Number(oldPiecesRaw || 0);
 
+        let calculatedNewWage = 0;
+        let appliedAttRate = 0;
+
         // 1. Revert and apply worker totals
         if (workerType === "contract") {
           const contractWorkerRef = doc(db, "contractWorkers", String(workerId));
@@ -1611,17 +1738,20 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         } else {
           const worker = (workersRef.current || []).find((w) => w.id === workerId);
           if (worker) {
-            const oldWage = computeWorkerDayWage(
-              worker,
-              String(oldStatus || "present"),
-              oldPieces,
-              Number(oldOTHours || 0),
-            );
-            const newWage = computeWorkerDayWage(
+            const oldWage = getAttendanceWage(oldAttendanceData, worker);
+            appliedAttRate =
+              newAttendanceData.pieceRate !== undefined
+                ? Number(newAttendanceData.pieceRate)
+                : (newAttendanceData.rate !== undefined
+                  ? Number(newAttendanceData.rate)
+                  : getAttendanceUnitRate(oldAttendanceData, worker));
+
+            calculatedNewWage = computeWorkerDayWage(
               worker,
               String(newStatus || "present"),
               newPieces,
               Number(newOTHours || 0),
+              appliedAttRate,
             );
 
             const prevDays = oldStatus !== "absent" ? 1 : 0;
@@ -1635,10 +1765,10 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
               ),
               totalWages: Math.max(
                 0,
-                roundCurrency(Number(worker.totalWages || 0) - oldWage + newWage),
+                roundCurrency(Number(worker.totalWages || 0) - oldWage + calculatedNewWage),
               ),
               totalPending: roundCurrency(
-                Number(worker.totalPending || 0) - oldWage + newWage,
+                Number(worker.totalPending || 0) - oldWage + calculatedNewWage,
               ),
               updatedAt: new Date(),
             });
@@ -1686,6 +1816,13 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
           notes: newNotes,
           updatedAt: new Date(),
         };
+        if (workerType !== "contract") {
+          updateData.wageEarned = calculatedNewWage;
+          updateData.rate = appliedAttRate;
+          if (oldAttendanceData.billingSystem === "Piece-Rate" || !oldAttendanceData.billingSystem) {
+            updateData.pieceRate = appliedAttRate;
+          }
+        }
         if (newDateStr) {
           updateData.date = newDateStr;
           updateData.createdAt = new Date(String(newDateStr));

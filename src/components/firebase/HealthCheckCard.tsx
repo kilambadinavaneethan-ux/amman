@@ -72,6 +72,7 @@ export default function HealthCheckCard({ onCheckCompleted }: HealthCheckCardPro
     { key: "auth", title: "Authentication Gateway", desc: "Inspects active currentUser session" },
     { key: "firestoreRead", title: "Firestore Read Access", desc: "Executes test read on database registry" },
     { key: "firestoreWrite", title: "Firestore Write Access", desc: "Executes test write/delete on sandbox table" },
+    { key: "storage", title: "Storage Connectivity", desc: "Uploads, verifies, and deletes test probe in bucket" },
   ];
 
   return (
@@ -117,7 +118,7 @@ export default function HealthCheckCard({ onCheckCompleted }: HealthCheckCardPro
                   <View>
                     <Text style={[styles.testTitle, { color: colors.text.primary }]}>{item.title}</Text>
                     <Text style={[styles.testDesc, { color: colors.text.muted }]}>
-                      {reason ? `Error: ${reason}` : item.desc}
+                      {reason ? `Error: ${reason}` : stepResult?.latencyMs ? `${item.desc} (${stepResult.latencyMs}ms)` : item.desc}
                     </Text>
                   </View>
                 </View>

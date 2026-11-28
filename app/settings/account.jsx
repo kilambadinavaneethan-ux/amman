@@ -1,14 +1,14 @@
-import React, { useContext, useState, useMemo } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Modal, TextInput, KeyboardAvoidingView } from "react-native";
+import { MaterialIcons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import { MaterialIcons } from "@expo/vector-icons";
-import { UserContext } from "../context/UserContext";
+import { useContext, useMemo, useState } from "react";
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { changeUserPassword, deleteCurrentUserAccount, logout, normalizeDateValue } from "../../src/config/firebase";
-import { useTheme } from "../context/ThemeContext";
 import { useResponsive } from "../../utils/responsive";
-import ProtectedRoute from "../components/ProtectedRoute";
 import BackButton from "../components/BackButton";
+import ProtectedRoute from "../components/ProtectedRoute";
+import { useTheme } from "../context/ThemeContext";
+import { UserContext } from "../context/UserContext";
 
 function AccountScreen() {
   const { theme } = useTheme();
@@ -172,7 +172,7 @@ function AccountScreen() {
           ) : (
             <View style={styles.avatarPlaceholder}>
               <Text style={styles.avatarPlaceholderText}>
-                {profile?.fullName ? profile.fullName.substring(0, 2).toUpperCase() : "OW"}
+                {profile?.fullName ? profile.fullName.substring(0, 2).toUpperCase() : "SD"}
               </Text>
             </View>
           )}
@@ -183,15 +183,15 @@ function AccountScreen() {
             </View>
           </View>
         </View>
-        <Text style={styles.profileName}>{profile?.fullName || "Business Owner"}</Text>
-        <Text style={styles.profileBusiness}>{profile?.businessName || "My Business"}</Text>
+        <Text style={styles.profileName}>{profile?.fullName || "SEKAR D"}</Text>
+        <Text style={styles.profileBusiness}>{profile?.businessName || "AMMAN HOLLOW BRICKS"}</Text>
         <Text style={styles.profileRole}>Role: Owner</Text>
       </View>
 
       {/* Account Info Details */}
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>Profile Details</Text>
-        
+
         <View style={styles.detailRow}>
           <View style={styles.detailLabelWrap}>
             <MaterialIcons name="business-center" size={18} color={colors.text.muted} />
@@ -290,64 +290,66 @@ function AccountScreen() {
           setPasswordError("");
         }}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Change Password</Text>
-            <Text style={styles.modalSubtitle}>Please enter password details below</Text>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalTitle}>Change Password</Text>
+              <Text style={styles.modalSubtitle}>Please enter password details below</Text>
 
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Current Password"
-              placeholderTextColor={colors.text.muted}
-              secureTextEntry
-              value={oldPassword}
-              onChangeText={setOldPassword}
-            />
+              <TextInput
+                style={styles.modalInput}
+                placeholder="Current Password"
+                placeholderTextColor={colors.text.muted}
+                secureTextEntry
+                value={oldPassword}
+                onChangeText={setOldPassword}
+              />
 
-            <TextInput
-              style={styles.modalInput}
-              placeholder="New Password (min 8 characters)"
-              placeholderTextColor={colors.text.muted}
-              secureTextEntry
-              value={newPassword}
-              onChangeText={setNewPassword}
-            />
+              <TextInput
+                style={styles.modalInput}
+                placeholder="New Password (min 8 characters)"
+                placeholderTextColor={colors.text.muted}
+                secureTextEntry
+                value={newPassword}
+                onChangeText={setNewPassword}
+              />
 
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Confirm New Password"
-              placeholderTextColor={colors.text.muted}
-              secureTextEntry
-              value={confirmNewPassword}
-              onChangeText={setConfirmNewPassword}
-            />
+              <TextInput
+                style={styles.modalInput}
+                placeholder="Confirm New Password"
+                placeholderTextColor={colors.text.muted}
+                secureTextEntry
+                value={confirmNewPassword}
+                onChangeText={setConfirmNewPassword}
+              />
 
-            {passwordError ? <Text style={styles.errorText}>{passwordError}</Text> : null}
-            {passwordSuccess ? <Text style={styles.successText}>Password updated successfully!</Text> : null}
+              {passwordError ? <Text style={styles.errorText}>{passwordError}</Text> : null}
+              {passwordSuccess ? <Text style={styles.successText}>Password updated successfully!</Text> : null}
 
-            <View style={styles.modalRow}>
-              <Pressable 
-                style={[styles.modalButton, styles.modalCancelBtn]} 
-                onPress={() => {
-                  setShowPasswordModal(false);
-                  setPasswordError("");
-                }}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              
-              <Pressable 
-                style={[styles.modalButton, styles.modalSubmitBtn]} 
-                onPress={handleChangePassword}
-                disabled={passwordLoading}
-              >
-                {passwordLoading ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Text style={styles.modalSubmitText}>Update</Text>
-                )}
-              </Pressable>
-            </View>
+              <View style={styles.modalRow}>
+                <Pressable
+                  style={[styles.modalButton, styles.modalCancelBtn]}
+                  onPress={() => {
+                    setShowPasswordModal(false);
+                    setPasswordError("");
+                  }}
+                >
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </Pressable>
+
+                <Pressable
+                  style={[styles.modalButton, styles.modalSubmitBtn]}
+                  onPress={handleChangePassword}
+                  disabled={passwordLoading}
+                >
+                  {passwordLoading ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Text style={styles.modalSubmitText}>Update</Text>
+                  )}
+                </Pressable>
+              </View>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -362,60 +364,62 @@ function AccountScreen() {
           setDeleteError("");
         }}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
-            <Text style={[styles.modalTitle, { color: colors.accent.danger }]}>Delete Account?</Text>
-            <Text style={styles.modalSubtitle}>
-              Warning: This will permanently wipe your business records from our cloud database. This action is irreversible.
-            </Text>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={[styles.modalTitle, { color: colors.accent.danger }]}>Delete Account?</Text>
+              <Text style={styles.modalSubtitle}>
+                Warning: This will permanently wipe your business records from our cloud database. This action is irreversible.
+              </Text>
 
-            {!isGoogleUser && (
+              {!isGoogleUser && (
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="Confirm your Password"
+                  placeholderTextColor={colors.text.muted}
+                  secureTextEntry
+                  value={deletePassword}
+                  onChangeText={setDeletePassword}
+                />
+              )}
+
               <TextInput
                 style={styles.modalInput}
-                placeholder="Confirm your Password"
+                placeholder='Type "delete" to confirm'
                 placeholderTextColor={colors.text.muted}
-                secureTextEntry
-                value={deletePassword}
-                onChangeText={setDeletePassword}
+                value={deleteConfirmText}
+                onChangeText={setDeleteConfirmText}
+                autoCapitalize="none"
               />
-            )}
 
-            <TextInput
-              style={styles.modalInput}
-              placeholder='Type "delete" to confirm'
-              placeholderTextColor={colors.text.muted}
-              value={deleteConfirmText}
-              onChangeText={setDeleteConfirmText}
-              autoCapitalize="none"
-            />
+              {deleteError ? <Text style={styles.errorText}>{deleteError}</Text> : null}
 
-            {deleteError ? <Text style={styles.errorText}>{deleteError}</Text> : null}
+              <View style={styles.modalRow}>
+                <Pressable
+                  style={[styles.modalButton, styles.modalCancelBtn]}
+                  onPress={() => {
+                    setShowDeleteModal(false);
+                    setDeleteError("");
+                    setDeleteConfirmText("");
+                    setDeletePassword("");
+                  }}
+                >
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </Pressable>
 
-            <View style={styles.modalRow}>
-              <Pressable 
-                style={[styles.modalButton, styles.modalCancelBtn]} 
-                onPress={() => {
-                  setShowDeleteModal(false);
-                  setDeleteError("");
-                  setDeleteConfirmText("");
-                  setDeletePassword("");
-                }}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              
-              <Pressable 
-                style={[styles.modalButton, styles.modalDeleteBtn]} 
-                onPress={handleDeleteAccount}
-                disabled={deleteLoading}
-              >
-                {deleteLoading ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Text style={styles.modalSubmitText}>Wipe Profile</Text>
-                )}
-              </Pressable>
-            </View>
+                <Pressable
+                  style={[styles.modalButton, styles.modalDeleteBtn]}
+                  onPress={handleDeleteAccount}
+                  disabled={deleteLoading}
+                >
+                  {deleteLoading ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Text style={styles.modalSubmitText}>Wipe Profile</Text>
+                  )}
+                </Pressable>
+              </View>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>

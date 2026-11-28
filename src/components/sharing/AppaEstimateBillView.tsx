@@ -480,7 +480,7 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
                       >
                         <View style={[styles.colIndex, { borderRightColor: theme.gridLineColor }]}>
                           <Text style={[styles.rowCellText, { color: theme.inkColor, textAlign: 'center', fontWeight: '700' }]}>
-                            {index + 1}
+                            {isOpening ? '-' : ledger.slice(0, index).filter((x) => x.type !== 'opening').length + 1}
                           </Text>
                         </View>
                         <View style={[styles.colDate, { borderRightColor: theme.gridLineColor }]}>
@@ -499,7 +499,7 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
                           {isOpening ? (
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                               <Text style={[styles.rowCellText, { color: theme.highlightColor, fontWeight: '800' }]}>
-                                முந்தைய பாக்கி (Old Balance Due)
+                                {item.description || 'முந்தைய பாக்கி (Old Balance Due)'}
                               </Text>
                             </View>
                           ) : isPayment ? (

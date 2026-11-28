@@ -1,5 +1,6 @@
-import { db, auth } from "../../config/firebase";
+import { db, auth, storage } from "../../config/firebase";
 import { collection, getDocs, doc, setDoc, deleteDoc, query, limit } from "firebase/firestore";
+import { ref, uploadString, getDownloadURL, deleteObject } from "firebase/storage";
 import { addSystemLog } from "./firebaseConnectionService";
 
 export interface HealthStatus {
@@ -8,6 +9,7 @@ export interface HealthStatus {
   auth: { passed: boolean; reason?: string };
   firestoreRead: { passed: boolean; reason?: string };
   firestoreWrite: { passed: boolean; reason?: string };
+  storage: { passed: boolean; reason?: string; latencyMs?: number };
 }
 
 export async function runFirebaseHealthCheck(): Promise<HealthStatus> {
@@ -17,6 +19,7 @@ export async function runFirebaseHealthCheck(): Promise<HealthStatus> {
     auth: { passed: false },
     firestoreRead: { passed: false },
     firestoreWrite: { passed: false },
+    storage: { passed: false },
   };
 
   // 1. Internet Connection Check
@@ -35,10 +38,10 @@ export async function runFirebaseHealthCheck(): Promise<HealthStatus> {
 
   // 2. Firebase Initialization Check
   try {
-    if (db && auth) {
+    if (db && auth && storage) {
       result.initialization = { passed: true };
     } else {
-      result.initialization = { passed: false, reason: "Firestore or Auth client reference is missing." };
+      result.initialization = { passed: false, reason: "Firestore, Auth, or Storage client reference is missing." };
       return result;
     }
   } catch (e: any) {
@@ -76,12 +79,34 @@ export async function runFirebaseHealthCheck(): Promise<HealthStatus> {
     result.firestoreWrite = { passed: false, reason: e.message || "Failed to set test document (Write rules block)." };
   }
 
+  // 6. Firebase Storage Read/Write Check
+  try {
+    const storageStart = Date.now();
+    const probeRef = ref(storage, "connection_tests/health_probe.txt");
+    await uploadString(probeRef, `Health probe test at ${new Date().toISOString()}`, "raw", {
+      contentType: "text/plain",
+    });
+    await getDownloadURL(probeRef);
+    await deleteObject(probeRef);
+    const storageLatency = Date.now() - storageStart;
+    result.storage = { passed: true, latencyMs: storageLatency };
+  } catch (e: any) {
+    result.storage = {
+      passed: false,
+      reason: e.message || "Failed to verify Firebase Storage upload/delete access.",
+    };
+  }
+
   // Log results
   const allPassed = Object.values(result).every((r) => r.passed);
   if (allPassed) {
-    await addSystemLog("Health Check Passed");
+    await addSystemLog("Health Check Passed - All 6 Services Operational", "success");
   } else {
-    await addSystemLog("Health Check Failed");
+    const failedNames = Object.entries(result)
+      .filter(([_, v]) => !v.passed)
+      .map(([k]) => k)
+      .join(", ");
+    await addSystemLog(`Health Check Failed: ${failedNames}`, "error");
   }
 
   return result;

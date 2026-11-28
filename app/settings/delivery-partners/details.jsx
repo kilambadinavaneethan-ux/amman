@@ -4865,7 +4865,7 @@ function PartnerDetailsScreen() {
           <KeyboardAvoidingView behavior={kavBehavior} style={{ flex: 1 }}>
             <Pressable style={styles.modalBg} onPress={() => setOptionsMenuVisible(false)}>
               <View style={[styles.modalContent, { maxWidth: 380, padding: 12 }]}>
-                <ScrollView style={{ maxHeight: Math.round(hp(74)) }} showsVerticalScrollIndicator={false} bounces={false}>
+                <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} bounces={false}>
                   <Text style={styles.optionsMenuHeader}>Partner Actions</Text>
 
               <Pressable
@@ -5051,7 +5051,7 @@ function PartnerDetailsScreen() {
         >
           <KeyboardAvoidingView
             behavior={kavBehavior}
-            style={styles.modalBg}
+            style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}
           >
             <View style={[styles.modalContent, { maxWidth: 460, maxHeight: "88%" }]}>
               <View style={styles.modalHeaderRow}>
@@ -5070,7 +5070,7 @@ function PartnerDetailsScreen() {
                 </Pressable>
               </View>
 
-              <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: hp(55) }}>
+              <ScrollView showsVerticalScrollIndicator={false} style={{ flexShrink: 1 }}>
                 <View style={styles.breakdownCard}>
                   {/* Step 1: Delivery Trips Earnings (Trip Freight + Loading + Unloading) */}
                   <View style={styles.breakdownRow}>

@@ -12,7 +12,6 @@ import {
   GestureResponderEvent,
   PanResponderGestureState,
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   useWindowDimensions,
 } from 'react-native';
@@ -340,7 +339,7 @@ export function SignaturePadModal({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
         style={[
           styles.modalOverlay,
           {

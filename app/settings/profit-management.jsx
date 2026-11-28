@@ -1667,7 +1667,7 @@ function ProfitManagementScreen() {
 
       {/* OVERLAY DETAILS MODAL A: CUSTOMER PROFILE DETAILS */}
       <Modal visible={!!selectedCustomer} transparent animationType="slide" onRequestClose={() => setSelectedCustomer(null)}>
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.lg) }]}>
             {selectedCustomer && customerDetailData && (
               <View style={{ flex: 1 }}>
@@ -1760,7 +1760,7 @@ function ProfitManagementScreen() {
 
       {/* OVERLAY DETAILS MODAL B: DELIVERY PARTNER DETAILS */}
       <Modal visible={!!selectedPartner} transparent animationType="slide" onRequestClose={() => setSelectedPartner(null)}>
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.lg) }]}>
             {selectedPartner && partnerDetailData && (
               <View style={{ flex: 1 }}>
@@ -1864,7 +1864,7 @@ function ProfitManagementScreen() {
 
       {/* OVERLAY DETAILS MODAL C: WORKER DETAILS */}
       <Modal visible={!!selectedWorker} transparent animationType="slide" onRequestClose={() => setSelectedWorker(null)}>
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.lg) }]}>
             {selectedWorker && workerDetailData && (
               <View style={{ flex: 1 }}>
@@ -1937,7 +1937,7 @@ function ProfitManagementScreen() {
 
       {/* OVERLAY DETAILS MODAL D: OVERVIEW METRIC DETAILS */}
       <Modal visible={!!selectedOverviewMetric} transparent animationType="slide" onRequestClose={() => setSelectedOverviewMetric(null)}>
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.lg) }]}>
             {selectedOverviewMetric && (
               <View style={{ flex: 1 }}>

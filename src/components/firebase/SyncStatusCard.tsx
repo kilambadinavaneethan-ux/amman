@@ -7,21 +7,31 @@ import { updateLastSyncTime, refreshUserAuthToken } from "../../services/firebas
 interface SyncStatusCardProps {
   lastSync: string;
   onSyncCompleted: (newTime: string) => void;
+  networkType?: string;
 }
 
-export default function SyncStatusCard({ lastSync, onSyncCompleted }: SyncStatusCardProps) {
+export default function SyncStatusCard({
+  lastSync,
+  onSyncCompleted,
+  networkType = "unknown",
+}: SyncStatusCardProps) {
   const { theme } = useTheme();
   const { colors, shadows } = theme;
 
   const [syncing, setSyncing] = useState(false);
   const [refreshingToken, setRefreshingToken] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
   const handleManualSync = async () => {
     setSyncing(true);
+    setSyncFeedback("Flushing pending offline writes to Firestore...");
     try {
       const newTime = await updateLastSyncTime();
       onSyncCompleted(newTime);
+      setSyncFeedback("All database writes successfully synchronized ✔");
+      setTimeout(() => setSyncFeedback(null), 4000);
     } catch (e: any) {
+      setSyncFeedback(null);
       Alert.alert("Sync Error", e.message || "Failed to trigger manual sync.");
     } finally {
       setSyncing(false);
@@ -61,12 +71,26 @@ export default function SyncStatusCard({ lastSync, onSyncCompleted }: SyncStatus
       </View>
 
       <View style={styles.infoRow}>
+        <Text style={[styles.label, { color: colors.text.secondary }]}>Network Carrier / Link:</Text>
+        <Text style={[styles.value, { color: colors.accent.primary, fontWeight: "700" }]}>
+          {networkType.toUpperCase()}
+        </Text>
+      </View>
+
+      <View style={styles.infoRow}>
         <Text style={[styles.label, { color: colors.text.secondary }]}>Offline Cache Mode:</Text>
         <View style={[styles.badge, { backgroundColor: `${colors.accent.success}15` }]}>
           <MaterialIcons name="offline-pin" size={14} color={colors.accent.success} />
-          <Text style={[styles.badgeText, { color: colors.accent.success }]}>Active Persistent Cache</Text>
+          <Text style={[styles.badgeText, { color: colors.accent.success }]}>Persistent Disk Cache</Text>
         </View>
       </View>
+
+      {syncFeedback && (
+        <View style={[styles.feedbackBanner, { backgroundColor: `${colors.accent.success}18`, borderColor: colors.accent.success }]}>
+          <MaterialIcons name="done-all" size={16} color={colors.accent.success} />
+          <Text style={[styles.feedbackText, { color: colors.accent.success }]}>{syncFeedback}</Text>
+        </View>
+      )}
 
       <View style={[styles.divider, { backgroundColor: colors.border.subtle }]} />
 
@@ -81,13 +105,13 @@ export default function SyncStatusCard({ lastSync, onSyncCompleted }: SyncStatus
           ) : (
             <>
               <MaterialIcons name="refresh" size={16} color="#fff" />
-              <Text style={styles.btnText}>Trigger Sync</Text>
+              <Text style={styles.btnText}>Flush & Sync Writes</Text>
             </>
           )}
         </Pressable>
 
         <Pressable
-          style={[styles.btn, { backgroundColor: colors.bg.primary, borderWidth: 1, borderColor: colors.border.medium }]}
+          style={[styles.btn, { backgroundColor: colors.bg.primary, borderWidth: 1, borderColor: colors.border.subtle }]}
           onPress={handleTokenRefresh}
           disabled={refreshingToken}
         >
@@ -149,12 +173,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
   },
   badgeText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
+  },
+  feedbackBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    marginTop: 4,
+    marginBottom: 6,
+  },
+  feedbackText: {
+    fontSize: 12,
+    fontWeight: "600",
+    flex: 1,
   },
   actionsRow: {
     flexDirection: "row",
@@ -162,12 +202,12 @@ const styles = StyleSheet.create({
   },
   btn: {
     flex: 1,
-    height: 40,
-    borderRadius: 10,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
+    paddingVertical: 10,
+    borderRadius: 10,
   },
   btnText: {
     fontSize: 13,

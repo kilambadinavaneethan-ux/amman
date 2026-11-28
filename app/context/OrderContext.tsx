@@ -24,14 +24,18 @@ import {
   type ReactNode,
 } from "react";
 import { db, normalizeDateValue } from "../../src/config/firebase";
-import type { Order } from "../../src/types/models";
+import type { Order, UnavailableOrder } from "../../src/types/models";
 import { getDocsOfflineSafe } from "../../src/utils/offlineHelpers";
 import { roundCurrency } from "../../utils/currency";
 
 export interface OrderContextType {
   orders: Order[];
+  unavailableOrders: UnavailableOrder[];
   loading: boolean;
   addOrder: (orderData: Partial<Order> & Record<string, any>) => Promise<string | null>;
+  addUnavailableOrder: (orderData: Partial<UnavailableOrder> & Record<string, any>) => Promise<string | null>;
+  updateUnavailableOrderReason: (orderId: string, reason: string) => Promise<boolean>;
+  deleteUnavailableOrder: (orderId: string) => Promise<boolean>;
   editOrder: (
     orderId: string,
     newOrderData: Partial<Order> & Record<string, any>,
@@ -50,8 +54,12 @@ export interface OrderContextType {
 
 export const OrderContext = createContext<OrderContextType>({
   orders: [],
+  unavailableOrders: [],
   loading: true,
   addOrder: async () => null,
+  addUnavailableOrder: async () => null,
+  updateUnavailableOrderReason: async () => false,
+  deleteUnavailableOrder: async () => false,
   editOrder: async () => false,
   deleteOrder: async () => false,
   updateOrderStatus: async () => false,
@@ -333,6 +341,7 @@ function formatTripItemString(
 
 export function OrderProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<Order[]>([]);
+  const [unavailableOrders, setUnavailableOrders] = useState<UnavailableOrder[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const ordersRef = useRef<Order[]>(orders);
 
@@ -411,6 +420,119 @@ export function OrderProvider({ children }: { children: ReactNode }) {
 
     return () => unsubscribe();
   }, []);
+
+  // Real-time listener for unavailable-to-deliver orders (kept strictly separate from normal orders)
+  useEffect(() => {
+    const unavailCol = collection(db, "unavailable_orders");
+    const q = query(unavailCol, orderBy("createdAt", "desc"));
+
+    const normalizeUnavailableDoc = (docSnapshot: QueryDocumentSnapshot): UnavailableOrder => {
+      const data = docSnapshot.data();
+      const createdAtVal = data.createdAt ? normalizeDateValue(data.createdAt) : null;
+      const orderedDateVal = data.orderedDate ? normalizeDateValue(data.orderedDate) : null;
+      return {
+        id: docSnapshot.id,
+        reason: String(data.reason || ""),
+        total: Number(data.total || 0),
+        ...data,
+        createdAt: createdAtVal || orderedDateVal || new Date(),
+        orderedDate: orderedDateVal || createdAtVal || new Date(),
+        updatedAt: data.updatedAt ? normalizeDateValue(data.updatedAt) : undefined,
+      } as UnavailableOrder;
+    };
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        setUnavailableOrders(snapshot.docs.map(normalizeUnavailableDoc));
+      },
+      (error) => {
+        console.warn("Failed to load unavailable_orders:", error);
+      },
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  const addUnavailableOrder = useCallback(
+    async (orderData: Partial<UnavailableOrder> & Record<string, any>): Promise<string | null> => {
+      try {
+        const finalItems: Record<string, any>[] = Array.isArray(orderData.items) ? orderData.items : [];
+        const hasMultipleItems = finalItems.length > 0;
+        const finalItemId = hasMultipleItems ? finalItems[0].itemId || null : orderData.itemId || null;
+        const finalItemName = hasMultipleItems
+          ? finalItems.length === 1
+            ? finalItems[0].itemName || ""
+            : `${finalItems[0].itemName || "Item"} (+${finalItems.length - 1} more)`
+          : orderData.itemName || "";
+        const finalQuantity = hasMultipleItems
+          ? finalItems.reduce((sum, itm) => sum + Number(itm.quantity || 0), 0)
+          : Number(orderData.quantity || 0);
+
+        const cd = normalizeDateValue(orderData.createdAt);
+        if (isDateOnly(cd)) {
+          const now = new Date();
+          cd.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+        }
+
+        const payload: Record<string, any> = {
+          customerId: orderData.customerId || null,
+          customerName: orderData.customerName || "Customer",
+          customerType: orderData.customerType || "customer",
+          customerPhone: orderData.customerPhone || "",
+          customerPhoneNumbers: Array.isArray(orderData.customerPhoneNumbers) ? orderData.customerPhoneNumbers : [],
+          customerAddress: orderData.customerAddress || "",
+          reason: String(orderData.reason || "").trim(),
+          items: finalItems,
+          itemId: finalItemId,
+          itemName: finalItemName,
+          quantity: finalQuantity,
+          total: roundCurrency(Number(orderData.total || 0)),
+          notes: orderData.notes ? String(orderData.notes).trim() : "",
+          orderedDate: normalizeDateValue(orderData.orderedDate || orderData.createdAt),
+          createdAt: cd,
+          updatedAt: new Date(),
+        };
+
+        const docRef = await addDoc(collection(db, "unavailable_orders"), payload);
+        return docRef.id;
+      } catch (error) {
+        console.error("Error adding unavailable order:", error);
+        return null;
+      }
+    },
+    [],
+  );
+
+  const updateUnavailableOrderReason = useCallback(
+    async (orderId: string, reason: string): Promise<boolean> => {
+      try {
+        const ref = doc(db, "unavailable_orders", orderId);
+        await updateDoc(ref, {
+          reason: reason.trim(),
+          updatedAt: new Date(),
+        });
+        return true;
+      } catch (error) {
+        console.error("Error updating unavailable order reason:", error);
+        return false;
+      }
+    },
+    [],
+  );
+
+  const deleteUnavailableOrder = useCallback(
+    async (orderId: string): Promise<boolean> => {
+      try {
+        await deleteDoc(doc(db, "unavailable_orders", orderId));
+        return true;
+      } catch (error) {
+        console.error("Error deleting unavailable order:", error);
+        return false;
+      }
+    },
+    [],
+  );
 
   const addOrder = useCallback(
     async (orderData: Partial<Order> & Record<string, any>): Promise<string | null> => {
@@ -1819,8 +1941,12 @@ export function OrderProvider({ children }: { children: ReactNode }) {
   const contextValue = useMemo<OrderContextType>(
     () => ({
       orders,
+      unavailableOrders,
       loading,
       addOrder,
+      addUnavailableOrder,
+      updateUnavailableOrderReason,
+      deleteUnavailableOrder,
       editOrder,
       deleteOrder,
       updateOrderStatus,
@@ -1830,10 +1956,14 @@ export function OrderProvider({ children }: { children: ReactNode }) {
     }),
     [
       orders,
+      unavailableOrders,
       loading,
       todaySales,
       todayOrdersCount,
       addOrder,
+      addUnavailableOrder,
+      updateUnavailableOrderReason,
+      deleteUnavailableOrder,
       editOrder,
       deleteOrder,
       updateOrderStatus,

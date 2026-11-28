@@ -1,21 +1,18 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { MaterialIcons } from "@expo/vector-icons";
+import { Image } from "expo-image";
+import { useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  StyleSheet,
-  View,
-  Text,
-  ScrollView,
-  Pressable,
   ActivityIndicator,
-  Modal,
   Alert,
   KeyboardAvoidingView,
-  Platform,
-  FlatList,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View
 } from "react-native";
-import { Image } from "expo-image";
-import { MaterialIcons } from "@expo/vector-icons";
-import { useResponsive } from "../../utils/responsive";
-import { useRouter } from "expo-router";
 import ProtectedRoute from "../../app/components/ProtectedRoute";
 import { useTheme } from "../../app/context/ThemeContext";
 import {
@@ -30,6 +27,7 @@ import {
   pickAndImportImage,
   shareLocalImage,
 } from "../../src/services/localImageStorageService";
+import { useResponsive } from "../../utils/responsive";
 
 const GRID_PADDING = 16;
 const GRID_GAP = 12;
@@ -347,7 +345,7 @@ function LocalImageStorageScreen() {
         animationType="slide"
         onRequestClose={() => setSelectedImage(null)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
           {selectedImage && (
             <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.lg) }]}>
               {/* Modal Header */}

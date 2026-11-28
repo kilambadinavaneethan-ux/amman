@@ -136,6 +136,27 @@ export interface Order {
   [key: string]: unknown;
 }
 
+export interface UnavailableOrder {
+  id: string;
+  customerId?: string | null;
+  customerName?: string;
+  customerType?: string;
+  customerPhone?: string;
+  customerPhoneNumbers?: string[];
+  customerAddress?: string;
+  reason: string;
+  items?: OrderLineItem[];
+  itemId?: string | null;
+  itemName?: string;
+  quantity?: number;
+  total?: number;
+  notes?: string;
+  orderedDate?: DateInput;
+  createdAt?: DateInput;
+  updatedAt?: DateInput;
+  [key: string]: unknown;
+}
+
 export interface Expense {
   id: string;
   title?: string;
@@ -227,6 +248,14 @@ export interface RawMaterialSupplier {
   collectorName?: string | null;
   notes?: string;
   profileMarkings?: string[];
+  rateHistory?: Array<{
+    rate: number;
+    billingSystem?: string;
+    effectiveFrom: string;
+    effectiveTo?: string | null;
+    notes?: string;
+    createdAt?: DateInput;
+  }>;
   createdAt?: DateInput;
   updatedAt?: DateInput;
   [key: string]: unknown;
@@ -261,6 +290,14 @@ export interface Worker {
   collectorName?: string | null;
   notes?: string;
   profileMarkings?: string[];
+  rateHistory?: Array<{
+    rate: number;
+    billingSystem?: string;
+    effectiveFrom: string;
+    effectiveTo?: string | null;
+    notes?: string;
+    createdAt?: DateInput;
+  }>;
   createdAt?: DateInput;
   updatedAt?: DateInput;
   [key: string]: unknown;
@@ -275,6 +312,11 @@ export interface WorkerAttendance {
   dateKey?: string;
   overtimeHours?: number;
   piecesProduced?: number;
+  pieceRate?: number;
+  dailyWage?: number;
+  overtimeRate?: number;
+  rate?: number;
+  billingSystem?: string;
   wageEarned?: number;
   notes?: string;
   createdAt?: DateInput;
@@ -336,6 +378,14 @@ export interface DeliveryPartner {
   collectorName?: string | null;
   notes?: string;
   profileMarkings?: string[];
+  rateHistory?: Array<{
+    rate: number;
+    billingSystem?: string;
+    effectiveFrom: string;
+    effectiveTo?: string | null;
+    notes?: string;
+    createdAt?: DateInput;
+  }>;
   createdAt?: DateInput;
   updatedAt?: DateInput;
   [key: string]: unknown;
@@ -440,6 +490,7 @@ export interface InventoryItem {
   rateType?: string;
   unit?: string;
   status?: string;
+  isNotesCompulsory?: boolean;
   imageUrl?: string | null;
   createdAt?: DateInput;
   updatedAt?: DateInput;
@@ -465,10 +516,13 @@ export interface UserProfile {
   businessName?: string;
   companyName?: string;
   name?: string;
+  designation?: string;
+  tagline?: string;
   company?: CompanyInfo;
   email?: string;
   mobile?: string;
   phone?: string;
+  whatsapp?: string;
   address?: string;
   gstin?: string;
   gstNo?: string;

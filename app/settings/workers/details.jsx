@@ -3,26 +3,56 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { collection, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
 import { useContext, useEffect, useMemo, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Modal,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
-import ProtectedRoute from "../../components/ProtectedRoute";
+import { db, normalizeDateValue } from "../../../src/config/firebase";
+import { getAttendanceUnitRate, getAttendanceWage } from "../../../utils/ledgerCalculations";
+import { useResponsive } from "../../../utils/responsive";
+import { buildWorkerStatement, filterWorkerStatement } from "../../../utils/workerStatement";
+import {
+  exportWorkerStatementCsv,
+  exportWorkerStatementPdf,
+  printWorkerStatement,
+  shareWorkerStatementText,
+} from "../../../src/services/sharing/workerStatementService";
 import BackButton from "../../components/BackButton";
 import EasyCalendarModal from "../../components/EasyCalendarModal";
+import ProtectedRoute from "../../components/ProtectedRoute";
 import { ItemContext } from "../../context/ItemContext";
-import { useTheme } from "../../context/ThemeContext";
-import { useResponsive } from "../../../utils/responsive";
-import { WorkerContext } from "../../context/WorkerContext";
 import { OrderContext } from "../../context/OrderContext";
-import { db, normalizeDateValue } from "../../../src/config/firebase";
+import { useTheme } from "../../context/ThemeContext";
+import { UserContext } from "../../context/UserContext";
+import { WorkerContext } from "../../context/WorkerContext";
+
+const WORKER_STMT_TYPE_CONFIG = {
+  attendance: { label: "Shift", icon: "how-to-reg", color: "#4f46e5", bg: "#e0e7ff" },
+  loading: { label: "Loading", icon: "arrow-upward", color: "#059669", bg: "#ecfdf5" },
+  unloading: { label: "Unloading", icon: "arrow-downward", color: "#0d9488", bg: "#ccfbf1" },
+  payment: { label: "Payout", icon: "payments", color: "#dc2626", bg: "#fef2f2" },
+  bonus: { label: "Bonus", icon: "stars", color: "#d97706", bg: "#fef3c7" },
+  order: { label: "Brick Order", icon: "shopping-bag", color: "#2563eb", bg: "#eff6ff" },
+  order_payment: { label: "Order Pay", icon: "receipt", color: "#0284c7", bg: "#e0f2fe" },
+};
+
+const formatStmtMoney = (val, symbol) => {
+  const num = Number(val || 0);
+  return `${symbol}${Math.abs(num).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+};
+
+const formatStmtBalSuffix = (val) => {
+  const num = Number(val || 0);
+  if (Math.abs(num) < 0.01) return "Settled";
+  return num > 0 ? "Due" : "Adv";
+};
 
 function WorkerDetails() {
   const { theme } = useTheme();
@@ -46,6 +76,8 @@ function WorkerDetails() {
   } = useContext(WorkerContext);
   const { items } = useContext(ItemContext);
   const { orders } = useContext(OrderContext);
+  const { profile } = useContext(UserContext);
+  const currencySymbol = profile?.currency || "₹";
   const worker = workers.find((w) => w.id === id);
 
   const [attendanceLog, setAttendanceLog] = useState([]);
@@ -53,6 +85,15 @@ function WorkerDetails() {
   const [bonusLog, setBonusLog] = useState([]);
   const [orderPaymentsLog, setOrderPaymentsLog] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
+
+  // Worker Account Statement UI States
+  const [stmtViewMode, setStmtViewMode] = useState("all"); // "all" | "daily"
+  const [stmtSearchQuery, setStmtSearchQuery] = useState("");
+  const [stmtTypeFilter, setStmtTypeFilter] = useState("all"); // "all" | "attendance" | "loading" | "payment" | "bonus" | "order"
+  const [stmtDirectionFilter, setStmtDirectionFilter] = useState("all"); // "all" | "credit" | "debit"
+  const [stmtSortOrder, setStmtSortOrder] = useState("newest"); // "newest" | "oldest"
+  const [exportModalVisible, setExportModalVisible] = useState(false);
+  const [exportingAction, setExportingAction] = useState(null);
 
   useEffect(() => {
     if (!id) return;
@@ -204,10 +245,6 @@ function WorkerDetails() {
     };
   }, [filteredWorkerCustomerOrders]);
 
-  const filteredOrderPaymentsLog = useMemo(() => {
-    return orderPaymentsLog.filter((p) => isDateInSelectedFilter(p.createdAt));
-  }, [orderPaymentsLog, dateFilter, customStart, customEnd]);
-
   // Active products (all brick types) and raw material items mapping
   const allBrickProducts = useMemo(() => {
     const products = (items || []).filter(
@@ -289,22 +326,7 @@ function WorkerDetails() {
     if (!worker) return 0;
     return filteredAttendanceLog.reduce((sum, att) => {
       if (att.status === "absent") return sum;
-      let wage = 0;
-      if (worker.billingSystem === "Piece-Rate") {
-        wage = Number(att.piecesProduced || 0) * Number(worker.pieceRate || 0);
-      } else {
-        const dailyWage = Number(worker.dailyWage || 0);
-        const otHours = Number(att.overtimeHours || 0);
-        const overtimeRate = Number(worker.overtimeRate || dailyWage / 8);
-        
-        if (att.status === "present") {
-          wage = dailyWage;
-        } else if (att.status === "half-day") {
-          wage = dailyWage / 2;
-        }
-        wage += otHours * overtimeRate;
-      }
-      return sum + wage;
+      return sum + getAttendanceWage(att, worker);
     }, 0);
   }, [filteredAttendanceLog, worker]);
 
@@ -338,35 +360,32 @@ function WorkerDetails() {
   const earningHistory = useMemo(() => {
     const list = [];
     if (!worker) return list;
-    
+
     // 1. Add attendance earnings
     filteredAttendanceLog.forEach((att) => {
       if (att.status === "absent") return;
-      
-      let amount = 0;
+
+      const amount = getAttendanceWage(att, worker);
+      const unitRate = getAttendanceUnitRate(att, worker);
       let description = "";
       if (worker.billingSystem === "Piece-Rate") {
-        amount = Number(att.piecesProduced || 0) * Number(worker.pieceRate || 0);
-        description = `Production: ${att.piecesProduced} units @ ₹${worker.pieceRate || 0}/pc`;
+        description = `Production: ${att.piecesProduced} units @ ₹${unitRate}/pc`;
       } else {
-        const dailyWage = Number(worker.dailyWage || 0);
+        const dailyWage = unitRate;
         const otHours = Number(att.overtimeHours || 0);
-        const overtimeRate = Number(worker.overtimeRate || dailyWage / 8);
-        
+        const overtimeRate = Number(att.overtimeRate || worker.overtimeRate || (dailyWage > 0 ? dailyWage / 8 : 0));
+
         if (att.status === "present") {
-          amount = dailyWage;
-          description = "Attendance: Present";
+          description = `Attendance: Present (@ ₹${dailyWage}/day)`;
         } else if (att.status === "half-day") {
-          amount = dailyWage / 2;
-          description = "Attendance: Half-Day";
+          description = `Attendance: Half-Day (@ ₹${dailyWage / 2})`;
         }
-        
+
         if (otHours > 0) {
-          amount += otHours * overtimeRate;
           description += ` + ${otHours}h OT`;
         }
       }
-      
+
       const dateObj = att.createdAt instanceof Date ? att.createdAt : new Date(att.createdAt);
       list.push({
         id: att.id,
@@ -382,7 +401,7 @@ function WorkerDetails() {
     filteredWorkerLoadingOrders.forEach((o) => {
       const charge = Number(o.loadingCharge || 0);
       if (charge <= 0) return;
-      
+
       const dateObj = o.createdAt instanceof Date ? o.createdAt : (o.createdAt?.toDate ? o.createdAt.toDate() : new Date(o.createdAt));
       list.push({
         id: `load-${o.id}`,
@@ -398,7 +417,7 @@ function WorkerDetails() {
     filteredWorkerUnloadingOrders.forEach((o) => {
       const charge = Number(o.unloadingCharge || 0);
       if (charge <= 0) return;
-      
+
       const dateObj = o.createdAt instanceof Date ? o.createdAt : (o.createdAt?.toDate ? o.createdAt.toDate() : new Date(o.createdAt));
       list.push({
         id: `unload-${o.id}`,
@@ -429,6 +448,105 @@ function WorkerDetails() {
     // Sort chronologically (newest first)
     return list.sort((a, b) => b.date.getTime() - a.date.getTime());
   }, [filteredAttendanceLog, filteredWorkerLoadingOrders, filteredWorkerUnloadingOrders, filteredBonusLog, worker]);
+
+  // Unified Worker Account Statement Calculation
+  const chronologicalStatement = useMemo(() => {
+    if (!worker?.id) return [];
+    return buildWorkerStatement({
+      worker,
+      attendanceLogs: attendanceLog,
+      paymentLogs: paymentLog,
+      bonusLogs: bonusLog,
+      orders,
+      orderPaymentLogs: orderPaymentsLog,
+    });
+  }, [worker, attendanceLog, paymentLog, bonusLog, orders, orderPaymentsLog]);
+
+  const {
+    filteredChronological,
+    summary: stmtSummary,
+    dailySummaries,
+  } = useMemo(() => {
+    return filterWorkerStatement({
+      chronologicalEntries: chronologicalStatement,
+      datePreset: dateFilter,
+      customStart,
+      customEnd,
+      typeFilter: stmtTypeFilter,
+      directionFilter: stmtDirectionFilter,
+      searchQuery: stmtSearchQuery,
+    });
+  }, [
+    chronologicalStatement,
+    dateFilter,
+    customStart,
+    customEnd,
+    stmtTypeFilter,
+    stmtDirectionFilter,
+    stmtSearchQuery,
+  ]);
+
+  const displayedStatementEntries = useMemo(() => {
+    return stmtSortOrder === "newest"
+      ? [...filteredChronological].reverse()
+      : filteredChronological;
+  }, [filteredChronological, stmtSortOrder]);
+
+  const displayedDailySummaries = useMemo(() => {
+    return stmtSortOrder === "newest"
+      ? [...dailySummaries].reverse()
+      : dailySummaries;
+  }, [dailySummaries, stmtSortOrder]);
+
+  const statementPeriodLabel = useMemo(() => {
+    if (dateFilter === "all") return "All Time";
+    if (dateFilter === "today") return "Today";
+    if (dateFilter === "week") return "This Week";
+    if (dateFilter === "month") return "This Month";
+    if (dateFilter === "year") return "This Year";
+    if (dateFilter === "custom") {
+      const sLabel = customStart ? customStart.toLocaleDateString("en-IN") : "Start";
+      const eLabel = customEnd ? customEnd.toLocaleDateString("en-IN") : "Today";
+      return `${sLabel} - ${eLabel}`;
+    }
+    return "All Time";
+  }, [dateFilter, customStart, customEnd]);
+
+  const handleOpenStatementExport = () => {
+    if (chronologicalStatement.length === 0 && filteredChronological.length === 0) {
+      Alert.alert("No Entries", "No statement entries available to export.");
+      return;
+    }
+    setExportModalVisible(true);
+  };
+
+  const handleRunStatementExport = async (mode) => {
+    if (!worker) return;
+    setExportingAction(mode);
+    try {
+      const payload = {
+        worker,
+        currencySymbol,
+        periodLabel: statementPeriodLabel,
+        entries: displayedStatementEntries,
+        dailySummaries: displayedDailySummaries,
+        summary: stmtSummary,
+        company: profile || {},
+      };
+      if (mode === "pdf") {
+        await exportWorkerStatementPdf(payload);
+      } else if (mode === "csv") {
+        await exportWorkerStatementCsv(payload);
+      } else if (mode === "text") {
+        await shareWorkerStatementText(payload);
+      } else if (mode === "print") {
+        await printWorkerStatement(payload);
+      }
+      setExportModalVisible(false);
+    } finally {
+      setExportingAction(null);
+    }
+  };
 
   // Attendance modal
   const [showAttendanceModal, setShowAttendanceModal] = useState(false);
@@ -462,6 +580,7 @@ function WorkerDetails() {
   const [editAttHours, setEditAttHours] = useState("8");
   const [editAttOvertime, setEditAttOvertime] = useState("0");
   const [editAttPieces, setEditAttPieces] = useState("");
+  const [editAttRate, setEditAttRate] = useState("");
   const [editAttNotes, setEditAttNotes] = useState("");
   // Edit bonus values
   const [editBonusReason, setEditBonusReason] = useState("");
@@ -474,12 +593,14 @@ function WorkerDetails() {
   const handleOpenEditLog = (logItem, type) => {
     setSelectedLog({ ...logItem, type });
     setEditLogDate(logItem.createdAt instanceof Date ? logItem.createdAt : new Date(logItem.createdAt));
-    
+
     if (type === "attendance") {
       setEditAttStatus(logItem.status || "present");
       setEditAttHours(String(logItem.hoursWorked || 0));
       setEditAttOvertime(String(logItem.overtimeHours || 0));
       setEditAttPieces(String(logItem.piecesProduced || 0));
+      const appliedUnitRate = getAttendanceUnitRate(logItem, worker);
+      setEditAttRate(String(appliedUnitRate));
       setEditAttNotes(logItem.notes || "");
     } else if (type === "bonus") {
       setEditPayAmount(String(logItem.amount || 0));
@@ -496,14 +617,17 @@ function WorkerDetails() {
   const handleSaveEditLog = async () => {
     if (!selectedLog) return;
     setEditSaving(true);
-    
+
     try {
       if (selectedLog.type === "attendance") {
+        const parsedRate = parseFloat(editAttRate);
         const updatedData = {
           status: editAttStatus,
           hoursWorked: parseFloat(editAttHours) || 0,
           overtimeHours: parseFloat(editAttOvertime) || 0,
           piecesProduced: worker.billingSystem === "Piece-Rate" ? parseFloat(editAttPieces) || 0 : 0,
+          pieceRate: !isNaN(parsedRate) && parsedRate >= 0 ? parsedRate : undefined,
+          rate: !isNaN(parsedRate) && parsedRate >= 0 ? parsedRate : undefined,
           notes: editAttNotes.trim(),
           date: editLogDate.toISOString().split("T")[0],
         };
@@ -566,7 +690,7 @@ function WorkerDetails() {
   const handleDeleteLog = () => {
     if (!selectedLog) return;
     const typeLabel = selectedLog.type === "attendance" ? "Attendance" : selectedLog.type === "bonus" ? "Bonus" : "Payment";
-    
+
     Alert.alert(
       `Delete ${typeLabel} Record`,
       `Are you sure you want to permanently delete this ${typeLabel.toLowerCase()} record? This will automatically update the worker's pending/paid wage balance.`,
@@ -586,7 +710,7 @@ function WorkerDetails() {
               } else {
                 success = await deleteWorkerPayment(selectedLog.id, selectedLog);
               }
-              
+
               if (success) {
                 Alert.alert("Deleted", `${typeLabel} record has been deleted.`);
                 setShowEditLogModal(false);
@@ -615,215 +739,225 @@ function WorkerDetails() {
         animationType="slide"
         onRequestClose={() => setShowEditLogModal(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
-            <ScrollView style={{ maxHeight: Math.round(hp(74)) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
-            <Text style={styles.modalTitle}>
-              Edit {selectedLog.type === "attendance" ? "Attendance" : selectedLog.type === "bonus" ? "Bonus" : "Payment"} Log
-            </Text>
-
-            <Text style={styles.label}>Transaction Date *</Text>
-            <Pressable
-              style={styles.dateSelector}
-              onPress={() => setIsLogCalendarOpen(true)}
-            >
-              <MaterialIcons name="calendar-today" size={18} color={colors.accent.primary} style={{ marginRight: 8 }} />
-              <Text style={styles.dateSelectorText}>
-                {editLogDate.toLocaleDateString("en-IN", {
-                  day: "numeric",
-                  month: "long",
-                  year: "numeric",
-                })}
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
+              <Text style={styles.modalTitle}>
+                Edit {selectedLog.type === "attendance" ? "Attendance" : selectedLog.type === "bonus" ? "Bonus" : "Payment"} Log
               </Text>
-              <MaterialIcons name="edit" size={16} color={colors.text.muted} style={{ marginLeft: "auto" }} />
-            </Pressable>
 
-            {selectedLog.type === "attendance" ? (
-              <>
-                <Text style={styles.label}>Status</Text>
-                <View style={styles.segmentRow}>
-                  {["present", "half-day", "absent"].map((s) => {
-                    const active = editAttStatus === s;
-                    return (
-                      <Pressable
-                        key={s}
-                        style={[
-                          styles.segmentBtn,
-                          active && {
-                            backgroundColor: attStatusColor[s],
-                            borderColor: attStatusColor[s],
-                          },
-                        ]}
-                        onPress={() => setEditAttStatus(s)}
-                      >
-                        <Text
-                          style={[
-                            styles.segmentBtnText,
-                            active && { color: colors.bg.card },
-                          ]}
-                        >
-                          {s === "half-day"
-                            ? "Half Day"
-                            : s.charAt(0).toUpperCase() + s.slice(1)}
-                        </Text>
-                      </Pressable>
-                    );
+              <Text style={styles.label}>Transaction Date *</Text>
+              <Pressable
+                style={styles.dateSelector}
+                onPress={() => setIsLogCalendarOpen(true)}
+              >
+                <MaterialIcons name="calendar-today" size={18} color={colors.accent.primary} style={{ marginRight: 8 }} />
+                <Text style={styles.dateSelectorText}>
+                  {editLogDate.toLocaleDateString("en-IN", {
+                    day: "numeric",
+                    month: "long",
+                    year: "numeric",
                   })}
-                </View>
+                </Text>
+                <MaterialIcons name="edit" size={16} color={colors.text.muted} style={{ marginLeft: "auto" }} />
+              </Pressable>
 
-                {editAttStatus !== "absent" &&
-                  (worker.billingSystem === "Piece-Rate" ? (
-                    <>
-                      <Text style={styles.label}>Pieces Produced *</Text>
-                      <TextInput
-                        value={editAttPieces}
-                        onChangeText={setEditAttPieces}
-                        keyboardType="numeric"
-                        placeholder="0"
-                        placeholderTextColor={colors.text.muted}
-                        style={styles.input}
-                      />
-                    </>
+              {selectedLog.type === "attendance" ? (
+                <>
+                  <Text style={styles.label}>Status</Text>
+                  <View style={styles.segmentRow}>
+                    {["present", "half-day", "absent"].map((s) => {
+                      const active = editAttStatus === s;
+                      return (
+                        <Pressable
+                          key={s}
+                          style={[
+                            styles.segmentBtn,
+                            active && {
+                              backgroundColor: attStatusColor[s],
+                              borderColor: attStatusColor[s],
+                            },
+                          ]}
+                          onPress={() => setEditAttStatus(s)}
+                        >
+                          <Text
+                            style={[
+                              styles.segmentBtnText,
+                              active && { color: colors.bg.card },
+                            ]}
+                          >
+                            {s === "half-day"
+                              ? "Half Day"
+                              : s.charAt(0).toUpperCase() + s.slice(1)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {editAttStatus !== "absent" &&
+                    (worker.billingSystem === "Piece-Rate" ? (
+                      <>
+                        <Text style={styles.label}>Pieces Produced *</Text>
+                        <TextInput
+                          value={editAttPieces}
+                          onChangeText={setEditAttPieces}
+                          keyboardType="numeric"
+                          placeholder="0"
+                          placeholderTextColor={colors.text.muted}
+                          style={styles.input}
+                        />
+
+                        <Text style={styles.label}>Rate per Unit (₹)</Text>
+                        <TextInput
+                          value={editAttRate}
+                          onChangeText={setEditAttRate}
+                          keyboardType="numeric"
+                          placeholder="e.g. 210"
+                          placeholderTextColor={colors.text.muted}
+                          style={styles.input}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <Text style={styles.label}>Hours Worked</Text>
+                        <TextInput
+                          value={editAttHours}
+                          onChangeText={setEditAttHours}
+                          keyboardType="numeric"
+                          style={styles.input}
+                        />
+
+                        <Text style={styles.label}>Overtime Hours</Text>
+                        <TextInput
+                          value={editAttOvertime}
+                          onChangeText={setEditAttOvertime}
+                          keyboardType="numeric"
+                          style={styles.input}
+                        />
+                      </>
+                    ))}
+
+                  <Text style={styles.label}>Notes</Text>
+                  <TextInput
+                    value={editAttNotes}
+                    onChangeText={setEditAttNotes}
+                    placeholder="Optional notes"
+                    placeholderTextColor={colors.text.muted}
+                    style={styles.input}
+                  />
+                </>
+              ) : selectedLog.type === "bonus" ? (
+                <>
+                  <Text style={styles.label}>Bonus Amount (₹) *</Text>
+                  <TextInput
+                    value={editPayAmount}
+                    onChangeText={setEditPayAmount}
+                    keyboardType="numeric"
+                    placeholder="e.g. 1000"
+                    placeholderTextColor={colors.text.muted}
+                    style={styles.input}
+                  />
+
+                  <Text style={styles.label}>Bonus Category / Reason</Text>
+                  <TextInput
+                    value={editBonusReason}
+                    onChangeText={setEditBonusReason}
+                    placeholder="e.g. Festival Bonus"
+                    placeholderTextColor={colors.text.muted}
+                    style={styles.input}
+                  />
+
+                  <Text style={styles.label}>Notes</Text>
+                  <TextInput
+                    value={editPayNotes}
+                    onChangeText={setEditPayNotes}
+                    placeholder="Optional notes"
+                    placeholderTextColor={colors.text.muted}
+                    style={styles.input}
+                  />
+                </>
+              ) : (
+                <>
+                  <Text style={styles.label}>Amount (₹) *</Text>
+                  <TextInput
+                    value={editPayAmount}
+                    onChangeText={setEditPayAmount}
+                    keyboardType="numeric"
+                    placeholder="e.g. 5000"
+                    placeholderTextColor={colors.text.muted}
+                    style={styles.input}
+                  />
+
+                  <Text style={styles.label}>Payment Method</Text>
+                  <View style={styles.segmentRow}>
+                    {["Cash", "UPI", "Bank", "Other"].map((m) => {
+                      const active = editPayMethod === m;
+                      return (
+                        <Pressable
+                          key={m}
+                          style={[
+                            styles.segmentBtn,
+                            active && styles.segmentBtnActive,
+                          ]}
+                          onPress={() => setEditPayMethod(m)}
+                        >
+                          <Text
+                            style={[
+                              styles.segmentBtnText,
+                              active && { color: colors.bg.card },
+                            ]}
+                          >
+                            {m}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <Text style={styles.label}>Notes</Text>
+                  <TextInput
+                    value={editPayNotes}
+                    onChangeText={setEditPayNotes}
+                    placeholder="Optional notes"
+                    placeholderTextColor={colors.text.muted}
+                    style={styles.input}
+                  />
+                </>
+              )}
+
+              <View style={styles.ledgerActionsRow}>
+                <Pressable
+                  disabled={editSaving}
+                  style={styles.ledgerDeleteBtn}
+                  onPress={handleDeleteLog}
+                >
+                  <MaterialIcons name="delete" size={20} color="#FFFFFF" style={{ marginRight: 6 }} />
+                  <Text style={styles.ledgerDeleteBtnText}>Delete</Text>
+                </Pressable>
+
+                <Pressable
+                  disabled={editSaving}
+                  style={styles.ledgerSaveBtn}
+                  onPress={handleSaveEditLog}
+                >
+                  {editSaving ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
                     <>
-                      <Text style={styles.label}>Hours Worked</Text>
-                      <TextInput
-                        value={editAttHours}
-                        onChangeText={setEditAttHours}
-                        keyboardType="numeric"
-                        style={styles.input}
-                      />
-
-                      <Text style={styles.label}>Overtime Hours</Text>
-                      <TextInput
-                        value={editAttOvertime}
-                        onChangeText={setEditAttOvertime}
-                        keyboardType="numeric"
-                        style={styles.input}
-                      />
+                      <MaterialIcons name="save" size={20} color="#FFFFFF" style={{ marginRight: 6 }} />
+                      <Text style={styles.ledgerSaveBtnText}>Save</Text>
                     </>
-                  ))}
-
-                <Text style={styles.label}>Notes</Text>
-                <TextInput
-                  value={editAttNotes}
-                  onChangeText={setEditAttNotes}
-                  placeholder="Optional notes"
-                  placeholderTextColor={colors.text.muted}
-                  style={styles.input}
-                />
-              </>
-            ) : selectedLog.type === "bonus" ? (
-              <>
-                <Text style={styles.label}>Bonus Amount (₹) *</Text>
-                <TextInput
-                  value={editPayAmount}
-                  onChangeText={setEditPayAmount}
-                  keyboardType="numeric"
-                  placeholder="e.g. 1000"
-                  placeholderTextColor={colors.text.muted}
-                  style={styles.input}
-                />
-
-                <Text style={styles.label}>Bonus Category / Reason</Text>
-                <TextInput
-                  value={editBonusReason}
-                  onChangeText={setEditBonusReason}
-                  placeholder="e.g. Festival Bonus"
-                  placeholderTextColor={colors.text.muted}
-                  style={styles.input}
-                />
-
-                <Text style={styles.label}>Notes</Text>
-                <TextInput
-                  value={editPayNotes}
-                  onChangeText={setEditPayNotes}
-                  placeholder="Optional notes"
-                  placeholderTextColor={colors.text.muted}
-                  style={styles.input}
-                />
-              </>
-            ) : (
-              <>
-                <Text style={styles.label}>Amount (₹) *</Text>
-                <TextInput
-                  value={editPayAmount}
-                  onChangeText={setEditPayAmount}
-                  keyboardType="numeric"
-                  placeholder="e.g. 5000"
-                  placeholderTextColor={colors.text.muted}
-                  style={styles.input}
-                />
-
-                <Text style={styles.label}>Payment Method</Text>
-                <View style={styles.segmentRow}>
-                  {["Cash", "UPI", "Bank", "Other"].map((m) => {
-                    const active = editPayMethod === m;
-                    return (
-                      <Pressable
-                        key={m}
-                        style={[
-                          styles.segmentBtn,
-                          active && styles.segmentBtnActive,
-                        ]}
-                        onPress={() => setEditPayMethod(m)}
-                      >
-                        <Text
-                          style={[
-                            styles.segmentBtnText,
-                            active && { color: colors.bg.card },
-                          ]}
-                        >
-                          {m}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                <Text style={styles.label}>Notes</Text>
-                <TextInput
-                  value={editPayNotes}
-                  onChangeText={setEditPayNotes}
-                  placeholder="Optional notes"
-                  placeholderTextColor={colors.text.muted}
-                  style={styles.input}
-                />
-              </>
-            )}
-
-            <View style={styles.ledgerActionsRow}>
-              <Pressable
-                disabled={editSaving}
-                style={styles.ledgerDeleteBtn}
-                onPress={handleDeleteLog}
-              >
-                <MaterialIcons name="delete" size={20} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <Text style={styles.ledgerDeleteBtnText}>Delete</Text>
-              </Pressable>
+                  )}
+                </Pressable>
+              </View>
 
               <Pressable
-                disabled={editSaving}
-                style={styles.ledgerSaveBtn}
-                onPress={handleSaveEditLog}
+                style={{ marginTop: 12, alignItems: "center", paddingVertical: 4 }}
+                onPress={() => setShowEditLogModal(false)}
               >
-                {editSaving ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <>
-                    <MaterialIcons name="save" size={20} color="#FFFFFF" style={{ marginRight: 6 }} />
-                    <Text style={styles.ledgerSaveBtnText}>Save</Text>
-                  </>
-                )}
+                <Text style={{ color: colors.text.muted, fontWeight: "700" }}>Cancel</Text>
               </Pressable>
-            </View>
-
-            <Pressable
-              style={{ marginTop: 12, alignItems: "center", paddingVertical: 4 }}
-              onPress={() => setShowEditLogModal(false)}
-            >
-              <Text style={{ color: colors.text.muted, fontWeight: "700" }}>Cancel</Text>
-            </Pressable>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -1082,103 +1216,103 @@ function WorkerDetails() {
         animationType="slide"
         onRequestClose={() => !attSaving && setShowAttendanceModal(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
-            <ScrollView style={{ maxHeight: Math.round(hp(74)) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
-            <Text style={styles.modalTitle}>Log Attendance</Text>
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
+              <Text style={styles.modalTitle}>Log Attendance</Text>
 
-            <Text style={styles.label}>Status</Text>
-            <View style={styles.segmentRow}>
-              {["present", "half-day", "absent"].map((s) => {
-                const active = attStatus === s;
-                return (
-                  <Pressable
-                    key={s}
-                    style={[
-                      styles.segmentBtn,
-                      active && {
-                        backgroundColor: attStatusColor[s],
-                        borderColor: attStatusColor[s],
-                      },
-                    ]}
-                    onPress={() => setAttStatus(s)}
-                  >
-                    <Text
+              <Text style={styles.label}>Status</Text>
+              <View style={styles.segmentRow}>
+                {["present", "half-day", "absent"].map((s) => {
+                  const active = attStatus === s;
+                  return (
+                    <Pressable
+                      key={s}
                       style={[
-                        styles.segmentBtnText,
-                        active && { color: colors.bg.card },
+                        styles.segmentBtn,
+                        active && {
+                          backgroundColor: attStatusColor[s],
+                          borderColor: attStatusColor[s],
+                        },
                       ]}
+                      onPress={() => setAttStatus(s)}
                     >
-                      {s === "half-day"
-                        ? "Half Day"
-                        : s.charAt(0).toUpperCase() + s.slice(1)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                      <Text
+                        style={[
+                          styles.segmentBtnText,
+                          active && { color: colors.bg.card },
+                        ]}
+                      >
+                        {s === "half-day"
+                          ? "Half Day"
+                          : s.charAt(0).toUpperCase() + s.slice(1)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            {attStatus !== "absent" &&
-              (worker.billingSystem === "Piece-Rate" ? (
-                <>
-                  <Text style={styles.label}>Pieces Produced *</Text>
-                  <TextInput
-                    value={attPieces === "0" ? "" : attPieces}
-                    onChangeText={setAttPieces}
-                    keyboardType="numeric"
-                    placeholder="0"
-                    placeholderTextColor={colors.text.muted}
-                    style={styles.input}
-                  />
-                </>
-              ) : (
-                <>
-                  <Text style={styles.label}>Hours Worked</Text>
-                  <TextInput
-                    value={attHours}
-                    onChangeText={setAttHours}
-                    keyboardType="numeric"
-                    style={styles.input}
-                  />
-
-                  <Text style={styles.label}>Overtime Hours</Text>
-                  <TextInput
-                    value={attOvertime}
-                    onChangeText={setAttOvertime}
-                    keyboardType="numeric"
-                    style={styles.input}
-                  />
-                </>
-              ))}
-
-            <Text style={styles.label}>Notes</Text>
-            <TextInput
-              value={attNotes}
-              onChangeText={setAttNotes}
-              placeholder="Optional notes"
-              placeholderTextColor={colors.text.muted}
-              style={styles.input}
-            />
-
-            <View style={styles.modalActions}>
-              <Pressable
-                style={styles.modalCancelBtn}
-                onPress={() => setShowAttendanceModal(false)}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                style={styles.modalSaveBtn}
-                onPress={handleLogAttendance}
-                disabled={attSaving}
-              >
-                {attSaving ? (
-                  <ActivityIndicator size="small" color="#fff" />
+              {attStatus !== "absent" &&
+                (worker.billingSystem === "Piece-Rate" ? (
+                  <>
+                    <Text style={styles.label}>Pieces Produced *</Text>
+                    <TextInput
+                      value={attPieces === "0" ? "" : attPieces}
+                      onChangeText={setAttPieces}
+                      keyboardType="numeric"
+                      placeholder="0"
+                      placeholderTextColor={colors.text.muted}
+                      style={styles.input}
+                    />
+                  </>
                 ) : (
-                  <Text style={styles.modalSaveText}>Save</Text>
-                )}
-              </Pressable>
-            </View>
+                  <>
+                    <Text style={styles.label}>Hours Worked</Text>
+                    <TextInput
+                      value={attHours}
+                      onChangeText={setAttHours}
+                      keyboardType="numeric"
+                      style={styles.input}
+                    />
+
+                    <Text style={styles.label}>Overtime Hours</Text>
+                    <TextInput
+                      value={attOvertime}
+                      onChangeText={setAttOvertime}
+                      keyboardType="numeric"
+                      style={styles.input}
+                    />
+                  </>
+                ))}
+
+              <Text style={styles.label}>Notes</Text>
+              <TextInput
+                value={attNotes}
+                onChangeText={setAttNotes}
+                placeholder="Optional notes"
+                placeholderTextColor={colors.text.muted}
+                style={styles.input}
+              />
+
+              <View style={styles.modalActions}>
+                <Pressable
+                  style={styles.modalCancelBtn}
+                  onPress={() => setShowAttendanceModal(false)}
+                >
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.modalSaveBtn}
+                  onPress={handleLogAttendance}
+                  disabled={attSaving}
+                >
+                  {attSaving ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Text style={styles.modalSaveText}>Save</Text>
+                  )}
+                </Pressable>
+              </View>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -1191,75 +1325,75 @@ function WorkerDetails() {
         animationType="slide"
         onRequestClose={() => !paySaving && setShowPaymentModal(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
-            <ScrollView style={{ maxHeight: Math.round(hp(74)) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
-            <Text style={styles.modalTitle}>Log Payment</Text>
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
+              <Text style={styles.modalTitle}>Log Payment</Text>
 
-            <Text style={styles.label}>Amount (₹)</Text>
-            <TextInput
-              value={payAmount}
-              onChangeText={setPayAmount}
-              keyboardType="numeric"
-              placeholder="e.g. 5000"
-              placeholderTextColor={colors.text.muted}
-              style={styles.input}
-            />
+              <Text style={styles.label}>Amount (₹)</Text>
+              <TextInput
+                value={payAmount}
+                onChangeText={setPayAmount}
+                keyboardType="numeric"
+                placeholder="e.g. 5000"
+                placeholderTextColor={colors.text.muted}
+                style={styles.input}
+              />
 
-            <Text style={styles.label}>Payment Method</Text>
-            <View style={styles.segmentRow}>
-              {["Cash", "UPI", "Bank", "Other"].map((m) => {
-                const active = payMethod === m;
-                return (
-                  <Pressable
-                    key={m}
-                    style={[
-                      styles.segmentBtn,
-                      active && styles.segmentBtnActive,
-                    ]}
-                    onPress={() => setPayMethod(m)}
-                  >
-                    <Text
+              <Text style={styles.label}>Payment Method</Text>
+              <View style={styles.segmentRow}>
+                {["Cash", "UPI", "Bank", "Other"].map((m) => {
+                  const active = payMethod === m;
+                  return (
+                    <Pressable
+                      key={m}
                       style={[
-                        styles.segmentBtnText,
-                        active && { color: colors.bg.card },
+                        styles.segmentBtn,
+                        active && styles.segmentBtnActive,
                       ]}
+                      onPress={() => setPayMethod(m)}
                     >
-                      {m}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                      <Text
+                        style={[
+                          styles.segmentBtnText,
+                          active && { color: colors.bg.card },
+                        ]}
+                      >
+                        {m}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            <Text style={styles.label}>Notes</Text>
-            <TextInput
-              value={payNotes}
-              onChangeText={setPayNotes}
-              placeholder="Optional notes"
-              placeholderTextColor={colors.text.muted}
-              style={styles.input}
-            />
+              <Text style={styles.label}>Notes</Text>
+              <TextInput
+                value={payNotes}
+                onChangeText={setPayNotes}
+                placeholder="Optional notes"
+                placeholderTextColor={colors.text.muted}
+                style={styles.input}
+              />
 
-            <View style={styles.modalActions}>
-              <Pressable
-                style={styles.modalCancelBtn}
-                onPress={() => setShowPaymentModal(false)}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                style={styles.modalSaveBtn}
-                onPress={handleLogPayment}
-                disabled={paySaving}
-              >
-                {paySaving ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text style={styles.modalSaveText}>Save</Text>
-                )}
-              </Pressable>
-            </View>
+              <View style={styles.modalActions}>
+                <Pressable
+                  style={styles.modalCancelBtn}
+                  onPress={() => setShowPaymentModal(false)}
+                >
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.modalSaveBtn}
+                  onPress={handleLogPayment}
+                  disabled={paySaving}
+                >
+                  {paySaving ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Text style={styles.modalSaveText}>Save</Text>
+                  )}
+                </Pressable>
+              </View>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -1272,82 +1406,82 @@ function WorkerDetails() {
         animationType="slide"
         onRequestClose={() => !bonusSaving && setShowBonusModal(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
-            <ScrollView style={{ maxHeight: Math.round(hp(74)) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
-            <Text style={styles.modalTitle}>Award Worker Bonus</Text>
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
+              <Text style={styles.modalTitle}>Award Worker Bonus</Text>
 
-            <Text style={styles.label}>Bonus Amount (₹) *</Text>
-            <TextInput
-              value={bonusAmount}
-              onChangeText={setBonusAmount}
-              keyboardType="numeric"
-              placeholder="e.g. 1000"
-              placeholderTextColor={colors.text.muted}
-              style={styles.input}
-            />
+              <Text style={styles.label}>Bonus Amount (₹) *</Text>
+              <TextInput
+                value={bonusAmount}
+                onChangeText={setBonusAmount}
+                keyboardType="numeric"
+                placeholder="e.g. 1000"
+                placeholderTextColor={colors.text.muted}
+                style={styles.input}
+              />
 
-            <Text style={styles.label}>Bonus Category / Reason *</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
-              {["Festival Bonus", "Diwali Gift", "High Performance", "Target Achieved", "Custom"].map((r) => {
-                const active = bonusReason === r;
-                return (
-                  <Pressable
-                    key={r}
-                    style={[
-                      styles.segmentBtn,
-                      { paddingHorizontal: 10, paddingVertical: 6, marginBottom: 4 },
-                      active && { backgroundColor: "#f59e0b", borderColor: "#f59e0b" },
-                    ]}
-                    onPress={() => setBonusReason(r)}
-                  >
-                    <Text style={[styles.segmentBtnText, active && { color: "#ffffff", fontWeight: "700" }]}>{r}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+              <Text style={styles.label}>Bonus Category / Reason *</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+                {["Festival Bonus", "Diwali Gift", "High Performance", "Target Achieved", "Custom"].map((r) => {
+                  const active = bonusReason === r;
+                  return (
+                    <Pressable
+                      key={r}
+                      style={[
+                        styles.segmentBtn,
+                        { paddingHorizontal: 10, paddingVertical: 6, marginBottom: 4 },
+                        active && { backgroundColor: "#f59e0b", borderColor: "#f59e0b" },
+                      ]}
+                      onPress={() => setBonusReason(r)}
+                    >
+                      <Text style={[styles.segmentBtnText, active && { color: "#ffffff", fontWeight: "700" }]}>{r}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            {bonusReason === "Custom" && (
-              <>
-                <Text style={styles.label}>Custom Reason *</Text>
-                <TextInput
-                  value={bonusCustomReason}
-                  onChangeText={setBonusCustomReason}
-                  placeholder="e.g. Overtime Reward"
-                  placeholderTextColor={colors.text.muted}
-                  style={styles.input}
-                />
-              </>
-            )}
+              {bonusReason === "Custom" && (
+                <>
+                  <Text style={styles.label}>Custom Reason *</Text>
+                  <TextInput
+                    value={bonusCustomReason}
+                    onChangeText={setBonusCustomReason}
+                    placeholder="e.g. Overtime Reward"
+                    placeholderTextColor={colors.text.muted}
+                    style={styles.input}
+                  />
+                </>
+              )}
 
-            <Text style={styles.label}>Notes (Optional)</Text>
-            <TextInput
-              value={bonusNotes}
-              onChangeText={setBonusNotes}
-              placeholder="Remarks or special note"
-              placeholderTextColor={colors.text.muted}
-              style={styles.input}
-            />
+              <Text style={styles.label}>Notes (Optional)</Text>
+              <TextInput
+                value={bonusNotes}
+                onChangeText={setBonusNotes}
+                placeholder="Remarks or special note"
+                placeholderTextColor={colors.text.muted}
+                style={styles.input}
+              />
 
-            <View style={styles.modalActions}>
-              <Pressable
-                style={styles.modalCancelBtn}
-                onPress={() => setShowBonusModal(false)}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.modalSaveBtn, { backgroundColor: "#f59e0b" }]}
-                onPress={handleLogBonus}
-                disabled={bonusSaving}
-              >
-                {bonusSaving ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text style={styles.modalSaveText}>Award Bonus</Text>
-                )}
-              </Pressable>
-            </View>
+              <View style={styles.modalActions}>
+                <Pressable
+                  style={styles.modalCancelBtn}
+                  onPress={() => setShowBonusModal(false)}
+                >
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.modalSaveBtn, { backgroundColor: "#f59e0b" }]}
+                  onPress={handleLogBonus}
+                  disabled={bonusSaving}
+                >
+                  {bonusSaving ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Text style={styles.modalSaveText}>Award Bonus</Text>
+                  )}
+                </Pressable>
+              </View>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -1611,44 +1745,44 @@ function WorkerDetails() {
             { icon: "phone", label: "Mobile", value: worker.mobile },
             ...(worker.billingSystem === "Piece-Rate"
               ? [
-                  {
-                    icon: "tag",
-                    label: "Rate per Piece/Unit",
-                    value: `₹${(worker.pieceRate || 0).toLocaleString("en-IN")}`,
-                  },
-                  {
-                    icon: "layers",
-                    label: "Per Day Bags Count",
-                    value: worker.perDayBagsCount
-                      ? `${worker.perDayBagsCount} bags`
-                      : "—",
-                  },
-                ]
+                {
+                  icon: "tag",
+                  label: "Rate per Piece/Unit",
+                  value: `₹${(worker.pieceRate || 0).toLocaleString("en-IN")}`,
+                },
+                {
+                  icon: "layers",
+                  label: "Per Day Bags Count",
+                  value: worker.perDayBagsCount
+                    ? `${worker.perDayBagsCount} bags`
+                    : "—",
+                },
+              ]
               : [
-                  {
-                    icon: "account-balance-wallet",
-                    label: `${worker.wageType || "Daily"} Wage`,
-                    value: `₹${(worker.dailyWage || 0).toLocaleString("en-IN")}`,
-                  },
-                  {
-                    icon: "schedule",
-                    label: "OT Rate / Hour",
-                    value: `₹${(worker.overtimeRate || 0).toLocaleString("en-IN")}`,
-                  },
-                ]),
+                {
+                  icon: "account-balance-wallet",
+                  label: `${worker.wageType || "Daily"} Wage`,
+                  value: `₹${(worker.dailyWage || 0).toLocaleString("en-IN")}`,
+                },
+                {
+                  icon: "schedule",
+                  label: "OT Rate / Hour",
+                  value: `₹${(worker.overtimeRate || 0).toLocaleString("en-IN")}`,
+                },
+              ]),
             ...(worker.hasShifting
               ? [
-                  {
-                    icon: "local-shipping",
-                    label: "Loading Cost",
-                    value: `₹${(worker.loadingCost || 0).toLocaleString("en-IN")}`,
-                  },
-                  {
-                    icon: "local-shipping",
-                    label: "Unloading Cost",
-                    value: `₹${(worker.unloadingCost || 0).toLocaleString("en-IN")}`,
-                  },
-                ]
+                {
+                  icon: "local-shipping",
+                  label: "Loading Cost",
+                  value: `₹${(worker.loadingCost || 0).toLocaleString("en-IN")}`,
+                },
+                {
+                  icon: "local-shipping",
+                  label: "Unloading Cost",
+                  value: `₹${(worker.unloadingCost || 0).toLocaleString("en-IN")}`,
+                },
+              ]
               : []),
             {
               icon: "badge",
@@ -1767,9 +1901,9 @@ function WorkerDetails() {
           </View>
 
           <View style={styles.financeDivider} />
-          
+
           <Text style={styles.financeSubTitle}>Earnings Breakdown</Text>
-          
+
           <View style={styles.breakdownRow}>
             <View style={styles.breakdownLabelContainer}>
               <MaterialIcons name="how-to-reg" size={16} color={colors.accent.primary} style={{ marginRight: 6 }} />
@@ -1777,7 +1911,7 @@ function WorkerDetails() {
             </View>
             <Text style={styles.breakdownValue}>₹{totalAttendanceWages.toLocaleString("en-IN")}</Text>
           </View>
-          
+
           <View style={styles.breakdownRow}>
             <View style={styles.breakdownLabelContainer}>
               <MaterialIcons name="arrow-upward" size={16} color={colors.accent.success} style={{ marginRight: 6 }} />
@@ -1785,7 +1919,7 @@ function WorkerDetails() {
             </View>
             <Text style={styles.breakdownValue}>₹{totalLoadingWages.toLocaleString("en-IN")}</Text>
           </View>
-          
+
           <View style={styles.breakdownRow}>
             <View style={styles.breakdownLabelContainer}>
               <MaterialIcons name="arrow-downward" size={16} color={colors.accent.warning} style={{ marginRight: 6 }} />
@@ -2018,220 +2152,499 @@ function WorkerDetails() {
           </Pressable>
         </View>
 
-        {/* Bonus History */}
-        <View style={styles.logSection}>
-          <Text style={styles.sectionTitle}>Worker Bonus History</Text>
-          {filteredBonusLog.length === 0 ? (
-            <Text style={styles.emptyLogText}>No bonus records found for selected period.</Text>
-          ) : (
-            filteredBonusLog.map((b) => (
-              <Pressable
-                key={b.id}
-                style={({ pressed }) => [styles.logItem, pressed && { opacity: 0.7 }]}
-                onPress={() => handleOpenEditLog(b, "bonus")}
-              >
-                <View
-                  style={[
-                    styles.logDot,
-                    { backgroundColor: "#f59e0b" },
-                  ]}
-                />
-                <View style={styles.logContent}>
-                  <Text style={styles.logTitle}>
-                    ₹{(b.amount || 0).toLocaleString("en-IN")} — {b.reason || "Bonus"}
-                  </Text>
-                  <Text style={styles.logDate}>
-                    {b.createdAt?.toLocaleDateString("en-IN")}
-                    {b.notes ? ` — ${b.notes}` : ""}
-                  </Text>
-                </View>
-                <MaterialIcons name="edit" size={16} color={colors.text.muted} style={{ marginLeft: "auto" }} />
-              </Pressable>
-            ))
-          )}
-        </View>
-
-        {/* Attendance History */}
-        <View style={styles.logSection}>
-          <Text style={styles.sectionTitle}>Recent Attendance</Text>
-          {loadingLogs ? (
-            <ActivityIndicator size="small" color={colors.accent.primary} />
-          ) : filteredAttendanceLog.length === 0 ? (
-            <Text style={styles.emptyLogText}>No attendance records found for selected period.</Text>
-          ) : (
-            filteredAttendanceLog.slice(0, 20).map((att) => (
-              <Pressable
-                key={att.id}
-                style={({ pressed }) => [styles.logItem, pressed && { opacity: 0.7 }]}
-                onPress={() => handleOpenEditLog(att, "attendance")}
-              >
-                <View
-                  style={[
-                    styles.logDot,
-                    {
-                      backgroundColor: attStatusColor[att.status] || "#5A5F72",
-                    },
-                  ]}
-                />
-                <View style={styles.logContent}>
-                  <Text style={styles.logTitle}>
-                    {att.status === "half-day"
-                      ? "Half Day"
-                      : att.status?.charAt(0).toUpperCase() +
-                        att.status?.slice(1)}
-                    {att.piecesProduced !== undefined && att.piecesProduced > 0
-                      ? ` • ${att.piecesProduced} bag(s) of ${rawMaterialBag?.itemName || "Raw Material"} used`
-                      : att.hoursWorked
-                        ? ` • ${att.hoursWorked}h`
-                        : ""}
-                    {att.overtimeHours > 0
-                      ? ` (+${att.overtimeHours}h OT)`
-                      : ""}
-                  </Text>
-                  <Text style={styles.logDate}>
-                    {att.date || att.createdAt?.toLocaleDateString("en-IN")}
-                    {att.notes ? ` — ${att.notes}` : ""}
-                  </Text>
-                </View>
-              </Pressable>
-            ))
-          )}
-        </View>
-
-        {/* Earning History */}
-        <View style={styles.logSection}>
-          <Text style={styles.sectionTitle}>Earning History</Text>
-          {earningHistory.length === 0 ? (
-            <Text style={styles.emptyLogText}>No earning records found for selected period.</Text>
-          ) : (
-            earningHistory.slice(0, 20).map((earn) => {
-              const dotColor = {
-                attendance: colors.accent.primary,
-                bonus: "#f59e0b",
-                loading: colors.accent.success,
-                unloading: colors.accent.warning,
-              }[earn.type] || colors.text.muted;
-              
-              return (
-                <View key={earn.id} style={styles.logItem}>
-                  <View style={[styles.logDot, { backgroundColor: dotColor }]} />
-                  <View style={styles.logContent}>
-                    <Text style={styles.logTitle}>
-                      ₹{(earn.amount || 0).toLocaleString("en-IN")} — {earn.title}
-                    </Text>
-                    <Text style={styles.logDate}>{earn.rawDate}</Text>
-                  </View>
-                </View>
-              );
-            })
-          )}
-        </View>
-
-        {/* Wage Payment History */}
-        <View style={styles.logSection}>
-          <Text style={styles.sectionTitle}>Wage Payment History</Text>
-          {filteredPaymentLog.length === 0 ? (
-            <Text style={styles.emptyLogText}>No wage payment records found for selected period.</Text>
-          ) : (
-            filteredPaymentLog.slice(0, 20).map((pay) => (
-              <Pressable
-                key={pay.id}
-                style={({ pressed }) => [styles.logItem, pressed && { opacity: 0.7 }]}
-                onPress={() => handleOpenEditLog(pay, "payment")}
-              >
-                <View
-                  style={[
-                    styles.logDot,
-                    { backgroundColor: colors.accent.success },
-                  ]}
-                />
-                <View style={styles.logContent}>
-                  <Text style={styles.logTitle}>
-                    ₹{(pay.amount || 0).toLocaleString("en-IN")} via{" "}
-                    {pay.method}
-                  </Text>
-                  <Text style={styles.logDate}>
-                    {pay.createdAt?.toLocaleDateString("en-IN")}
-                    {pay.notes ? ` — ${pay.notes}` : ""}
-                  </Text>
-                </View>
-              </Pressable>
-            ))
-          )}
-        </View>
-
-        {/* Worker Product Orders Log Section */}
-        <View style={styles.logSection}>
-          <Text style={styles.sectionTitle}>Worker Orders ({filteredWorkerCustomerOrders.length})</Text>
-          {filteredWorkerCustomerOrders.length === 0 ? (
-            <Text style={styles.emptyLogText}>No product/material orders recorded for this worker.</Text>
-          ) : (
-            filteredWorkerCustomerOrders.map((ord) => {
-              const orderDate = ord.createdAt instanceof Date ? ord.createdAt : new Date(ord.createdAt);
-              const isUnpaid = Number(ord.balanceDue || 0) > 0;
-              return (
-                <View key={ord.id} style={[styles.logItem, { flexDirection: "column", alignItems: "stretch", gap: 6, paddingVertical: 10 }]}>
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <View style={[styles.logDot, { backgroundColor: colors.accent.primary }]} />
-                      <Text style={styles.logTitle}>
-                        Order #{ord.id.slice(-6).toUpperCase()}
-                      </Text>
-                    </View>
-                    <Text style={{ fontSize: 13, fontWeight: "800", color: colors.accent.primary }}>
-                      ₹{Number(ord.total || 0).toLocaleString("en-IN")}
-                    </Text>
-                  </View>
-
-                  <Text style={{ fontSize: 12, color: colors.text.secondary, marginLeft: 16 }}>
-                    {ord.itemName || "Brick Order"} {ord.quantity ? `• ${ord.quantity} pcs` : ""}
-                  </Text>
-
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginLeft: 16, marginTop: 2 }}>
-                    <Text style={styles.logDate}>{orderDate.toLocaleDateString("en-IN")}</Text>
-                    <View style={{ flexDirection: "row", gap: 10 }}>
-                      <Text style={{ fontSize: 11, fontWeight: "600", color: colors.accent.success }}>
-                        Paid: ₹{Number(ord.paidAmount || 0).toLocaleString("en-IN")}
-                      </Text>
-                      <Text style={{ fontSize: 11, fontWeight: "700", color: isUnpaid ? colors.accent.danger : colors.accent.success }}>
-                        Due: ₹{Number(ord.balanceDue || 0).toLocaleString("en-IN")}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              );
-            })
-          )}
-        </View>
-
-        {/* Worker Order Payment Logs Section */}
+        {/* Worker Account Statement Section */}
         <View style={[styles.logSection, { marginBottom: 40 }]}>
-          <Text style={styles.sectionTitle}>Order Payment Logs ({filteredOrderPaymentsLog.length})</Text>
-          {filteredOrderPaymentsLog.length === 0 ? (
-            <Text style={styles.emptyLogText}>No order payment records found for this worker.</Text>
-          ) : (
-            filteredOrderPaymentsLog.map((pay) => {
-              const payDate = pay.createdAt instanceof Date ? pay.createdAt : new Date(pay.createdAt);
-              return (
-                <View key={pay.id} style={styles.logItem}>
-                  <View
+          <View style={styles.stmtHeaderRow}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+              <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>
+                Worker Account Statement
+              </Text>
+              <View style={{ backgroundColor: colors.accent.primary + "20", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12 }}>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.accent.primary }}>
+                  {stmtSummary.entryCount}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              style={({ pressed }) => [styles.stmtExportBtn, pressed && styles.buttonPressed]}
+              onPress={handleOpenStatementExport}
+            >
+              <MaterialIcons name="receipt-long" size={14} color={colors.accent.primary} />
+              <Text style={styles.stmtExportBtnText}>Statement</Text>
+            </Pressable>
+          </View>
+
+          {/* 2x2 Reconciled Statement Summary Grid */}
+          <View style={styles.stmtSummaryGrid}>
+            <View style={styles.stmtSummaryCard}>
+              <Text style={styles.stmtSummaryLabel}>OPENING WAGE BAL</Text>
+              <Text
+                style={[
+                  styles.stmtSummaryValue,
+                  {
+                    color:
+                      stmtSummary.openingBalance > 0
+                        ? "#dc2626"
+                        : stmtSummary.openingBalance < 0
+                          ? "#059669"
+                          : colors.text.primary,
+                  },
+                ]}
+              >
+                {formatStmtMoney(stmtSummary.openingBalance, currencySymbol)}
+              </Text>
+              <Text style={styles.stmtSummarySub}>
+                {formatStmtBalSuffix(stmtSummary.openingBalance)} • {statementPeriodLabel}
+              </Text>
+            </View>
+
+            <View style={[styles.stmtSummaryCard, { backgroundColor: "#ecfdf5", borderColor: "#a7f3d0" }]}>
+              <Text style={[styles.stmtSummaryLabel, { color: "#047857" }]}>EARNED WAGES (+)</Text>
+              <Text style={[styles.stmtSummaryValue, { color: "#059669" }]}>
+                +{formatStmtMoney(stmtSummary.totalEarned, currencySymbol)}
+              </Text>
+              <Text style={[styles.stmtSummarySub, { color: "#047857" }]}>
+                {stmtSummary.shiftCount} shifts • {stmtSummary.totalBagsProduced} bags
+              </Text>
+            </View>
+
+            <View style={[styles.stmtSummaryCard, { backgroundColor: "#fef2f2", borderColor: "#fecaca" }]}>
+              <Text style={[styles.stmtSummaryLabel, { color: "#b91c1c" }]}>PAID WAGES (-)</Text>
+              <Text style={[styles.stmtSummaryValue, { color: "#dc2626" }]}>
+                -{formatStmtMoney(stmtSummary.totalPaid, currencySymbol)}
+              </Text>
+              <Text style={[styles.stmtSummarySub, { color: "#b91c1c" }]}>
+                {stmtSummary.payoutCount} payout(s)
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.stmtSummaryCard,
+                {
+                  backgroundColor: colors.accent.primary + "10",
+                  borderColor: colors.accent.primary + "35",
+                },
+              ]}
+            >
+              <Text style={[styles.stmtSummaryLabel, { color: colors.accent.primary }]}>CLOSING WAGE BAL</Text>
+              <Text
+                style={[
+                  styles.stmtSummaryValue,
+                  {
+                    color:
+                      stmtSummary.closingBalance > 0
+                        ? "#dc2626"
+                        : stmtSummary.closingBalance < 0
+                          ? "#059669"
+                          : colors.accent.primary,
+                  },
+                ]}
+              >
+                {formatStmtMoney(stmtSummary.closingBalance, currencySymbol)}
+              </Text>
+              <Text style={[styles.stmtSummarySub, { color: colors.accent.primary }]}>
+                {formatStmtBalSuffix(stmtSummary.closingBalance)}
+              </Text>
+            </View>
+          </View>
+
+          {/* Earnings & Extras Breakdown Strip */}
+          <View style={styles.stmtValueStrip}>
+            <View style={styles.stmtValueStripItem}>
+              <Text style={styles.stmtValueStripLabel}>Shifts</Text>
+              <Text style={styles.stmtValueStripVal}>
+                {formatStmtMoney(stmtSummary.totalAttendanceWages, currencySymbol)}
+              </Text>
+            </View>
+            <View style={styles.stmtValueStripItem}>
+              <Text style={styles.stmtValueStripLabel}>Load / Unload</Text>
+              <Text style={[styles.stmtValueStripVal, { color: "#059669" }]}>
+                {formatStmtMoney(stmtSummary.totalLoadingWages + stmtSummary.totalUnloadingWages, currencySymbol)}
+              </Text>
+            </View>
+            <View style={styles.stmtValueStripItem}>
+              <Text style={styles.stmtValueStripLabel}>Bonus (Sep.)</Text>
+              <Text style={[styles.stmtValueStripVal, { color: "#d97706" }]}>
+                {formatStmtMoney(stmtSummary.totalBonuses, currencySymbol)}
+              </Text>
+            </View>
+            <View style={styles.stmtValueStripItem}>
+              <Text style={styles.stmtValueStripLabel}>Brick Orders</Text>
+              <Text style={[styles.stmtValueStripVal, { color: "#2563eb" }]}>
+                {formatStmtMoney(stmtSummary.totalOrderValue, currencySymbol)} ({stmtSummary.orderCount})
+              </Text>
+            </View>
+          </View>
+
+          {/* Filter & Search Controls */}
+          <View style={styles.stmtFilterContainer}>
+            {/* Search Box */}
+            <View style={styles.stmtSearchBox}>
+              <MaterialIcons name="search" size={16} color={colors.text.muted} />
+              <TextInput
+                style={styles.stmtSearchInput}
+                value={stmtSearchQuery}
+                onChangeText={setStmtSearchQuery}
+                placeholder="Search shift, payout, bonus, order, notes..."
+                placeholderTextColor={colors.text.muted}
+              />
+              {stmtSearchQuery.length > 0 && (
+                <Pressable onPress={() => setStmtSearchQuery("")} style={{ padding: 2 }}>
+                  <MaterialIcons name="cancel" size={16} color={colors.text.muted} />
+                </Pressable>
+              )}
+            </View>
+
+            {/* Category Type Filter Pills */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
+              {[
+                { key: "all", label: "All Types" },
+                { key: "attendance", label: "Shifts" },
+                { key: "loading", label: "Load/Unload" },
+                { key: "payment", label: "Payouts" },
+                { key: "bonus", label: "Bonuses" },
+                { key: "order", label: "Brick Orders" },
+              ].map((t) => {
+                const isSel = stmtTypeFilter === t.key;
+                return (
+                  <Pressable
+                    key={t.key}
                     style={[
-                      styles.logDot,
-                      { backgroundColor: "#3B82F6" },
+                      styles.stmtFilterChip,
+                      isSel && { backgroundColor: colors.accent.primary, borderColor: colors.accent.primary },
                     ]}
-                  />
-                  <View style={styles.logContent}>
-                    <Text style={styles.logTitle}>
-                      ₹{(pay.amount || 0).toLocaleString("en-IN")} via {pay.paymentMethod || pay.method || "Cash"}
+                    onPress={() => setStmtTypeFilter(t.key)}
+                  >
+                    <Text style={[styles.stmtFilterChipText, isSel && { color: "#ffffff", fontWeight: "700" }]}>
+                      {t.label}
                     </Text>
-                    <Text style={styles.logDate}>
-                      {payDate.toLocaleDateString("en-IN")}
-                      {pay.notes ? ` — ${pay.notes}` : ""}
-                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {/* Sub-Filters: All Entries / Daily Summary + Direction + Sort */}
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 2 }}>
+              <View style={styles.stmtModeSwitcher}>
+                <Pressable
+                  style={[styles.stmtModeBtn, stmtViewMode === "all" && styles.stmtModeBtnActive]}
+                  onPress={() => setStmtViewMode("all")}
+                >
+                  <Text style={[styles.stmtModeBtnText, stmtViewMode === "all" && styles.stmtModeBtnTextActive]}>
+                    All Entries
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.stmtModeBtn, stmtViewMode === "daily" && styles.stmtModeBtnActive]}
+                  onPress={() => setStmtViewMode("daily")}
+                >
+                  <Text style={[styles.stmtModeBtnText, stmtViewMode === "daily" && styles.stmtModeBtnTextActive]}>
+                    Daily Summary
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+                {[
+                  { value: "all", label: "All" },
+                  { value: "credit", label: "+ Earned" },
+                  { value: "debit", label: "- Paid" },
+                ].map((d) => {
+                  const isSel = stmtDirectionFilter === d.value;
+                  return (
+                    <Pressable
+                      key={d.value}
+                      style={[
+                        styles.stmtDirChip,
+                        isSel && d.value === "credit" && { backgroundColor: "#ecfdf5", borderColor: "#059669" },
+                        isSel && d.value === "debit" && { backgroundColor: "#fef2f2", borderColor: "#dc2626" },
+                        isSel && d.value === "all" && { backgroundColor: colors.accent.primary + "15", borderColor: colors.accent.primary },
+                      ]}
+                      onPress={() => setStmtDirectionFilter(d.value)}
+                    >
+                      <Text
+                        style={[
+                          styles.stmtDirChipText,
+                          isSel && d.value === "credit" && { color: "#059669", fontWeight: "700" },
+                          isSel && d.value === "debit" && { color: "#dc2626", fontWeight: "700" },
+                          isSel && d.value === "all" && { color: colors.accent.primary, fontWeight: "700" },
+                        ]}
+                      >
+                        {d.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+
+                <Pressable
+                  style={({ pressed }) => [styles.stmtSortBtn, pressed && styles.buttonPressed]}
+                  onPress={() => setStmtSortOrder((prev) => (prev === "newest" ? "oldest" : "newest"))}
+                >
+                  <MaterialIcons name="swap-vert" size={14} color={colors.text.secondary} />
+                  <Text style={styles.stmtSortBtnText}>
+                    {stmtSortOrder === "newest" ? "Newest" : "Oldest"}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+
+          {/* Columnar Account Statement Table */}
+          {loadingLogs ? (
+            <View style={{ paddingVertical: 28, alignItems: "center" }}>
+              <ActivityIndicator size="small" color={colors.accent.primary} />
+            </View>
+          ) : (stmtViewMode === "all" ? displayedStatementEntries.length === 0 : displayedDailySummaries.length === 0) ? (
+            <View style={styles.stmtEmptyBox}>
+              <MaterialIcons name="receipt-long" size={30} color={colors.border.medium} />
+              <Text style={styles.stmtEmptyTitle}>No Statement Entries Found</Text>
+              <Text style={styles.stmtEmptyDesc}>
+                {chronologicalStatement.length === 0
+                  ? "Attendance shifts, wages, bonuses, payouts, and brick orders will appear here."
+                  : "No entries match your active filters."}
+              </Text>
+              {(stmtSearchQuery !== "" || stmtTypeFilter !== "all" || stmtDirectionFilter !== "all" || dateFilter !== "all") && (
+                <Pressable
+                  style={styles.stmtResetFiltersBtn}
+                  onPress={() => {
+                    setStmtSearchQuery("");
+                    setStmtTypeFilter("all");
+                    setStmtDirectionFilter("all");
+                    setDateFilter("all");
+                  }}
+                >
+                  <Text style={styles.stmtResetFiltersBtnText}>Reset All Filters</Text>
+                </Pressable>
+              )}
+            </View>
+          ) : stmtViewMode === "all" ? (
+            <View style={styles.stmtTableWrapper}>
+              <View style={styles.stmtTableHeader}>
+                <Text style={[styles.stmtTh, styles.stmtColDate]}>Date</Text>
+                <Text style={[styles.stmtTh, styles.stmtColPart]}>Particulars</Text>
+                <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Cr (+)</Text>
+                <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Dr (-)</Text>
+                <Text style={[styles.stmtTh, styles.stmtColBal, styles.stmtThRight]}>Bal</Text>
+              </View>
+
+              {displayedStatementEntries.map((entry, idx) => {
+                const dateDay = entry.date
+                  ? entry.date.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+                  : "-";
+                const dateTime = entry.date
+                  ? entry.date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                  : "";
+                const cfg = WORKER_STMT_TYPE_CONFIG[entry.type] || WORKER_STMT_TYPE_CONFIG.attendance;
+                const balColor =
+                  entry.runningBalance > 0
+                    ? "#dc2626"
+                    : entry.runningBalance < 0
+                      ? "#059669"
+                      : colors.text.muted;
+
+                const isBonus = entry.type === "bonus";
+                const isOrder = entry.type === "order";
+                const isOrderPay = entry.type === "order_payment";
+
+                return (
+                  <View
+                    key={entry.id}
+                    style={[styles.stmtRow, idx % 2 === 1 && styles.stmtRowEven]}
+                  >
+                    {/* Date */}
+                    <View style={styles.stmtColDate}>
+                      <Text style={styles.stmtDateDay}>{dateDay}</Text>
+                      <Text style={styles.stmtDateTime}>{dateTime}</Text>
+                    </View>
+
+                    {/* Particulars */}
+                    <View style={styles.stmtColPart}>
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                        <View style={[styles.stmtTypePill, { backgroundColor: cfg.bg }]}>
+                          <View style={[styles.stmtTypePillDot, { backgroundColor: cfg.color }]} />
+                          <Text style={[styles.stmtTypePillText, { color: cfg.color }]} numberOfLines={1}>
+                            {cfg.label}
+                          </Text>
+                        </View>
+                        {entry.editable && entry.originalLog && entry.editTargetType && (
+                          <Pressable
+                            style={({ pressed }) => [styles.stmtInlineBtn, pressed && styles.buttonPressed]}
+                            onPress={() => handleOpenEditLog(entry.originalLog, entry.editTargetType)}
+                            hitSlop={6}
+                          >
+                            <MaterialIcons name="edit" size={12} color={colors.text.secondary} />
+                          </Pressable>
+                        )}
+                      </View>
+
+                      <Text style={styles.stmtPartTitle} numberOfLines={2}>
+                        {entry.title}
+                      </Text>
+                      {entry.subtitle ? (
+                        <Text style={styles.stmtPartMeta} numberOfLines={2}>
+                          {entry.subtitle}
+                        </Text>
+                      ) : null}
+                      {!isBonus && !isOrder && !isOrderPay && (
+                        <Text style={styles.stmtPartMeta} numberOfLines={1}>
+                          Prev {formatStmtMoney(entry.previousBalance, currencySymbol)} ➔{" "}
+                          {formatStmtMoney(entry.runningBalance, currencySymbol)} {formatStmtBalSuffix(entry.runningBalance)}
+                        </Text>
+                      )}
+                      {entry.notes ? (
+                        <Text style={styles.stmtPartNotes} numberOfLines={2}>
+                          {entry.notes}
+                        </Text>
+                      ) : null}
+                    </View>
+
+                    {/* Credit (+) */}
+                    <View style={styles.stmtColAmt}>
+                      <Text
+                        style={[
+                          styles.stmtAmtText,
+                          {
+                            color:
+                              entry.creditAmount > 0
+                                ? "#059669"
+                                : isBonus
+                                  ? "#d97706"
+                                  : isOrder
+                                    ? "#2563eb"
+                                    : colors.text.muted,
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {entry.creditAmount > 0
+                          ? `+${formatStmtMoney(entry.creditAmount, currencySymbol)}`
+                          : isBonus
+                            ? formatStmtMoney(entry.bonusAmount, currencySymbol)
+                            : isOrder
+                              ? formatStmtMoney(entry.orderTotal, currencySymbol)
+                              : "-"}
+                      </Text>
+                      {isBonus && <Text style={styles.stmtMiniNote}>Bonus</Text>}
+                      {isOrder && <Text style={styles.stmtMiniNote}>Order</Text>}
+                    </View>
+
+                    {/* Debit (-) */}
+                    <View style={styles.stmtColAmt}>
+                      <Text
+                        style={[
+                          styles.stmtAmtText,
+                          {
+                            color:
+                              entry.debitAmount > 0
+                                ? "#dc2626"
+                                : isOrderPay
+                                  ? "#0284c7"
+                                  : colors.text.muted,
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {entry.debitAmount > 0
+                          ? `-${formatStmtMoney(entry.debitAmount, currencySymbol)}`
+                          : isOrderPay
+                            ? formatStmtMoney(entry.orderPaid, currencySymbol)
+                            : "-"}
+                      </Text>
+                      {isOrderPay && <Text style={styles.stmtMiniNote}>Ord Pay</Text>}
+                    </View>
+
+                    {/* Running Wage Balance */}
+                    <View style={styles.stmtColBal}>
+                      <Text style={[styles.stmtBalText, { color: balColor }]} numberOfLines={1}>
+                        {formatStmtMoney(entry.runningBalance, currencySymbol)}
+                      </Text>
+                      <Text style={[styles.stmtBalTag, { color: balColor }]}>
+                        {formatStmtBalSuffix(entry.runningBalance)}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-              );
-            })
+                );
+              })}
+            </View>
+          ) : (
+            <View style={styles.stmtTableWrapper}>
+              <View style={styles.stmtTableHeader}>
+                <Text style={[styles.stmtTh, styles.stmtColPart]}>Date</Text>
+                <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Earned (+)</Text>
+                <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Paid (-)</Text>
+                <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Net</Text>
+                <Text style={[styles.stmtTh, styles.stmtColBal, styles.stmtThRight]}>Closing</Text>
+              </View>
+
+              {displayedDailySummaries.map((row, idx) => {
+                const balColor =
+                  row.closingBalance > 0
+                    ? "#dc2626"
+                    : row.closingBalance < 0
+                      ? "#059669"
+                      : colors.text.muted;
+                const netColor =
+                  row.netEffect > 0
+                    ? "#059669"
+                    : row.netEffect < 0
+                      ? "#dc2626"
+                      : colors.text.muted;
+
+                return (
+                  <View
+                    key={row.dateKey}
+                    style={[styles.stmtRow, idx % 2 === 1 && styles.stmtRowEven]}
+                  >
+                    <View style={styles.stmtColPart}>
+                      <Text style={styles.stmtDateDay}>{row.formattedDate}</Text>
+                      <Text style={styles.stmtDateTime}>
+                        {row.entryCount} {row.entryCount === 1 ? "entry" : "entries"}
+                        {row.bagsProduced > 0 ? ` • ${row.bagsProduced} bags` : ""}
+                        {row.bonusTotal > 0 ? ` • Bonus ${formatStmtMoney(row.bonusTotal, currencySymbol)}` : ""}
+                      </Text>
+                    </View>
+                    <View style={styles.stmtColAmt}>
+                      <Text
+                        style={[
+                          styles.stmtAmtText,
+                          { color: row.creditTotal > 0 ? "#059669" : colors.text.muted },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {row.creditTotal > 0 ? `+${formatStmtMoney(row.creditTotal, currencySymbol)}` : "-"}
+                      </Text>
+                    </View>
+                    <View style={styles.stmtColAmt}>
+                      <Text
+                        style={[
+                          styles.stmtAmtText,
+                          { color: row.debitTotal > 0 ? "#dc2626" : colors.text.muted },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {row.debitTotal > 0 ? `-${formatStmtMoney(row.debitTotal, currencySymbol)}` : "-"}
+                      </Text>
+                    </View>
+                    <View style={styles.stmtColAmt}>
+                      <Text style={[styles.stmtAmtText, { color: netColor }]} numberOfLines={1}>
+                        {row.netEffect === 0
+                          ? "-"
+                          : `${row.netEffect > 0 ? "+" : "-"}${formatStmtMoney(row.netEffect, currencySymbol)}`}
+                      </Text>
+                    </View>
+                    <View style={styles.stmtColBal}>
+                      <Text style={[styles.stmtBalText, { color: balColor }]} numberOfLines={1}>
+                        {formatStmtMoney(row.closingBalance, currencySymbol)}
+                      </Text>
+                      <Text style={[styles.stmtBalTag, { color: balColor }]}>
+                        {formatStmtBalSuffix(row.closingBalance)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
           )}
         </View>
       </ScrollView>
@@ -2243,7 +2656,7 @@ function WorkerDetails() {
         animationType="fade"
         onRequestClose={() => setShowEarnedDetailsModal(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, { maxWidth: 460, maxHeight: "88%", gap: 12 }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", borderBottomWidth: 1.5, borderBottomColor: colors.border.subtle, paddingBottom: 10 }}>
               <View style={{ flex: 1 }}>
@@ -2344,7 +2757,7 @@ function WorkerDetails() {
         animationType="fade"
         onRequestClose={() => setShowPaidDetailsModal(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, { maxWidth: 460, maxHeight: "88%", gap: 12 }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", borderBottomWidth: 1.5, borderBottomColor: colors.border.subtle, paddingBottom: 10 }}>
               <View style={{ flex: 1 }}>
@@ -2424,6 +2837,166 @@ function WorkerDetails() {
             >
               <Text style={[styles.modalCancelText, { color: "#FFF" }]}>Close</Text>
             </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Worker Statement Export & Share Modal */}
+      <Modal
+        visible={exportModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !exportingAction && setExportModalVisible(false)}
+      >
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
+          <View style={[styles.modalContent, { maxWidth: 440, alignItems: "stretch" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                <MaterialIcons name="receipt-long" size={22} color={colors.accent.primary} />
+                <Text style={[styles.modalTitle, { marginBottom: 0 }]} numberOfLines={1}>
+                  Worker Statement
+                </Text>
+              </View>
+              <Pressable onPress={() => !exportingAction && setExportModalVisible(false)} style={{ padding: 4 }}>
+                <MaterialIcons name="close" size={20} color={colors.text.muted} />
+              </Pressable>
+            </View>
+
+            <View style={styles.exportStmtSummaryBox}>
+              <Text style={styles.exportStmtItemTitle}>
+                {worker.name} • {statementPeriodLabel}
+              </Text>
+              <View style={styles.exportStmtStatsRow}>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Opening</Text>
+                  <Text style={styles.exportStmtStatVal}>
+                    {formatStmtMoney(stmtSummary.openingBalance, currencySymbol)}
+                  </Text>
+                </View>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Earned (+)</Text>
+                  <Text style={[styles.exportStmtStatVal, { color: "#059669" }]}>
+                    +{formatStmtMoney(stmtSummary.totalEarned, currencySymbol)}
+                  </Text>
+                </View>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Paid (-)</Text>
+                  <Text style={[styles.exportStmtStatVal, { color: "#dc2626" }]}>
+                    -{formatStmtMoney(stmtSummary.totalPaid, currencySymbol)}
+                  </Text>
+                </View>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Closing</Text>
+                  <Text style={[styles.exportStmtStatVal, { color: colors.accent.primary }]}>
+                    {formatStmtMoney(stmtSummary.closingBalance, currencySymbol)} {formatStmtBalSuffix(stmtSummary.closingBalance)}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={{ gap: 10 }}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: "#eff6ff", borderColor: "#bfdbfe" },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("pdf")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#2563eb" }]}>
+                  {exportingAction === "pdf" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="picture-as-pdf" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: "#1e3a8a" }]}>Export PDF Statement</Text>
+                  <Text style={styles.exportOptionSub}>Formal A4 wage ledger with running balance</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color="#2563eb" />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: "#ecfdf5", borderColor: "#a7f3d0" },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("csv")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#059669" }]}>
+                  {exportingAction === "csv" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="table-view" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: "#065f46" }]}>Export Excel / CSV</Text>
+                  <Text style={styles.exportOptionSub}>Spreadsheet-ready columns &amp; summary</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color="#059669" />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: "#f0fdfa", borderColor: "#99f6e4" },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("text")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#0d9488" }]}>
+                  {exportingAction === "text" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="share" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: "#134e4a" }]}>Share via WhatsApp / Text</Text>
+                  <Text style={styles.exportOptionSub}>Send statement summary &amp; entries</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color="#0d9488" />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: colors.bg.primary, borderColor: colors.border.medium },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("print")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#475569" }]}>
+                  {exportingAction === "print" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="print" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: colors.text.primary }]}>Print Statement</Text>
+                  <Text style={styles.exportOptionSub}>Send directly to system printer</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color={colors.text.muted} />
+              </Pressable>
+            </View>
+
+            <View style={styles.modalActions}>
+              <Pressable
+                style={styles.modalCancelBtn}
+                onPress={() => !exportingAction && setExportModalVisible(false)}
+                disabled={Boolean(exportingAction)}
+              >
+                <Text style={styles.modalCancelText}>Close</Text>
+              </Pressable>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -2882,6 +3455,391 @@ const getStyles = (theme) => {
       fontSize: 14,
       fontWeight: "800",
       color: colors.text.primary,
+    },
+    stmtHeaderRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 10,
+      gap: 8,
+    },
+    stmtExportBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: colors.accent.primary + "12",
+      borderWidth: 1,
+      borderColor: colors.accent.primary + "35",
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
+    },
+    stmtExportBtnText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
+    stmtSummaryGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+      marginBottom: 10,
+    },
+    stmtSummaryCard: {
+      flexBasis: "48%",
+      flexGrow: 1,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      padding: 10,
+      gap: 2,
+    },
+    stmtSummaryLabel: {
+      fontSize: 10,
+      fontWeight: "700",
+      color: colors.text.muted,
+      letterSpacing: 0.3,
+    },
+    stmtSummaryValue: {
+      fontSize: 16,
+      fontWeight: "800",
+      color: colors.text.primary,
+    },
+    stmtSummarySub: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtValueStrip: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 10,
+      justifyContent: "space-between",
+      marginBottom: 12,
+    },
+    stmtValueStripItem: {
+      flexDirection: "column",
+      gap: 1,
+    },
+    stmtValueStripLabel: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    stmtValueStripVal: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    stmtFilterContainer: {
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 12,
+      padding: 10,
+      marginBottom: 12,
+      gap: 6,
+    },
+    stmtSearchBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      height: 34,
+      gap: 6,
+    },
+    stmtSearchInput: {
+      flex: 1,
+      fontSize: 12,
+      color: colors.text.primary,
+      paddingVertical: 0,
+    },
+    stmtFilterChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 14,
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    stmtFilterChipText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtModeSwitcher: {
+      flexDirection: "row",
+      backgroundColor: colors.bg.card,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      padding: 2,
+    },
+    stmtModeBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 6,
+    },
+    stmtModeBtnActive: {
+      backgroundColor: colors.accent.primary,
+    },
+    stmtModeBtnText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtModeBtnTextActive: {
+      color: "#ffffff",
+      fontWeight: "700",
+    },
+    stmtDirChip: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6,
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    stmtDirChipText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    stmtSortBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+      paddingHorizontal: 6,
+      paddingVertical: 4,
+    },
+    stmtSortBtnText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtEmptyBox: {
+      alignItems: "center",
+      justifyContent: "center",
+      paddingVertical: 24,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 12,
+    },
+    stmtEmptyTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text.secondary,
+      marginTop: 8,
+    },
+    stmtEmptyDesc: {
+      fontSize: 12,
+      color: colors.text.muted,
+      textAlign: "center",
+      marginTop: 3,
+      paddingHorizontal: 16,
+    },
+    stmtResetFiltersBtn: {
+      marginTop: 10,
+      backgroundColor: colors.accent.primary + "15",
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    stmtResetFiltersBtnText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
+    stmtTableWrapper: {
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 12,
+      overflow: "hidden",
+    },
+    stmtTableHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg.primary,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.medium,
+      paddingVertical: 8,
+      paddingHorizontal: 8,
+    },
+    stmtTh: {
+      fontSize: 10,
+      fontWeight: "800",
+      color: colors.text.secondary,
+      textTransform: "uppercase",
+      letterSpacing: 0.3,
+    },
+    stmtThRight: {
+      textAlign: "right",
+    },
+    stmtRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      paddingVertical: 9,
+      paddingHorizontal: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+    },
+    stmtRowEven: {
+      backgroundColor: colors.bg.primary + "60",
+    },
+    stmtColDate: {
+      width: 46,
+      paddingRight: 4,
+    },
+    stmtColPart: {
+      flex: 1,
+      paddingRight: 6,
+      gap: 2,
+    },
+    stmtColAmt: {
+      width: 54,
+      alignItems: "flex-end",
+      paddingRight: 4,
+    },
+    stmtColBal: {
+      width: 54,
+      alignItems: "flex-end",
+    },
+    stmtDateDay: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    stmtDateTime: {
+      fontSize: 9,
+      color: colors.text.muted,
+      marginTop: 1,
+    },
+    stmtTypePill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 5,
+      alignSelf: "flex-start",
+      maxWidth: "75%",
+    },
+    stmtTypePillDot: {
+      width: 5,
+      height: 5,
+      borderRadius: 3,
+    },
+    stmtTypePillText: {
+      fontSize: 9.5,
+      fontWeight: "700",
+    },
+    stmtInlineBtn: {
+      padding: 3,
+      borderRadius: 4,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    stmtPartTitle: {
+      fontSize: 11.5,
+      fontWeight: "700",
+      color: colors.text.primary,
+      marginTop: 1,
+    },
+    stmtPartMeta: {
+      fontSize: 10,
+      color: colors.text.secondary,
+    },
+    stmtPartNotes: {
+      fontSize: 10,
+      color: colors.text.muted,
+      fontStyle: "italic",
+    },
+    stmtAmtText: {
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    stmtMiniNote: {
+      fontSize: 8.5,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    stmtBalText: {
+      fontSize: 11.5,
+      fontWeight: "800",
+    },
+    stmtBalTag: {
+      fontSize: 9,
+      fontWeight: "700",
+    },
+    exportStmtSummaryBox: {
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      padding: 12,
+      marginVertical: 4,
+      gap: 8,
+    },
+    exportStmtItemTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    exportStmtStatsRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      gap: 8,
+    },
+    exportStmtStatCell: {
+      flex: 1,
+    },
+    exportStmtStatLbl: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    exportStmtStatVal: {
+      fontSize: 12,
+      fontWeight: "800",
+      color: colors.text.primary,
+      marginTop: 1,
+    },
+    exportOptionBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      padding: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+    },
+    exportOptionIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    exportOptionTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    exportOptionSub: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 1,
     },
   });
 };

@@ -1,58 +1,58 @@
 import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import React, { useCallback, useContext, useMemo, useState, useEffect, useRef } from "react";
-import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Linking,
-    Modal,
-    Platform,
-    Pressable,
-    RefreshControl,
-    ScrollView,
-    Share,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from "react-native";
 import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
-import { captureRef } from "react-native-view-shot";
+import { doc, onSnapshot, setDoc } from "firebase/firestore";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import Animated, {
-    FadeInDown,
-    FadeInLeft,
-    useAnimatedStyle,
-    useSharedValue,
-    withSequence,
-    withTiming,
+  FadeInDown,
+  FadeInLeft,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming,
 } from "react-native-reanimated";
-import { db } from "../../src/config/firebase";
-import { onSnapshot, doc, setDoc } from "firebase/firestore";
+import { captureRef } from "react-native-view-shot";
 import { useDeferredInit } from "../../hooks/useDeferredInit";
+import { db } from "../../src/config/firebase";
 
 // Contexts
 import { CustomerContext } from "../context/CustomerContext";
 import { ExpenseContext } from "../context/ExpenseContext";
-import { RawMaterialSupplierContext } from "../context/RawMaterialSupplierContext";
 import { ItemContext } from "../context/ItemContext";
 import { OrderContext } from "../context/OrderContext";
 import { PaymentContext } from "../context/PaymentContext";
 import { RawMaterialContext } from "../context/RawMaterialContext";
+import { RawMaterialSupplierContext } from "../context/RawMaterialSupplierContext";
 
-import { WorkerContext } from "../context/WorkerContext";
 import { ContractWorkerContext } from "../context/ContractWorkerContext";
 import { DeliveryPartnerContext } from "../context/DeliveryPartnerContext";
+import { WorkerContext } from "../context/WorkerContext";
 
 // Components
 import AnimatedCounter from "../components/AnimatedCounter";
 import AnimatedPage from "../components/AnimatedPage";
 import EasyCalendarModal from "../components/EasyCalendarModal";
 
-import { useTheme } from "../context/ThemeContext";
-import { useScrollRestoration, useSessionDailyReportDate } from "../context/ScrollContext";
 import { useResponsive } from "../../utils/responsive";
+import { useScrollRestoration, useSessionDailyReportDate } from "../context/ScrollContext";
+import { useTheme } from "../context/ThemeContext";
 
 export default function Home() {
   const router = useRouter();
@@ -107,8 +107,8 @@ export default function Home() {
     let outstanding = 0;
     let advance = 0;
     (expenses || []).forEach((e: any) => {
-      const remaining = e.remainingAmount !== undefined 
-        ? Number(e.remainingAmount) 
+      const remaining = e.remainingAmount !== undefined
+        ? Number(e.remainingAmount)
         : (e.paymentMethod === "Balance" || e.status === "Balance" ? Number(e.amount || 0) : 0);
       if (remaining > 0) outstanding += remaining;
       else if (remaining < 0) advance += Math.abs(remaining);
@@ -195,7 +195,7 @@ export default function Home() {
           reminderDaysBefore: data.reminderDaysBefore || 3,
         });
       }
-    }, () => {});
+    }, () => { });
     return () => unsubscribe();
   }, [_deferReady]);
 
@@ -263,7 +263,7 @@ export default function Home() {
       await setDoc(completedDocRef, {
         [item.key]: { completedAt: new Date(), name: item.name, monthKey },
       }, { merge: true });
-    } catch (e) {}
+    } catch (e) { }
   };
 
   useEffect(() => {
@@ -276,12 +276,12 @@ export default function Home() {
         Object.keys(data).forEach((k) => { completed[k] = true; });
         setGstCompletedDates(completed);
       }
-    }, () => {});
+    }, () => { });
     return () => unsubscribe();
   }, [_deferReady]);
 
   const formatGstDate = (date: Date) => {
-    const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     return `${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`;
   };
 
@@ -385,9 +385,9 @@ export default function Home() {
       const pendingWages = w.totalPending !== undefined
         ? Number(w.totalPending)
         : (Number(w.totalWages || 0) - Number(w.totalPaid || 0));
-      
+
       const customerBalanceDue = pendingWages < 0 ? Math.abs(pendingWages) : 0;
-      const subInfo = pendingWages >= 0 
+      const subInfo = pendingWages >= 0
         ? `₹${pendingWages.toLocaleString("en-IN")} Pending Wages Owed`
         : `₹${Math.abs(pendingWages).toLocaleString("en-IN")} Advance Owed to Business`;
 
@@ -421,7 +421,7 @@ export default function Home() {
 
       const suppBal = Number(s.balance || 0);
       const customerBalanceDue = suppBal < 0 ? Math.abs(suppBal) : 0;
-      const subInfo = suppBal >= 0 
+      const subInfo = suppBal >= 0
         ? `₹${suppBal.toLocaleString("en-IN")} Supplier Balance Owed`
         : `₹${Math.abs(suppBal).toLocaleString("en-IN")} Owed to Business`;
 
@@ -457,7 +457,7 @@ export default function Home() {
         ? Number(p.totalPending)
         : (Number(p.totalPayable || 0) - Number(p.totalPaid || 0));
       const customerBalanceDue = partBal < 0 ? Math.abs(partBal) : 0;
-      const subInfo = partBal >= 0 
+      const subInfo = partBal >= 0
         ? `₹${partBal.toLocaleString("en-IN")} Partner Payable Owed`
         : `₹${Math.abs(partBal).toLocaleString("en-IN")} Owed to Business`;
 
@@ -770,6 +770,7 @@ export default function Home() {
   const [stockEditSlots, setStockEditSlots] = useState<Array<{ id: string; slotName: string; quantity: string }>>([]);
   const [isStockEditorModalOpen, setIsStockEditorModalOpen] = useState(false);
   const [isSavingStockUpdate, setIsSavingStockUpdate] = useState(false);
+  const [addingSlotItemId, setAddingSlotItemId] = useState<string | null>(null);
   const [stockProductFilter, setStockProductFilter] = useState("");
   const [attendanceStockCategoryFilter, setAttendanceStockCategoryFilter] = useState<"all" | "products" | "raw_materials">("all");
 
@@ -777,6 +778,8 @@ export default function Home() {
   const [selectedAttendanceDate, setSelectedAttendanceDate] = useState<Date>(new Date());
   const [isAttendanceCalendarModalOpen, setIsAttendanceCalendarModalOpen] = useState(false);
   const [customAttendanceDateInput, setCustomAttendanceDateInput] = useState("");
+  const reopenAttendanceAfterCalendarRef = useRef(false);
+  const lastInitializedAttKeyRef = useRef<string | null>(null);
 
   // Daily Report Calendar Date Selection states (kept in memory for current app session only)
   const [selectedReportDate, setSelectedReportDateState] = useState<Date>(
@@ -1152,64 +1155,101 @@ export default function Home() {
     return [...regular, ...contract];
   }, [workers, contractWorkers]);
 
+  const parseAttendanceTimestamp = useCallback((val: any): Date | null => {
+    if (!val) return null;
+    if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+    if (typeof val.toDate === "function") {
+      try {
+        const d = val.toDate();
+        return isNaN(d.getTime()) ? null : d;
+      } catch {
+        return null;
+      }
+    }
+    if (typeof val.seconds === "number") {
+      const d = new Date(val.seconds * 1000);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? null : d;
+  }, []);
+
   const selectedAttendanceTargetKey = useMemo(() => {
     const d = new Date(selectedAttendanceDate);
     d.setHours(0, 0, 0, 0);
     return d.getTime();
   }, [selectedAttendanceDate]);
 
+  const handleCloseAttendanceCalendarModal = useCallback(() => {
+    setIsAttendanceCalendarModalOpen(false);
+    if (reopenAttendanceAfterCalendarRef.current) {
+      reopenAttendanceAfterCalendarRef.current = false;
+      setTimeout(() => {
+        setIsAttendanceModalOpen(true);
+      }, 150);
+    }
+  }, []);
+
+  const handleOpenAttendanceCalendarFromModal = useCallback(() => {
+    reopenAttendanceAfterCalendarRef.current = true;
+    setIsAttendanceModalOpen(false);
+    setTimeout(() => {
+      setIsAttendanceCalendarModalOpen(true);
+    }, 150);
+  }, []);
+
+  const selectAttendanceDate = useCallback(
+    (nextDate: Date, closeCalendar = false) => {
+      const cloned = new Date(nextDate);
+      if (isNaN(cloned.getTime())) return;
+      setSelectedAttendanceDate(cloned);
+      setAttendanceEntries({});
+      setEditingWorkerIds({});
+      if (closeCalendar) {
+        handleCloseAttendanceCalendarModal();
+      }
+    },
+    [handleCloseAttendanceCalendarModal]
+  );
+
   const shiftAttendanceDate = (days: number) => {
     const d = new Date(selectedAttendanceDate);
     d.setDate(d.getDate() + days);
-    setSelectedAttendanceDate(d);
-    setAttendanceEntries({});
-    setEditingWorkerIds({});
+    selectAttendanceDate(d);
   };
 
   const attendanceListForSelectedDate = useMemo(() => {
     const list = allAttendance || todayAttendance || [];
     return list.filter((a: any) => {
-      if (!a.createdAt) return false;
-      const d = a.createdAt instanceof Date ? a.createdAt : (a.createdAt?.toDate ? a.createdAt.toDate() : new Date(a.createdAt));
-      if (isNaN(d.getTime())) return false;
+      const d = parseAttendanceTimestamp(a.createdAt);
+      if (!d) return false;
       const itemDay = new Date(d).setHours(0, 0, 0, 0);
       return itemDay === selectedAttendanceTargetKey;
     });
-  }, [allAttendance, todayAttendance, selectedAttendanceTargetKey]);
+  }, [allAttendance, todayAttendance, selectedAttendanceTargetKey, parseAttendanceTimestamp]);
 
   const todayAttendanceMap = useMemo(() => {
     const map: Record<string, any> = {};
     (attendanceListForSelectedDate || []).forEach((a: any) => {
       if (!a.workerId) return;
-      if (
-        !map[a.workerId] ||
-        (a.createdAt &&
-          map[a.workerId].createdAt &&
-          new Date(a.createdAt).getTime() > new Date(map[a.workerId].createdAt).getTime())
-      ) {
+      const nextTime = parseAttendanceTimestamp(a.createdAt)?.getTime() || 0;
+      const prevTime = map[a.workerId] ? (parseAttendanceTimestamp(map[a.workerId].createdAt)?.getTime() || 0) : -1;
+      if (!map[a.workerId] || nextTime > prevTime) {
         map[a.workerId] = a;
       }
     });
     return map;
-  }, [attendanceListForSelectedDate]);
+  }, [attendanceListForSelectedDate, parseAttendanceTimestamp]);
 
   const availableAttendanceDates = useMemo(() => {
-    const parseDate = (val: any) => {
-      if (!val) return new Date();
-      if (val instanceof Date) return val;
-      if (typeof val.toDate === "function") return val.toDate();
-      if (typeof val.seconds === "number") return new Date(val.seconds * 1000);
-      const d = new Date(val);
-      return isNaN(d.getTime()) ? new Date() : d;
-    };
-
     const datesMap: Record<number, { timestamp: number; count: number; units: number }> = {};
 
     (allAttendance || todayAttendance || []).forEach((a: any) => {
-      if (!a.createdAt) return;
-      const d = parseDate(a.createdAt);
-      d.setHours(0, 0, 0, 0);
-      const key = d.getTime();
+      const d = parseAttendanceTimestamp(a.createdAt);
+      if (!d) return;
+      const normalized = new Date(d);
+      normalized.setHours(0, 0, 0, 0);
+      const key = normalized.getTime();
       if (!datesMap[key]) {
         datesMap[key] = { timestamp: key, count: 0, units: 0 };
       }
@@ -1226,7 +1266,7 @@ export default function Home() {
     }
 
     return Object.values(datesMap).sort((a, b) => b.timestamp - a.timestamp);
-  }, [allAttendance, todayAttendance]);
+  }, [allAttendance, todayAttendance, parseAttendanceTimestamp]);
 
   const attendanceSummary = useMemo(() => {
     let present = 0;
@@ -1273,17 +1313,37 @@ export default function Home() {
     return sum;
   }, [attendanceEntries, activeWorkers, todayAttendanceMap, editingWorkerIds]);
 
+  const buildInitialAttendanceEntries = useCallback(
+    (attendanceMap: Record<string, any>) => {
+      const initial: Record<string, { status: string; overtime: string; pieces?: string }> = {};
+      activeWorkers.forEach((w: any) => {
+        if (!attendanceMap[w.id]) {
+          const defaultPieces = w.billingSystem === "Piece-Rate"
+            ? String(w.lastPiecesProduced !== undefined ? w.lastPiecesProduced : (w.perDayBagsCount || "0"))
+            : "0";
+          initial[w.id] = { status: "present", overtime: "0", pieces: defaultPieces };
+        }
+      });
+      return initial;
+    },
+    [activeWorkers]
+  );
+
+  useEffect(() => {
+    if (!isAttendanceModalOpen) {
+      lastInitializedAttKeyRef.current = null;
+      return;
+    }
+    const key = String(selectedAttendanceTargetKey);
+    if (lastInitializedAttKeyRef.current !== key) {
+      lastInitializedAttKeyRef.current = key;
+      setAttendanceEntries(buildInitialAttendanceEntries(todayAttendanceMap));
+    }
+  }, [isAttendanceModalOpen, selectedAttendanceTargetKey, todayAttendanceMap, buildInitialAttendanceEntries]);
+
   const handleOpenAttendanceModal = () => {
-    const initial: Record<string, { status: string; overtime: string; pieces?: string }> = {};
-    activeWorkers.forEach((w: any) => {
-      if (!todayAttendanceMap[w.id]) {
-        const defaultPieces = w.billingSystem === "Piece-Rate" 
-          ? String(w.lastPiecesProduced !== undefined ? w.lastPiecesProduced : (w.perDayBagsCount || "0")) 
-          : "0";
-        initial[w.id] = { status: "present", overtime: "0", pieces: defaultPieces };
-      }
-    });
-    setAttendanceEntries(initial);
+    lastInitializedAttKeyRef.current = String(selectedAttendanceTargetKey);
+    setAttendanceEntries(buildInitialAttendanceEntries(todayAttendanceMap));
     setAttendanceSearch("");
     setShowAttendanceSuccess(false);
     setIsAttendanceModalOpen(true);
@@ -1299,8 +1359,8 @@ export default function Home() {
 
   const setWorkerStatus = (workerId: string, status: string) => {
     const w = activeWorkers.find((worker: any) => worker.id === workerId);
-    const defaultPieces = w?.billingSystem === "Piece-Rate" 
-      ? String(w.lastPiecesProduced !== undefined ? w.lastPiecesProduced : (w.perDayBagsCount || "0")) 
+    const defaultPieces = w?.billingSystem === "Piece-Rate"
+      ? String(w.lastPiecesProduced !== undefined ? w.lastPiecesProduced : (w.perDayBagsCount || "0"))
       : "0";
     setAttendanceEntries((prev) => ({
       ...prev,
@@ -1418,7 +1478,7 @@ export default function Home() {
 
   const handleQuickSaveAllStatus = async (status: "present" | "half-day" | "absent") => {
     const unmarkedWorkers = activeWorkers.filter((w: any) => !todayAttendanceMap[w.id]);
-    
+
     if (unmarkedWorkers.length === 0) {
       Alert.alert("All Marked", `All workers have already been marked for ${getDayLabel(selectedAttendanceTargetKey)}.`);
       return;
@@ -1577,19 +1637,124 @@ export default function Home() {
     setStockEditTotal(String(sum));
   };
 
+  const normalizeSlotRoles = (
+    slotsList: { id: string; slotName: string; quantity: number }[]
+  ) => {
+    const total = slotsList.length;
+    return slotsList.map((s, idx) => ({
+      id: s.id,
+      slotName: s.slotName,
+      quantity: s.quantity,
+      slotType: idx === 0 ? "-" : idx === total - 1 && total > 1 ? "+" : "o",
+    }));
+  };
+
+  const handleQuickAddManufacturingSlot = async (item: any) => {
+    if (!item?.id || addingSlotItemId) return;
+
+    const currentStockVal = Math.max(
+      0,
+      Number(item.openingStock !== undefined ? item.openingStock : item.stock || 0) || 0
+    );
+
+    const baseSlots =
+      Array.isArray(item.openingStockSlots) && item.openingStockSlots.length > 0
+        ? item.openingStockSlots.map((s: any, idx: number) => ({
+          id: s.id || String(idx + 1),
+          slotName:
+            s.slotName ||
+            (idx === 0 ? "Slot 1 (Billing / Main)" : `Slot ${idx + 1}`),
+          quantity: Math.max(0, Number(s.quantity || 0) || 0),
+        }))
+        : [
+          {
+            id: "1",
+            slotName: "Slot 1 (Billing / Main)",
+            quantity: currentStockVal,
+          },
+        ];
+
+    const nextNum = baseSlots.length + 1;
+    const newSlotName = `Slot ${nextNum} (Mfg / Output)`;
+    const updatedSlots = normalizeSlotRoles([
+      ...baseSlots,
+      {
+        id: Date.now().toString(),
+        slotName: newSlotName,
+        quantity: 0,
+      },
+    ]);
+
+    setAddingSlotItemId(item.id);
+    try {
+      const success = await updateItem(item.id, {
+        openingStockSlots: updatedSlots,
+      });
+
+      if (success) {
+        if (Platform.OS !== "web") {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+        }
+        Alert.alert(
+          "Manufacturing Slot Added",
+          `Added "${newSlotName}" for "${item.itemName || item.name}". New production output will increment this slot.`
+        );
+      } else {
+        Alert.alert("Update Failed", "Failed to add manufacturing slot. Please try again.");
+      }
+    } catch (e) {
+      console.error(e);
+      Alert.alert("Error", "An error occurred while adding manufacturing slot.");
+    } finally {
+      setAddingSlotItemId(null);
+    }
+  };
+
+  const renderAddManufacturingSlotButton = (item: any) => (
+    <Pressable
+      style={({ pressed }) => [
+        {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: `${colors.accent.success || "#10b981"}18`,
+          borderColor: `${colors.accent.success || "#10b981"}45`,
+          borderWidth: 1,
+          paddingHorizontal: 6,
+          paddingVertical: 3,
+          borderRadius: 6,
+          minWidth: 26,
+          height: 24,
+        },
+        (pressed || addingSlotItemId === item.id) && { opacity: 0.7 },
+      ]}
+      onPress={() => handleQuickAddManufacturingSlot(item)}
+      disabled={addingSlotItemId !== null}
+      accessibilityLabel={`Add manufacturing slot for ${item.itemName || item.name}`}
+    >
+      {addingSlotItemId === item.id ? (
+        <ActivityIndicator size="small" color={colors.accent.success || "#059669"} />
+      ) : (
+        <MaterialIcons name="add" size={15} color={colors.accent.success || "#059669"} />
+      )}
+    </Pressable>
+  );
+
   const handleSaveStockAndSlots = async () => {
     if (!editingStockItem || isSavingStockUpdate) return;
     const parsedTotal = parseInt(stockEditTotal, 10) || 0;
 
-    let updatedSlots = stockEditSlots.map((s) => ({
+    let rawSlots = stockEditSlots.map((s) => ({
       id: s.id,
       slotName: s.slotName.trim() || "Slot",
       quantity: Math.max(0, parseInt(s.quantity, 10) || 0),
     }));
 
-    if (updatedSlots.length === 0) {
-      updatedSlots = [{ id: "1", slotName: "Slot 1 (Billing / Main)", quantity: parsedTotal }];
+    if (rawSlots.length === 0) {
+      rawSlots = [{ id: "1", slotName: "Slot 1 (Billing / Main)", quantity: parsedTotal }];
     }
+
+    const updatedSlots = normalizeSlotRoles(rawSlots);
 
     setIsSavingStockUpdate(true);
     try {
@@ -2259,6 +2424,7 @@ export default function Home() {
 
   const getDayLabel = (timestamp: number) => {
     const date = new Date(timestamp);
+    date.setHours(0, 0, 0, 0);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const yesterday = new Date(today);
@@ -2266,7 +2432,7 @@ export default function Home() {
 
     if (date.getTime() === today.getTime()) return "Today";
     if (date.getTime() === yesterday.getTime()) return "Yesterday";
-    
+
     return date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   };
 
@@ -2315,7 +2481,7 @@ export default function Home() {
       }
       if (!matchedCustomer && item.supplierName) {
         const sName = String(item.supplierName).trim().toLowerCase();
-        matchedCustomer = (unifiedCustomers || []).find((c: any) => 
+        matchedCustomer = (unifiedCustomers || []).find((c: any) =>
           String(c.name || c.supplierName || "").trim().toLowerCase() === sName
         ) || (suppliers || []).find((s: any) => String(s.name || s.supplierName || "").trim().toLowerCase() === sName);
       }
@@ -2905,7 +3071,7 @@ export default function Home() {
             </View>
           </View>
 
-          <Pressable 
+          <Pressable
             style={[styles.attendanceStrip, { flexDirection: "column", alignItems: "stretch" }]}
             onPress={handleOpenAttendanceModal}
           >
@@ -2917,8 +3083,8 @@ export default function Home() {
                     {getDayLabel(selectedAttendanceTargetKey) === "Today"
                       ? "Today's Attendance"
                       : getDayLabel(selectedAttendanceTargetKey) === "Yesterday"
-                      ? "Yesterday's Attendance"
-                      : `Attendance (${getDayLabel(selectedAttendanceTargetKey)})`}
+                        ? "Yesterday's Attendance"
+                        : `Attendance (${getDayLabel(selectedAttendanceTargetKey)})`}
                   </Text>
                   <Text style={styles.attendanceStripSub}>
                     {attendanceSummary.total}/{activeWorkers.length} marked • {totalUnitsProduced} units
@@ -3113,12 +3279,14 @@ export default function Home() {
                           </View>
                         </View>
 
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                          <View style={{ alignItems: "flex-end" }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <View style={{ alignItems: "flex-end", marginRight: 2 }}>
                             <Text style={{ fontSize: 13, fontWeight: "800", color: colors.accent.primary }}>
                               {totalUnits.toLocaleString("en-IN")} <Text style={{ fontSize: 10, fontWeight: "600", color: colors.text.muted }}>{unitLabel}</Text>
                             </Text>
                           </View>
+
+                          {renderAddManufacturingSlotButton(itm)}
 
                           <Pressable
                             style={({ pressed }) => [{
@@ -3131,6 +3299,7 @@ export default function Home() {
                               paddingHorizontal: 7,
                               paddingVertical: 3,
                               borderRadius: 6,
+                              height: 24,
                             }, pressed && { opacity: 0.7 }]}
                             onPress={() => handleOpenStockEditor(itm)}
                           >
@@ -3210,7 +3379,7 @@ export default function Home() {
 
         {/* Received Today Strip */}
         <Animated.View entering={FadeInDown.duration(200)}>
-          <Pressable 
+          <Pressable
             style={styles.receivedStrip}
             onPress={() => setIsPaymentModalOpen(true)}
           >
@@ -3271,7 +3440,7 @@ export default function Home() {
               </Pressable>
             </View>
           </View>
-          
+
           {dailyReportFeed.length === 0 ? (
             <View style={styles.activityCard}>
               <View style={styles.emptyActivity}>
@@ -3282,10 +3451,10 @@ export default function Home() {
           ) : (
             dailyReportFeed.map((day) => (
               <View key={day.timestamp} style={{ marginBottom: 16 }}>
-                
+
                 {/* Main Card Container */}
                 <View style={[styles.activityCard, { padding: spacing.lg }]}>
-                  
+
                   {/* Day Date Header */}
                   <View style={{
                     flexDirection: "row",
@@ -3379,9 +3548,9 @@ export default function Home() {
                           {day.totalOrders} {day.totalOrders === 1 ? "Order" : "Orders"}
                         </Text>
                       </View>
-                      
+
                       <View style={{ height: 16, width: 1, backgroundColor: colors.border.subtle }} />
-                      
+
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
                         <MaterialIcons name="check-circle" size={15} color={colors.accent.success || "#10B981"} />
                         <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.success || "#10B981" }}>
@@ -3517,7 +3686,7 @@ export default function Home() {
                           <View style={[styles.activityIconWrap, { backgroundColor: `${item.iconColor}14` }]}>
                             <MaterialIcons name={item.icon} size={18} color={item.iconColor} />
                           </View>
-                          
+
                           <View style={styles.activityInfo}>
                             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                               <Text selectable={true} style={[styles.activityTitle, { flexShrink: 1 }]} numberOfLines={1}>{item.title}</Text>
@@ -3569,7 +3738,7 @@ export default function Home() {
                               </View>
                             )}
                           </View>
-                          
+
                           <View style={styles.activityRight}>
                             {item.isRawMaterial ? (
                               <Text style={[styles.activityAmount, { color: colors.text.secondary }]}>
@@ -3593,7 +3762,7 @@ export default function Home() {
                               })()}
                             </Text>
                           </View>
-                          
+
                           <Pressable
                             style={({ pressed }) => [
                               { padding: 6, marginLeft: 6, borderRadius: 6 },
@@ -3618,33 +3787,33 @@ export default function Home() {
                     if (dailyReportFilter === "other") return item.type !== "order";
                     return true;
                   }).length > 10 && (
-                    <Pressable
-                      style={({ pressed }) => [
-                        {
-                          paddingVertical: 10,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor: `${colors.accent.primary}0D`,
-                          borderRadius: 8,
-                          marginTop: 8,
-                          flexDirection: "row",
-                          gap: 6,
-                        },
-                        pressed && { opacity: 0.8 },
-                      ]}
-                      onPress={() => setActivityLogLimit((prev) => (prev > 10 ? 10 : 100))}
-                    >
-                      <MaterialIcons
-                        name={activityLogLimit > 10 ? "expand-less" : "expand-more"}
-                        size={18}
-                        color={colors.accent.primary}
-                      />
-                      <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.primary }}>
-                        {activityLogLimit > 10 ? "Show Less" : "Show All Activities"}
-                      </Text>
-                    </Pressable>
-                  )}
-                  
+                      <Pressable
+                        style={({ pressed }) => [
+                          {
+                            paddingVertical: 10,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            backgroundColor: `${colors.accent.primary}0D`,
+                            borderRadius: 8,
+                            marginTop: 8,
+                            flexDirection: "row",
+                            gap: 6,
+                          },
+                          pressed && { opacity: 0.8 },
+                        ]}
+                        onPress={() => setActivityLogLimit((prev) => (prev > 10 ? 10 : 100))}
+                      >
+                        <MaterialIcons
+                          name={activityLogLimit > 10 ? "expand-less" : "expand-more"}
+                          size={18}
+                          color={colors.accent.primary}
+                        />
+                        <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.primary }}>
+                          {activityLogLimit > 10 ? "Show Less" : "Show All Activities"}
+                        </Text>
+                      </Pressable>
+                    )}
+
                 </View>
               </View>
             ))
@@ -3714,7 +3883,7 @@ export default function Home() {
         animationType="slide"
         onRequestClose={() => setIsQuickAddOpen(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable style={styles.modalFlexSpacer} onPress={() => setIsQuickAddOpen(false)} />
           <View style={[styles.quickAddContent, { maxHeight: "88%", paddingBottom: Math.max(insets.bottom + 20, 32) }]}>
             <View style={styles.modalHeader}>
@@ -3725,86 +3894,86 @@ export default function Home() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-            <View style={styles.quickAddGrid}>
-              <Pressable
-                style={styles.quickAddGridItem}
-                onPress={() => {
-                  setIsQuickAddOpen(false);
-                  router.push("/customers?add=true" as any);
-                }}
-              >
-                <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.primary}18` }]}>
-                  <MaterialIcons name="person-add" size={24} color={colors.accent.primary} />
-                </View>
-                <Text style={styles.quickAddLabel}>Add Customer</Text>
-              </Pressable>
+              <View style={styles.quickAddGrid}>
+                <Pressable
+                  style={styles.quickAddGridItem}
+                  onPress={() => {
+                    setIsQuickAddOpen(false);
+                    router.push("/customers?add=true" as any);
+                  }}
+                >
+                  <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.primary}18` }]}>
+                    <MaterialIcons name="person-add" size={24} color={colors.accent.primary} />
+                  </View>
+                  <Text style={styles.quickAddLabel}>Add Customer</Text>
+                </Pressable>
 
-              <Pressable
-                style={styles.quickAddGridItem}
-                onPress={() => {
-                  setIsQuickAddOpen(false);
-                  router.push("/settings/raw-materials/add" as any);
-                }}
-              >
-                <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.warning}18` }]}>
-                  <MaterialIcons name="add-box" size={24} color={colors.accent.warning} />
-                </View>
-                <Text style={styles.quickAddLabel}>Add Material</Text>
-              </Pressable>
+                <Pressable
+                  style={styles.quickAddGridItem}
+                  onPress={() => {
+                    setIsQuickAddOpen(false);
+                    router.push("/settings/raw-materials/add" as any);
+                  }}
+                >
+                  <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.warning}18` }]}>
+                    <MaterialIcons name="add-box" size={24} color={colors.accent.warning} />
+                  </View>
+                  <Text style={styles.quickAddLabel}>Add Material</Text>
+                </Pressable>
 
-              <Pressable
-                style={styles.quickAddGridItem}
-                onPress={() => {
-                  setIsQuickAddOpen(false);
-                  handleOpenAttendanceModal();
-                }}
-              >
-                <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.info}18` }]}>
-                  <MaterialIcons name="how-to-reg" size={24} color={colors.accent.info} />
-                </View>
-                <Text style={styles.quickAddLabel}>Mark Staff Attendance</Text>
-              </Pressable>
+                <Pressable
+                  style={styles.quickAddGridItem}
+                  onPress={() => {
+                    setIsQuickAddOpen(false);
+                    handleOpenAttendanceModal();
+                  }}
+                >
+                  <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.info}18` }]}>
+                    <MaterialIcons name="how-to-reg" size={24} color={colors.accent.info} />
+                  </View>
+                  <Text style={styles.quickAddLabel}>Mark Staff Attendance</Text>
+                </Pressable>
 
 
-              <Pressable
-                style={styles.quickAddGridItem}
-                onPress={() => {
-                  setIsQuickAddOpen(false);
-                  handleOpenAddExpenseModal();
-                }}
-              >
-                <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.danger}18` }]}>
-                  <MaterialIcons name="money-off" size={24} color={colors.accent.danger} />
-                </View>
-                <Text style={styles.quickAddLabel}>Add Expense</Text>
-              </Pressable>
+                <Pressable
+                  style={styles.quickAddGridItem}
+                  onPress={() => {
+                    setIsQuickAddOpen(false);
+                    handleOpenAddExpenseModal();
+                  }}
+                >
+                  <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.danger}18` }]}>
+                    <MaterialIcons name="money-off" size={24} color={colors.accent.danger} />
+                  </View>
+                  <Text style={styles.quickAddLabel}>Add Expense</Text>
+                </Pressable>
 
-              <Pressable
-                style={styles.quickAddGridItem}
-                onPress={() => {
-                  setIsQuickAddOpen(false);
-                  router.push("/raw-material-stock" as any);
-                }}
-              >
-                <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.success}18` }]}>
-                  <MaterialIcons name="layers" size={24} color={colors.accent.success} />
-                </View>
-                <Text style={styles.quickAddLabel}>Raw Material Stock</Text>
-              </Pressable>
+                <Pressable
+                  style={styles.quickAddGridItem}
+                  onPress={() => {
+                    setIsQuickAddOpen(false);
+                    router.push("/raw-material-stock" as any);
+                  }}
+                >
+                  <View style={[styles.quickAddIconWrap, { backgroundColor: `${colors.accent.success}18` }]}>
+                    <MaterialIcons name="layers" size={24} color={colors.accent.success} />
+                  </View>
+                  <Text style={styles.quickAddLabel}>Raw Material Stock</Text>
+                </Pressable>
 
-              <Pressable
-                style={styles.quickAddGridItem}
-                onPress={() => {
-                  setIsQuickAddOpen(false);
-                  router.push("/settings/collectors" as any);
-                }}
-              >
-                <View style={[styles.quickAddIconWrap, { backgroundColor: "#8b5cf618" }]}>
-                  <MaterialIcons name="payments" size={24} color="#8b5cf6" />
-                </View>
-                <Text style={styles.quickAddLabel}>Balance Collectors</Text>
-              </Pressable>
-            </View>
+                <Pressable
+                  style={styles.quickAddGridItem}
+                  onPress={() => {
+                    setIsQuickAddOpen(false);
+                    router.push("/settings/collectors" as any);
+                  }}
+                >
+                  <View style={[styles.quickAddIconWrap, { backgroundColor: "#8b5cf618" }]}>
+                    <MaterialIcons name="payments" size={24} color="#8b5cf6" />
+                  </View>
+                  <Text style={styles.quickAddLabel}>Balance Collectors</Text>
+                </Pressable>
+              </View>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -3817,13 +3986,13 @@ export default function Home() {
         transparent={true}
         onRequestClose={handleClosePaymentModal}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable
             style={styles.modalFlexSpacer}
             onPress={handleClosePaymentModal}
           />
 
-          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
+          <View style={[styles.modalContent, { height: "85%", paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
             {/* Header */}
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>💰 Receive Payment</Text>
@@ -3868,7 +4037,7 @@ export default function Home() {
                       return (
                         pending > 0 &&
                         ((c.name || "").toLowerCase().includes(customerSearch.toLowerCase()) ||
-                         (c.phone || "").toLowerCase().includes(customerSearch.toLowerCase()))
+                          (c.phone || "").toLowerCase().includes(customerSearch.toLowerCase()))
                       );
                     });
 
@@ -4275,7 +4444,7 @@ export default function Home() {
         transparent={true}
         onRequestClose={() => setIsReceivedBreakdownOpen(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable
             style={styles.modalFlexSpacer}
             onPress={() => setIsReceivedBreakdownOpen(false)}
@@ -4452,43 +4621,43 @@ export default function Home() {
                                       ₹{item.amount.toLocaleString("en-IN")}
                                     </Text>
 
-                                  {/* Edit Action Button */}
-                                  <Pressable
-                                    style={({ pressed }) => ({
-                                      width: 28,
-                                      height: 28,
-                                      borderRadius: 14,
-                                      backgroundColor: `${colors.accent.primary}15`,
-                                      justifyContent: "center",
-                                      alignItems: "center",
-                                      opacity: pressed ? 0.7 : 1,
-                                    })}
-                                    onPress={() => handleOpenEditBreakdownItem(item)}
-                                    hitSlop={6}
-                                  >
-                                    <MaterialIcons name="edit" size={14} color={colors.accent.primary} />
-                                  </Pressable>
+                                    {/* Edit Action Button */}
+                                    <Pressable
+                                      style={({ pressed }) => ({
+                                        width: 28,
+                                        height: 28,
+                                        borderRadius: 14,
+                                        backgroundColor: `${colors.accent.primary}15`,
+                                        justifyContent: "center",
+                                        alignItems: "center",
+                                        opacity: pressed ? 0.7 : 1,
+                                      })}
+                                      onPress={() => handleOpenEditBreakdownItem(item)}
+                                      hitSlop={6}
+                                    >
+                                      <MaterialIcons name="edit" size={14} color={colors.accent.primary} />
+                                    </Pressable>
 
-                                  {/* Delete Action Button */}
-                                  <Pressable
-                                    style={({ pressed }) => ({
-                                      width: 28,
-                                      height: 28,
-                                      borderRadius: 14,
-                                      backgroundColor: `${colors.accent.danger}15`,
-                                      justifyContent: "center",
-                                      alignItems: "center",
-                                      opacity: pressed ? 0.7 : 1,
-                                    })}
-                                    onPress={() => handleDeleteBreakdownItem(item)}
-                                    hitSlop={6}
-                                  >
-                                    <MaterialIcons name="delete-outline" size={14} color={colors.accent.danger} />
-                                  </Pressable>
+                                    {/* Delete Action Button */}
+                                    <Pressable
+                                      style={({ pressed }) => ({
+                                        width: 28,
+                                        height: 28,
+                                        borderRadius: 14,
+                                        backgroundColor: `${colors.accent.danger}15`,
+                                        justifyContent: "center",
+                                        alignItems: "center",
+                                        opacity: pressed ? 0.7 : 1,
+                                      })}
+                                      onPress={() => handleDeleteBreakdownItem(item)}
+                                      hitSlop={6}
+                                    >
+                                      <MaterialIcons name="delete-outline" size={14} color={colors.accent.danger} />
+                                    </Pressable>
+                                  </View>
                                 </View>
-                              </View>
-                            );
-                          })}
+                              );
+                            })}
                           </View>
                         </View>
                       );
@@ -4527,7 +4696,7 @@ export default function Home() {
       >
         <KeyboardAvoidingView
           behavior={kavBehavior}
-          style={styles.modalBackdrop}
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}
         >
           <Pressable
             style={styles.modalFlexSpacer}
@@ -4702,8 +4871,8 @@ export default function Home() {
         onRequestClose={() => setIsAddCardModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "center", alignItems: "center", padding: 16 }}
+          behavior="padding"
+          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "center", alignItems: "center", padding: 16, paddingTop: Math.max(insets.top, 16) }}
         >
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setIsAddCardModalOpen(false)} />
           <View style={{ width: "100%", maxWidth: 440, maxHeight: "88%", backgroundColor: colors.bg.card, borderRadius: 20, padding: 18, elevation: 10, zIndex: 10 }}>
@@ -4926,10 +5095,10 @@ export default function Home() {
         transparent={true}
         onRequestClose={handleCloseAttendanceModal}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable style={styles.modalFlexSpacer} onPress={handleCloseAttendanceModal} />
 
-          <View style={[styles.modalContent, { minHeight: "75%", maxHeight: "88%", paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
+          <View style={[styles.modalContent, { maxHeight: "88%", paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>👷 Mark Attendance</Text>
               <Pressable style={styles.modalCloseBtn} onPress={handleCloseAttendanceModal}>
@@ -4946,515 +5115,518 @@ export default function Home() {
                 <Text style={styles.successSub}>All worker attendance has been recorded</Text>
               </View>
             ) : (
-              <View style={{ flex: 1 }}>
+              <View>
                 <ScrollView
-                  style={{ flex: 1 }}
                   contentContainerStyle={{ paddingBottom: 24 }}
                   keyboardShouldPersistTaps="handled"
                   nestedScrollEnabled={true}
                   showsVerticalScrollIndicator={true}
                 >
                   <View style={[styles.attDateBanner, { justifyContent: "space-between" }]}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
-                    <MaterialIcons name="event" size={18} color={colors.accent.info} />
-                    <Text style={styles.attDateText}>
-                      {new Date(selectedAttendanceTargetKey).toLocaleDateString("en-IN", {
-                        weekday: "long",
-                        day: "numeric",
-                        month: "long",
-                        year: "numeric",
-                      })}
-                    </Text>
-                  </View>
-                  <Pressable
-                    style={({ pressed }) => [
-                      {
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 4,
-                        backgroundColor: `${colors.accent.info}20`,
-                        paddingHorizontal: 8,
-                        paddingVertical: 4,
-                        borderRadius: 8,
-                      },
-                      pressed && { opacity: 0.7 },
-                    ]}
-                    onPress={() => setIsAttendanceCalendarModalOpen(true)}
-                  >
-                    <MaterialIcons name="edit-calendar" size={14} color={colors.accent.info} />
-                    <Text style={{ fontSize: 11, fontWeight: "700", color: colors.accent.info }}>
-                      Change Date
-                    </Text>
-                  </Pressable>
-                </View>
-
-                <View style={styles.modalSearchBox}>
-                  <MaterialIcons name="search" size={20} color={colors.text.muted} style={{ marginRight: 8 }} />
-                  <TextInput
-                    style={styles.modalSearchInput}
-                    placeholder="Search workers by name..."
-                    value={attendanceSearch}
-                    onChangeText={setAttendanceSearch}
-                    placeholderTextColor={colors.text.muted}
-                  />
-                </View>
-
-                <View style={styles.attBulkRow}>
-                  <Pressable style={[styles.attBulkBtn, { backgroundColor: colors.accent.successMuted, borderColor: colors.accent.success }]} onPress={handleMarkAllPresent}>
-                    <MaterialIcons name="done-all" size={16} color={colors.accent.success} />
-                    <Text style={[styles.attBulkBtnText, { color: colors.accent.success }]}>All Present</Text>
-                  </Pressable>
-                  <Pressable style={[styles.attBulkBtn, { backgroundColor: colors.accent.dangerMuted, borderColor: colors.accent.danger }]} onPress={handleMarkAllAbsent}>
-                    <MaterialIcons name="clear" size={16} color={colors.accent.danger} />
-                    <Text style={[styles.attBulkBtnText, { color: colors.accent.danger }]}>All Absent</Text>
-                  </Pressable>
-                </View>
-
-                {/* Opening Stock & Slots Expandable Banner / Card */}
-                <View style={{
-                  backgroundColor: colors.bg.elevated,
-                  borderRadius: radius.md,
-                  borderWidth: 1,
-                  borderColor: colors.border.subtle,
-                  marginBottom: spacing.md,
-                  overflow: "hidden",
-                }}>
-                  {/* Toggle Header Row */}
-                  <Pressable
-                    style={({ pressed }) => [{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      paddingHorizontal: spacing.md,
-                      paddingVertical: 10,
-                      backgroundColor: showStockAndSlotsInAttendance ? `${colors.accent.primary}12` : colors.bg.elevated,
-                    }, pressed && { opacity: 0.8 }]}
-                    onPress={() => setShowStockAndSlotsInAttendance(!showStockAndSlotsInAttendance)}
-                  >
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
-                      <View style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: 8,
-                        backgroundColor: `${colors.accent.primary}20`,
-                        justifyContent: "center",
-                        alignItems: "center",
-                      }}>
-                        <MaterialIcons name="inventory-2" size={17} color={colors.accent.primary} />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 13, fontWeight: "800", color: colors.text.primary }}>
-                          Opening Stock & Slots
-                        </Text>
-                        <Text style={{ fontSize: 10.5, color: colors.text.muted, marginTop: 1 }}>
-                          {(items || []).length} total items • {totalOpeningStockCount.toLocaleString("en-IN")} units • Tap to view all
-                        </Text>
-                      </View>
+                      <MaterialIcons name="event" size={18} color={colors.accent.info} />
+                      <Text style={styles.attDateText}>
+                        {new Date(selectedAttendanceTargetKey).toLocaleDateString("en-IN", {
+                          weekday: "long",
+                          day: "numeric",
+                          month: "long",
+                          year: "numeric",
+                        })}
+                      </Text>
                     </View>
-
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <View style={{
-                        paddingHorizontal: 8,
-                        paddingVertical: 3,
-                        borderRadius: 6,
-                        backgroundColor: showStockAndSlotsInAttendance ? colors.accent.primary : `${colors.accent.primary}18`,
-                      }}>
-                        <Text style={{
-                          fontSize: 11,
-                          fontWeight: "700",
-                          color: showStockAndSlotsInAttendance ? "#FFFFFF" : colors.accent.primary,
-                        }}>
-                          {showStockAndSlotsInAttendance ? "Hide Slots ▲" : "Show All Items ▼"}
-                        </Text>
-                      </View>
-                    </View>
-                  </Pressable>
-
-                  {/* Expanded Stock & Slots Overview */}
-                  {showStockAndSlotsInAttendance && (
-                    <View style={{
-                      padding: spacing.md,
-                      paddingTop: 8,
-                      borderTopWidth: 1,
-                      borderTopColor: colors.border.subtle,
-                      gap: 10,
-                    }}>
-                      {/* 3-Column Stock & Live Production Metric Tiles */}
-                      <View style={{ flexDirection: "row", gap: 8 }}>
-                        <View style={{
-                          flex: 1,
-                          backgroundColor: colors.bg.card,
-                          borderRadius: 10,
-                          padding: 8,
-                          borderWidth: 1,
-                          borderColor: colors.border.subtle,
-                          alignItems: "center",
-                        }}>
-                          <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.text.muted, textTransform: "uppercase" }}>
-                            Opening Stock
-                          </Text>
-                          <Text style={{ fontSize: 14, fontWeight: "800", color: colors.text.primary, marginTop: 2 }}>
-                            {totalOpeningStockCount.toLocaleString("en-IN")}
-                          </Text>
-                        </View>
-
-                        <View style={{
-                          flex: 1,
-                          backgroundColor: colors.bg.card,
-                          borderRadius: 10,
-                          padding: 8,
-                          borderWidth: 1,
-                          borderColor: colors.border.subtle,
-                          alignItems: "center",
-                        }}>
-                          <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.accent.success || "#10B981", textTransform: "uppercase" }}>
-                            Today's Output
-                          </Text>
-                          <Text style={{ fontSize: 14, fontWeight: "800", color: colors.accent.success || "#10B981", marginTop: 2 }}>
-                            +{totalPiecesInAttendance.toLocaleString("en-IN")}
-                          </Text>
-                        </View>
-
-                        <View style={{
-                          flex: 1,
-                          backgroundColor: colors.bg.card,
-                          borderRadius: 10,
-                          padding: 8,
-                          borderWidth: 1,
-                          borderColor: colors.border.subtle,
-                          alignItems: "center",
-                        }}>
-                          <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.accent.primary, textTransform: "uppercase" }}>
-                            Total Stock
-                          </Text>
-                          <Text style={{ fontSize: 14, fontWeight: "800", color: colors.accent.primary, marginTop: 2 }}>
-                            {(totalOpeningStockCount + totalPiecesInAttendance).toLocaleString("en-IN")}
-                          </Text>
-                        </View>
-                      </View>
-
-                      {/* Category Filter Chips (All Items, Products, Raw Materials) */}
-                      {(() => {
-                        const allCount = (items || []).length;
-                        const productsCount = (items || []).filter((i: any) => i.itemType !== "raw_material").length;
-                        const rawCount = (items || []).filter((i: any) => i.itemType === "raw_material").length;
-
-                        return (
-                          <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-                            <Pressable
-                              style={({ pressed }) => [{
-                                paddingHorizontal: 10,
-                                paddingVertical: 5,
-                                borderRadius: 8,
-                                backgroundColor: attendanceStockCategoryFilter === "all" ? colors.accent.primary : colors.bg.card,
-                                borderWidth: 1,
-                                borderColor: attendanceStockCategoryFilter === "all" ? colors.accent.primary : colors.border.subtle,
-                              }, pressed && { opacity: 0.8 }]}
-                              onPress={() => setAttendanceStockCategoryFilter("all")}
-                            >
-                              <Text style={{
-                                fontSize: 11,
-                                fontWeight: "700",
-                                color: attendanceStockCategoryFilter === "all" ? "#FFFFFF" : colors.text.secondary,
-                              }}>
-                                All Items ({allCount})
-                              </Text>
-                            </Pressable>
-
-                            <Pressable
-                              style={({ pressed }) => [{
-                                paddingHorizontal: 10,
-                                paddingVertical: 5,
-                                borderRadius: 8,
-                                backgroundColor: attendanceStockCategoryFilter === "products" ? colors.accent.primary : colors.bg.card,
-                                borderWidth: 1,
-                                borderColor: attendanceStockCategoryFilter === "products" ? colors.accent.primary : colors.border.subtle,
-                              }, pressed && { opacity: 0.8 }]}
-                              onPress={() => setAttendanceStockCategoryFilter("products")}
-                            >
-                              <Text style={{
-                                fontSize: 11,
-                                fontWeight: "700",
-                                color: attendanceStockCategoryFilter === "products" ? "#FFFFFF" : colors.text.secondary,
-                              }}>
-                                📦 Products ({productsCount})
-                              </Text>
-                            </Pressable>
-
-                            <Pressable
-                              style={({ pressed }) => [{
-                                paddingHorizontal: 10,
-                                paddingVertical: 5,
-                                borderRadius: 8,
-                                backgroundColor: attendanceStockCategoryFilter === "raw_materials" ? colors.accent.primary : colors.bg.card,
-                                borderWidth: 1,
-                                borderColor: attendanceStockCategoryFilter === "raw_materials" ? colors.accent.primary : colors.border.subtle,
-                              }, pressed && { opacity: 0.8 }]}
-                              onPress={() => setAttendanceStockCategoryFilter("raw_materials")}
-                            >
-                              <Text style={{
-                                fontSize: 11,
-                                fontWeight: "700",
-                                color: attendanceStockCategoryFilter === "raw_materials" ? "#FFFFFF" : colors.text.secondary,
-                              }}>
-                                🧵 Raw Materials ({rawCount})
-                              </Text>
-                            </Pressable>
-                          </View>
-                        );
-                      })()}
-
-                      {/* Product Search Box */}
-                      {(items || []).length > 2 && (
-                        <View style={{
+                    <Pressable
+                      style={({ pressed }) => [
+                        {
                           flexDirection: "row",
                           alignItems: "center",
-                          backgroundColor: colors.bg.card,
-                          borderRadius: 8,
+                          gap: 4,
+                          backgroundColor: `${colors.accent.info}20`,
                           paddingHorizontal: 8,
                           paddingVertical: 4,
-                          borderWidth: 1,
-                          borderColor: colors.border.subtle,
+                          borderRadius: 8,
+                        },
+                        pressed && { opacity: 0.7 },
+                      ]}
+                      onPress={handleOpenAttendanceCalendarFromModal}
+                    >
+                      <MaterialIcons name="edit-calendar" size={14} color={colors.accent.info} />
+                      <Text style={{ fontSize: 11, fontWeight: "700", color: colors.accent.info }}>
+                        Change Date
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.modalSearchBox}>
+                    <MaterialIcons name="search" size={20} color={colors.text.muted} style={{ marginRight: 8 }} />
+                    <TextInput
+                      style={styles.modalSearchInput}
+                      placeholder="Search workers by name..."
+                      value={attendanceSearch}
+                      onChangeText={setAttendanceSearch}
+                      placeholderTextColor={colors.text.muted}
+                    />
+                  </View>
+
+                  <View style={styles.attBulkRow}>
+                    <Pressable style={[styles.attBulkBtn, { backgroundColor: colors.accent.successMuted, borderColor: colors.accent.success }]} onPress={handleMarkAllPresent}>
+                      <MaterialIcons name="done-all" size={16} color={colors.accent.success} />
+                      <Text style={[styles.attBulkBtnText, { color: colors.accent.success }]}>All Present</Text>
+                    </Pressable>
+                    <Pressable style={[styles.attBulkBtn, { backgroundColor: colors.accent.dangerMuted, borderColor: colors.accent.danger }]} onPress={handleMarkAllAbsent}>
+                      <MaterialIcons name="clear" size={16} color={colors.accent.danger} />
+                      <Text style={[styles.attBulkBtnText, { color: colors.accent.danger }]}>All Absent</Text>
+                    </Pressable>
+                  </View>
+
+                  {/* Opening Stock & Slots Expandable Banner / Card */}
+                  <View style={{
+                    backgroundColor: colors.bg.elevated,
+                    borderRadius: radius.md,
+                    borderWidth: 1,
+                    borderColor: colors.border.subtle,
+                    marginBottom: spacing.md,
+                    overflow: "hidden",
+                  }}>
+                    {/* Toggle Header Row */}
+                    <Pressable
+                      style={({ pressed }) => [{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        paddingHorizontal: spacing.md,
+                        paddingVertical: 10,
+                        backgroundColor: showStockAndSlotsInAttendance ? `${colors.accent.primary}12` : colors.bg.elevated,
+                      }, pressed && { opacity: 0.8 }]}
+                      onPress={() => setShowStockAndSlotsInAttendance(!showStockAndSlotsInAttendance)}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                        <View style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 8,
+                          backgroundColor: `${colors.accent.primary}20`,
+                          justifyContent: "center",
+                          alignItems: "center",
                         }}>
-                          <MaterialIcons name="search" size={16} color={colors.text.muted} style={{ marginRight: 6 }} />
-                          <TextInput
-                            style={{
-                              flex: 1,
-                              fontSize: 12,
-                              color: colors.text.primary,
-                              paddingVertical: 2,
-                            }}
-                            placeholder="Filter all items..."
-                            value={stockProductFilter}
-                            onChangeText={setStockProductFilter}
-                            placeholderTextColor={colors.text.muted}
-                          />
-                          {stockProductFilter.length > 0 && (
-                            <Pressable onPress={() => setStockProductFilter("")}>
-                              <MaterialIcons name="close" size={15} color={colors.text.muted} />
-                            </Pressable>
-                          )}
+                          <MaterialIcons name="inventory-2" size={17} color={colors.accent.primary} />
                         </View>
-                      )}
-
-                      {/* Item-by-Item Slot Allocation List */}
-                      <View style={{ gap: 8 }}>
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                          <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.secondary, textTransform: "uppercase", letterSpacing: 0.3 }}>
-                            All Items & Slot Breakdown
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 13, fontWeight: "800", color: colors.text.primary }}>
+                            Opening Stock & Slots
                           </Text>
-                          <Text style={{ fontSize: 10, color: colors.text.muted }}>
-                            Tap pencil to edit stock
+                          <Text style={{ fontSize: 10.5, color: colors.text.muted, marginTop: 1 }}>
+                            {(items || []).length} total items • {totalOpeningStockCount.toLocaleString("en-IN")} units • Tap to view all
                           </Text>
                         </View>
-
-                        {(() => {
-                          const allCatalogItems = items || [];
-                          const displayedItems = allCatalogItems.filter((itm: any) => {
-                            const matchesSearch = (itm.itemName || itm.name || "").toLowerCase().includes(stockProductFilter.toLowerCase());
-                            if (!matchesSearch) return false;
-                            if (attendanceStockCategoryFilter === "products") return itm.itemType !== "raw_material";
-                            if (attendanceStockCategoryFilter === "raw_materials") return itm.itemType === "raw_material";
-                            return true;
-                          });
-
-                          if (displayedItems.length === 0) {
-                            return (
-                              <Text style={{ fontSize: 11.5, color: colors.text.muted, fontStyle: "italic", textAlign: "center", paddingVertical: 6 }}>
-                                {allCatalogItems.length === 0 ? "No items found. Add items in Settings → Items." : "No matching items found for selected filter."}
-                              </Text>
-                            );
-                          }
-
-                          return displayedItems.map((itm: any) => {
-                            const currentStock = itm.openingStock !== undefined ? itm.openingStock : (itm.stock || 0);
-                            const totalUnits = Number(currentStock) || 0;
-                            const slots = Array.isArray(itm.openingStockSlots) ? itm.openingStockSlots : [];
-                            const hasSlots = slots.length > 0;
-                            const unitLabel = itm.unit || "units";
-                            const isRawMaterial = itm.itemType === "raw_material";
-                            const rate = Number(itm.sellingRate || itm.sellingPrice || itm.costPrice || 0);
-
-                            return (
-                              <View
-                                key={itm.id}
-                                style={{
-                                  backgroundColor: colors.bg.card,
-                                  borderRadius: 10,
-                                  padding: 10,
-                                  borderWidth: 1,
-                                  borderColor: colors.border.subtle,
-                                }}
-                              >
-                                {/* Item Header */}
-                                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: hasSlots ? 6 : 0 }}>
-                                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, marginRight: 8 }}>
-                                    <MaterialIcons
-                                      name={isRawMaterial ? "category" : "inventory"}
-                                      size={15}
-                                      color={isRawMaterial ? colors.accent.warning || "#f59e0b" : colors.accent.primary}
-                                    />
-                                    <View style={{ flex: 1 }}>
-                                      <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                                        <Text style={{ fontSize: 12.5, fontWeight: "700", color: colors.text.primary }} numberOfLines={1}>
-                                          {itm.itemName || itm.name}
-                                        </Text>
-                                        <View style={{
-                                          backgroundColor: isRawMaterial ? `${colors.accent.warning || "#f59e0b"}20` : `${colors.accent.primary}18`,
-                                          paddingHorizontal: 5,
-                                          paddingVertical: 1,
-                                          borderRadius: 4,
-                                        }}>
-                                          <Text style={{
-                                            fontSize: 8.5,
-                                            fontWeight: "700",
-                                            color: isRawMaterial ? colors.accent.warning || "#f59e0b" : colors.accent.primary,
-                                          }}>
-                                            {isRawMaterial ? "Raw Material" : "Product"}
-                                          </Text>
-                                        </View>
-                                      </View>
-                                      {rate > 0 && (
-                                        <Text style={{ fontSize: 10, color: colors.text.muted }}>
-                                          {isRawMaterial ? `Cost: ₹${rate.toLocaleString("en-IN")}` : `₹${(totalUnits * rate).toLocaleString("en-IN")} value`}
-                                        </Text>
-                                      )}
-                                    </View>
-                                  </View>
-
-                                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                                    <Text style={{ fontSize: 13, fontWeight: "800", color: colors.accent.primary }}>
-                                      {totalUnits.toLocaleString("en-IN")} <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors.text.muted }}>{unitLabel}</Text>
-                                    </Text>
-
-                                    {/* In-Modal Quick Edit Button */}
-                                    <Pressable
-                                      style={({ pressed }) => [{
-                                        flexDirection: "row",
-                                        alignItems: "center",
-                                        gap: 3,
-                                        backgroundColor: `${colors.accent.primary}18`,
-                                        borderColor: `${colors.accent.primary}40`,
-                                        borderWidth: 1,
-                                        paddingHorizontal: 7,
-                                        paddingVertical: 3,
-                                        borderRadius: 6,
-                                      }, pressed && { opacity: 0.7 }]}
-                                      onPress={() => handleOpenStockEditor(itm)}
-                                    >
-                                      <MaterialIcons name="edit" size={13} color={colors.accent.primary} />
-                                      <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.primary }}>
-                                        Edit
-                                      </Text>
-                                    </Pressable>
-                                  </View>
-                                </View>
-
-                                {/* Slots Breakdown */}
-                                {hasSlots ? (
-                                  <View style={{ gap: 6, marginTop: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.border.subtle }}>
-                                    {slots.map((s: any, sIdx: number) => {
-                                      const slotQty = Number(s.quantity || 0);
-                                      const pct = totalUnits > 0 ? Math.min(100, Math.round((slotQty / totalUnits) * 100)) : 0;
-                                      const isFirst = sIdx === 0;
-                                      const isLast = sIdx === slots.length - 1 && slots.length > 1;
-
-                                      let badgeBg = `${colors.border.subtle}30`;
-                                      let badgeText = colors.text.secondary;
-                                      let badgeLabel = "Neutral";
-
-                                      if (isFirst) {
-                                        badgeBg = "#fef2f2";
-                                        badgeText = "#dc2626";
-                                        badgeLabel = "- Bill (Dec)";
-                                      } else if (isLast) {
-                                        badgeBg = "#ecfdf5";
-                                        badgeText = "#059669";
-                                        badgeLabel = "+ Mfg (Inc)";
-                                      }
-
-                                      return (
-                                        <View key={s.id || sIdx} style={{ gap: 2 }}>
-                                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                                              <MaterialIcons name="dns" size={12} color={colors.text.secondary} />
-                                              <Text style={{ fontSize: 11, fontWeight: "600", color: colors.text.primary }}>
-                                                {s.slotName || `Slot ${sIdx + 1}`}
-                                              </Text>
-                                              <View style={{ backgroundColor: badgeBg, paddingHorizontal: 4, paddingVertical: 1, borderRadius: 4 }}>
-                                                <Text style={{ fontSize: 8.5, fontWeight: "700", color: badgeText }}>
-                                                  {badgeLabel}
-                                                </Text>
-                                              </View>
-                                            </View>
-
-                                            <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.primary }}>
-                                              {slotQty.toLocaleString("en-IN")} <Text style={{ fontSize: 9.5, color: colors.text.muted }}>({pct}%)</Text>
-                                            </Text>
-                                          </View>
-
-                                          {/* Mini Progress Bar */}
-                                          <View style={{ height: 4, backgroundColor: colors.border.subtle, borderRadius: 2, overflow: "hidden" }}>
-                                            <View style={{ height: "100%", width: `${pct}%`, backgroundColor: isFirst ? "#ef4444" : (isLast ? "#10b981" : colors.accent.primary), borderRadius: 2 }} />
-                                          </View>
-
-                                          {/* Live Output Linkage Indicator */}
-                                          {!isRawMaterial && isLast && totalPiecesInAttendance > 0 && (
-                                            <Text style={{ fontSize: 9, color: colors.accent.success || "#10B981", fontWeight: "600", marginTop: 1 }}>
-                                              ⚡ +{totalPiecesInAttendance} pcs from today's attendance will increment into this slot
-                                            </Text>
-                                          )}
-                                        </View>
-                                      );
-                                    })}
-                                  </View>
-                                ) : (
-                                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.border.subtle }}>
-                                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                                      <MaterialIcons name="grid-view" size={12} color={colors.text.muted} />
-                                      <Text style={{ fontSize: 10.5, color: colors.text.muted }}>
-                                        Single Slot (100% in default stock)
-                                      </Text>
-                                    </View>
-                                    <Pressable onPress={() => handleOpenStockEditor(itm)}>
-                                      <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.primary }}>
-                                        + Split into Slots
-                                      </Text>
-                                    </Pressable>
-                                  </View>
-                                )}
-                              </View>
-                            );
-                          });
-                        })()}
                       </View>
 
-                      {/* Quick Link to Items Management */}
-                      <Pressable
-                        style={({ pressed }) => [{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          gap: 4,
-                          paddingVertical: 7,
-                          borderRadius: 8,
-                          backgroundColor: `${colors.accent.primary}12`,
-                        }, pressed && { opacity: 0.7 }]}
-                        onPress={() => {
-                          handleCloseAttendanceModal();
-                          router.push("/settings/items" as any);
-                        }}
-                      >
-                        <MaterialIcons name="tune" size={13} color={colors.accent.primary} />
-                        <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.accent.primary }}>
-                          Manage Items, Stock & Slots in Settings ➔
-                        </Text>
-                      </Pressable>
-                    </View>
-                  )}
-                </View>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <View style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 6,
+                          backgroundColor: showStockAndSlotsInAttendance ? colors.accent.primary : `${colors.accent.primary}18`,
+                        }}>
+                          <Text style={{
+                            fontSize: 11,
+                            fontWeight: "700",
+                            color: showStockAndSlotsInAttendance ? "#FFFFFF" : colors.accent.primary,
+                          }}>
+                            {showStockAndSlotsInAttendance ? "Hide Slots ▲" : "Show All Items ▼"}
+                          </Text>
+                        </View>
+                      </View>
+                    </Pressable>
 
-                {(() => {
+                    {/* Expanded Stock & Slots Overview */}
+                    {showStockAndSlotsInAttendance && (
+                      <View style={{
+                        padding: spacing.md,
+                        paddingTop: 8,
+                        borderTopWidth: 1,
+                        borderTopColor: colors.border.subtle,
+                        gap: 10,
+                      }}>
+                        {/* 3-Column Stock & Live Production Metric Tiles */}
+                        <View style={{ flexDirection: "row", gap: 8 }}>
+                          <View style={{
+                            flex: 1,
+                            backgroundColor: colors.bg.card,
+                            borderRadius: 10,
+                            padding: 8,
+                            borderWidth: 1,
+                            borderColor: colors.border.subtle,
+                            alignItems: "center",
+                          }}>
+                            <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.text.muted, textTransform: "uppercase" }}>
+                              Opening Stock
+                            </Text>
+                            <Text style={{ fontSize: 14, fontWeight: "800", color: colors.text.primary, marginTop: 2 }}>
+                              {totalOpeningStockCount.toLocaleString("en-IN")}
+                            </Text>
+                          </View>
+
+                          <View style={{
+                            flex: 1,
+                            backgroundColor: colors.bg.card,
+                            borderRadius: 10,
+                            padding: 8,
+                            borderWidth: 1,
+                            borderColor: colors.border.subtle,
+                            alignItems: "center",
+                          }}>
+                            <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.accent.success || "#10B981", textTransform: "uppercase" }}>
+                              Today's Output
+                            </Text>
+                            <Text style={{ fontSize: 14, fontWeight: "800", color: colors.accent.success || "#10B981", marginTop: 2 }}>
+                              +{totalPiecesInAttendance.toLocaleString("en-IN")}
+                            </Text>
+                          </View>
+
+                          <View style={{
+                            flex: 1,
+                            backgroundColor: colors.bg.card,
+                            borderRadius: 10,
+                            padding: 8,
+                            borderWidth: 1,
+                            borderColor: colors.border.subtle,
+                            alignItems: "center",
+                          }}>
+                            <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.accent.primary, textTransform: "uppercase" }}>
+                              Total Stock
+                            </Text>
+                            <Text style={{ fontSize: 14, fontWeight: "800", color: colors.accent.primary, marginTop: 2 }}>
+                              {(totalOpeningStockCount + totalPiecesInAttendance).toLocaleString("en-IN")}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* Category Filter Chips (All Items, Products, Raw Materials) */}
+                        {(() => {
+                          const allCount = (items || []).length;
+                          const productsCount = (items || []).filter((i: any) => i.itemType !== "raw_material").length;
+                          const rawCount = (items || []).filter((i: any) => i.itemType === "raw_material").length;
+
+                          return (
+                            <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                              <Pressable
+                                style={({ pressed }) => [{
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 5,
+                                  borderRadius: 8,
+                                  backgroundColor: attendanceStockCategoryFilter === "all" ? colors.accent.primary : colors.bg.card,
+                                  borderWidth: 1,
+                                  borderColor: attendanceStockCategoryFilter === "all" ? colors.accent.primary : colors.border.subtle,
+                                }, pressed && { opacity: 0.8 }]}
+                                onPress={() => setAttendanceStockCategoryFilter("all")}
+                              >
+                                <Text style={{
+                                  fontSize: 11,
+                                  fontWeight: "700",
+                                  color: attendanceStockCategoryFilter === "all" ? "#FFFFFF" : colors.text.secondary,
+                                }}>
+                                  All Items ({allCount})
+                                </Text>
+                              </Pressable>
+
+                              <Pressable
+                                style={({ pressed }) => [{
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 5,
+                                  borderRadius: 8,
+                                  backgroundColor: attendanceStockCategoryFilter === "products" ? colors.accent.primary : colors.bg.card,
+                                  borderWidth: 1,
+                                  borderColor: attendanceStockCategoryFilter === "products" ? colors.accent.primary : colors.border.subtle,
+                                }, pressed && { opacity: 0.8 }]}
+                                onPress={() => setAttendanceStockCategoryFilter("products")}
+                              >
+                                <Text style={{
+                                  fontSize: 11,
+                                  fontWeight: "700",
+                                  color: attendanceStockCategoryFilter === "products" ? "#FFFFFF" : colors.text.secondary,
+                                }}>
+                                  📦 Products ({productsCount})
+                                </Text>
+                              </Pressable>
+
+                              <Pressable
+                                style={({ pressed }) => [{
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 5,
+                                  borderRadius: 8,
+                                  backgroundColor: attendanceStockCategoryFilter === "raw_materials" ? colors.accent.primary : colors.bg.card,
+                                  borderWidth: 1,
+                                  borderColor: attendanceStockCategoryFilter === "raw_materials" ? colors.accent.primary : colors.border.subtle,
+                                }, pressed && { opacity: 0.8 }]}
+                                onPress={() => setAttendanceStockCategoryFilter("raw_materials")}
+                              >
+                                <Text style={{
+                                  fontSize: 11,
+                                  fontWeight: "700",
+                                  color: attendanceStockCategoryFilter === "raw_materials" ? "#FFFFFF" : colors.text.secondary,
+                                }}>
+                                  🧵 Raw Materials ({rawCount})
+                                </Text>
+                              </Pressable>
+                            </View>
+                          );
+                        })()}
+
+                        {/* Product Search Box */}
+                        {(items || []).length > 2 && (
+                          <View style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            backgroundColor: colors.bg.card,
+                            borderRadius: 8,
+                            paddingHorizontal: 8,
+                            paddingVertical: 4,
+                            borderWidth: 1,
+                            borderColor: colors.border.subtle,
+                          }}>
+                            <MaterialIcons name="search" size={16} color={colors.text.muted} style={{ marginRight: 6 }} />
+                            <TextInput
+                              style={{
+                                flex: 1,
+                                fontSize: 12,
+                                color: colors.text.primary,
+                                paddingVertical: 2,
+                              }}
+                              placeholder="Filter all items..."
+                              value={stockProductFilter}
+                              onChangeText={setStockProductFilter}
+                              placeholderTextColor={colors.text.muted}
+                            />
+                            {stockProductFilter.length > 0 && (
+                              <Pressable onPress={() => setStockProductFilter("")}>
+                                <MaterialIcons name="close" size={15} color={colors.text.muted} />
+                              </Pressable>
+                            )}
+                          </View>
+                        )}
+
+                        {/* Item-by-Item Slot Allocation List */}
+                        <View style={{ gap: 8 }}>
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                            <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.secondary, textTransform: "uppercase", letterSpacing: 0.3 }}>
+                              All Items & Slot Breakdown
+                            </Text>
+                            <Text style={{ fontSize: 10, color: colors.text.muted }}>
+                              Tap pencil to edit stock
+                            </Text>
+                          </View>
+
+                          {(() => {
+                            const allCatalogItems = items || [];
+                            const displayedItems = allCatalogItems.filter((itm: any) => {
+                              const matchesSearch = (itm.itemName || itm.name || "").toLowerCase().includes(stockProductFilter.toLowerCase());
+                              if (!matchesSearch) return false;
+                              if (attendanceStockCategoryFilter === "products") return itm.itemType !== "raw_material";
+                              if (attendanceStockCategoryFilter === "raw_materials") return itm.itemType === "raw_material";
+                              return true;
+                            });
+
+                            if (displayedItems.length === 0) {
+                              return (
+                                <Text style={{ fontSize: 11.5, color: colors.text.muted, fontStyle: "italic", textAlign: "center", paddingVertical: 6 }}>
+                                  {allCatalogItems.length === 0 ? "No items found. Add items in Settings → Items." : "No matching items found for selected filter."}
+                                </Text>
+                              );
+                            }
+
+                            return displayedItems.map((itm: any) => {
+                              const currentStock = itm.openingStock !== undefined ? itm.openingStock : (itm.stock || 0);
+                              const totalUnits = Number(currentStock) || 0;
+                              const slots = Array.isArray(itm.openingStockSlots) ? itm.openingStockSlots : [];
+                              const hasSlots = slots.length > 0;
+                              const unitLabel = itm.unit || "units";
+                              const isRawMaterial = itm.itemType === "raw_material";
+                              const rate = Number(itm.sellingRate || itm.sellingPrice || itm.costPrice || 0);
+
+                              return (
+                                <View
+                                  key={itm.id}
+                                  style={{
+                                    backgroundColor: colors.bg.card,
+                                    borderRadius: 10,
+                                    padding: 10,
+                                    borderWidth: 1,
+                                    borderColor: colors.border.subtle,
+                                  }}
+                                >
+                                  {/* Item Header */}
+                                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: hasSlots ? 6 : 0 }}>
+                                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, marginRight: 8 }}>
+                                      <MaterialIcons
+                                        name={isRawMaterial ? "category" : "inventory"}
+                                        size={15}
+                                        color={isRawMaterial ? colors.accent.warning || "#f59e0b" : colors.accent.primary}
+                                      />
+                                      <View style={{ flex: 1 }}>
+                                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                                          <Text style={{ fontSize: 12.5, fontWeight: "700", color: colors.text.primary }} numberOfLines={1}>
+                                            {itm.itemName || itm.name}
+                                          </Text>
+                                          <View style={{
+                                            backgroundColor: isRawMaterial ? `${colors.accent.warning || "#f59e0b"}20` : `${colors.accent.primary}18`,
+                                            paddingHorizontal: 5,
+                                            paddingVertical: 1,
+                                            borderRadius: 4,
+                                          }}>
+                                            <Text style={{
+                                              fontSize: 8.5,
+                                              fontWeight: "700",
+                                              color: isRawMaterial ? colors.accent.warning || "#f59e0b" : colors.accent.primary,
+                                            }}>
+                                              {isRawMaterial ? "Raw Material" : "Product"}
+                                            </Text>
+                                          </View>
+                                        </View>
+                                        {rate > 0 && (
+                                          <Text style={{ fontSize: 10, color: colors.text.muted }}>
+                                            {isRawMaterial ? `Cost: ₹${rate.toLocaleString("en-IN")}` : `₹${(totalUnits * rate).toLocaleString("en-IN")} value`}
+                                          </Text>
+                                        )}
+                                      </View>
+                                    </View>
+
+                                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                      <Text style={{ fontSize: 13, fontWeight: "800", color: colors.accent.primary, marginRight: 2 }}>
+                                        {totalUnits.toLocaleString("en-IN")} <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors.text.muted }}>{unitLabel}</Text>
+                                      </Text>
+
+                                      {/* Quick Add Manufacturing Slot Button (Finished Products only) */}
+                                      {!isRawMaterial && renderAddManufacturingSlotButton(itm)}
+
+                                      {/* In-Modal Quick Edit Button */}
+                                      <Pressable
+                                        style={({ pressed }) => [{
+                                          flexDirection: "row",
+                                          alignItems: "center",
+                                          gap: 3,
+                                          backgroundColor: `${colors.accent.primary}18`,
+                                          borderColor: `${colors.accent.primary}40`,
+                                          borderWidth: 1,
+                                          paddingHorizontal: 7,
+                                          paddingVertical: 3,
+                                          borderRadius: 6,
+                                          height: 24,
+                                        }, pressed && { opacity: 0.7 }]}
+                                        onPress={() => handleOpenStockEditor(itm)}
+                                      >
+                                        <MaterialIcons name="edit" size={13} color={colors.accent.primary} />
+                                        <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.primary }}>
+                                          Edit
+                                        </Text>
+                                      </Pressable>
+                                    </View>
+                                  </View>
+
+                                  {/* Slots Breakdown */}
+                                  {hasSlots ? (
+                                    <View style={{ gap: 6, marginTop: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.border.subtle }}>
+                                      {slots.map((s: any, sIdx: number) => {
+                                        const slotQty = Number(s.quantity || 0);
+                                        const pct = totalUnits > 0 ? Math.min(100, Math.round((slotQty / totalUnits) * 100)) : 0;
+                                        const isFirst = sIdx === 0;
+                                        const isLast = sIdx === slots.length - 1 && slots.length > 1;
+
+                                        let badgeBg = `${colors.border.subtle}30`;
+                                        let badgeText = colors.text.secondary;
+                                        let badgeLabel = "Neutral";
+
+                                        if (isFirst) {
+                                          badgeBg = "#fef2f2";
+                                          badgeText = "#dc2626";
+                                          badgeLabel = "- Bill (Dec)";
+                                        } else if (isLast) {
+                                          badgeBg = "#ecfdf5";
+                                          badgeText = "#059669";
+                                          badgeLabel = "+ Mfg (Inc)";
+                                        }
+
+                                        return (
+                                          <View key={s.id || sIdx} style={{ gap: 2 }}>
+                                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                                <MaterialIcons name="dns" size={12} color={colors.text.secondary} />
+                                                <Text style={{ fontSize: 11, fontWeight: "600", color: colors.text.primary }}>
+                                                  {s.slotName || `Slot ${sIdx + 1}`}
+                                                </Text>
+                                                <View style={{ backgroundColor: badgeBg, paddingHorizontal: 4, paddingVertical: 1, borderRadius: 4 }}>
+                                                  <Text style={{ fontSize: 8.5, fontWeight: "700", color: badgeText }}>
+                                                    {badgeLabel}
+                                                  </Text>
+                                                </View>
+                                              </View>
+
+                                              <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.primary }}>
+                                                {slotQty.toLocaleString("en-IN")} <Text style={{ fontSize: 9.5, color: colors.text.muted }}>({pct}%)</Text>
+                                              </Text>
+                                            </View>
+
+                                            {/* Mini Progress Bar */}
+                                            <View style={{ height: 4, backgroundColor: colors.border.subtle, borderRadius: 2, overflow: "hidden" }}>
+                                              <View style={{ height: "100%", width: `${pct}%`, backgroundColor: isFirst ? "#ef4444" : (isLast ? "#10b981" : colors.accent.primary), borderRadius: 2 }} />
+                                            </View>
+
+                                            {/* Live Output Linkage Indicator */}
+                                            {!isRawMaterial && isLast && totalPiecesInAttendance > 0 && (
+                                              <Text style={{ fontSize: 9, color: colors.accent.success || "#10B981", fontWeight: "600", marginTop: 1 }}>
+                                                ⚡ +{totalPiecesInAttendance} pcs from today's attendance will increment into this slot
+                                              </Text>
+                                            )}
+                                          </View>
+                                        );
+                                      })}
+                                    </View>
+                                  ) : (
+                                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.border.subtle }}>
+                                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                        <MaterialIcons name="grid-view" size={12} color={colors.text.muted} />
+                                        <Text style={{ fontSize: 10.5, color: colors.text.muted }}>
+                                          Single Slot (100% in default stock)
+                                        </Text>
+                                      </View>
+                                      <Pressable onPress={() => handleOpenStockEditor(itm)}>
+                                        <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.primary }}>
+                                          + Split into Slots
+                                        </Text>
+                                      </Pressable>
+                                    </View>
+                                  )}
+                                </View>
+                              );
+                            });
+                          })()}
+                        </View>
+
+                        {/* Quick Link to Items Management */}
+                        <Pressable
+                          style={({ pressed }) => [{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: 4,
+                            paddingVertical: 7,
+                            borderRadius: 8,
+                            backgroundColor: `${colors.accent.primary}12`,
+                          }, pressed && { opacity: 0.7 }]}
+                          onPress={() => {
+                            handleCloseAttendanceModal();
+                            router.push("/settings/items" as any);
+                          }}
+                        >
+                          <MaterialIcons name="tune" size={13} color={colors.accent.primary} />
+                          <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.accent.primary }}>
+                            Manage Items, Stock & Slots in Settings ➔
+                          </Text>
+                        </Pressable>
+                      </View>
+                    )}
+                  </View>
+
+                  {(() => {
                     const unmarkedWorkers = activeWorkers.filter((w: any) =>
                       (!todayAttendanceMap[w.id] || editingWorkerIds[w.id]) &&
                       w.name?.toLowerCase().includes(attendanceSearch.toLowerCase())
@@ -5665,7 +5837,7 @@ export default function Home() {
       >
         <KeyboardAvoidingView
           behavior={kavBehavior}
-          style={styles.summaryModalCenterBackdrop}
+          style={[styles.summaryModalCenterBackdrop, { paddingTop: Math.max(insets.top, 24) }]}
         >
           <Pressable style={StyleSheet.absoluteFill} onPress={handleCloseStockEditor} />
           <View style={[styles.summaryModalCenterCard, {
@@ -6139,153 +6311,149 @@ export default function Home() {
         visible={isAttendanceCalendarModalOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => setIsAttendanceCalendarModalOpen(false)}
+        onRequestClose={handleCloseAttendanceCalendarModal}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.summaryModalCenterBackdrop}>
-          <Pressable style={styles.summaryModalCenterOverlay} onPress={() => setIsAttendanceCalendarModalOpen(false)} />
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.summaryModalCenterBackdrop, { paddingTop: Math.max(insets.top, 24) }]}>
+          <Pressable style={styles.summaryModalCenterOverlay} onPress={handleCloseAttendanceCalendarModal} />
           <View style={[styles.calendarModalContent, { maxHeight: "88%" }]}>
             <View style={styles.modalHeader}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <MaterialIcons name="calendar-today" size={20} color={colors.accent.info} />
                 <Text style={styles.modalTitle}>Attendance Date</Text>
               </View>
-              <Pressable style={styles.modalCloseBtn} onPress={() => setIsAttendanceCalendarModalOpen(false)}>
+              <Pressable style={styles.modalCloseBtn} onPress={handleCloseAttendanceCalendarModal}>
                 <MaterialIcons name="close" size={22} color={colors.text.muted} />
               </Pressable>
             </View>
 
-            {/* Date Navigator Header Bar */}
-            <View style={styles.dateNavRow}>
-              <Pressable style={styles.dateNavBtn} onPress={() => shiftAttendanceDate(-1)}>
-                <MaterialIcons name="chevron-left" size={24} color={colors.text.primary} />
-              </Pressable>
-              <View style={styles.dateNavCenter}>
-                <Text style={styles.dateNavTitle}>{getDayLabel(selectedAttendanceTargetKey)}</Text>
-                <Text style={styles.dateNavSub}>
-                  {new Date(selectedAttendanceTargetKey).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}
-                </Text>
-              </View>
-              <Pressable style={styles.dateNavBtn} onPress={() => shiftAttendanceDate(1)}>
-                <MaterialIcons name="chevron-right" size={24} color={colors.text.primary} />
-              </Pressable>
-            </View>
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
 
-            {/* Quick Date Pills */}
-            <View style={styles.quickDateRow}>
-              {[
-                { label: "Today", days: 0 },
-                { label: "Yesterday", days: -1 },
-                { label: "7 Days Ago", days: -7 },
-                { label: "30 Days Ago", days: -30 },
-              ].map((item) => {
-                const target = new Date();
-                target.setDate(target.getDate() + item.days);
-                target.setHours(0, 0, 0, 0);
-                const isSelected = selectedAttendanceTargetKey === target.getTime();
-                return (
-                  <Pressable
-                    key={item.label}
-                    style={[
-                      styles.quickDatePill,
-                      isSelected && { backgroundColor: `${colors.accent.info}1A`, borderColor: colors.accent.info },
-                    ]}
-                    onPress={() => {
-                      setSelectedAttendanceDate(target);
-                      setAttendanceEntries({});
-                      setEditingWorkerIds({});
-                      setIsAttendanceCalendarModalOpen(false);
-                    }}
-                  >
-                    <Text style={[styles.quickDatePillText, isSelected && { color: colors.accent.info, fontWeight: "700" }]}>
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {/* Custom YYYY-MM-DD Date Input */}
-            <View style={styles.customDateContainer}>
-              <Text style={styles.fieldLabel}>Custom Date (YYYY-MM-DD)</Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <TextInput
-                  style={[styles.modalSearchInput, { flex: 1 }]}
-                  placeholder="e.g. 2026-07-18"
-                  placeholderTextColor={colors.text.muted}
-                  value={customAttendanceDateInput}
-                  onChangeText={setCustomAttendanceDateInput}
-                />
-                <Pressable
-                  style={[styles.applyDateBtn, { backgroundColor: colors.accent.info }]}
-                  onPress={() => {
-                    const parts = customAttendanceDateInput.split("-");
-                    if (parts.length === 3) {
-                      const y = Number(parts[0]);
-                      const m = Number(parts[1]) - 1;
-                      const d = Number(parts[2]);
-                      const parsed = new Date(y, m, d);
-                      if (!isNaN(parsed.getTime())) {
-                        setSelectedAttendanceDate(parsed);
-                        setAttendanceEntries({});
-                        setEditingWorkerIds({});
-                        setIsAttendanceCalendarModalOpen(false);
-                        setCustomAttendanceDateInput("");
-                        return;
-                      }
-                    }
-                    Alert.alert("Invalid Date", "Please enter a valid date in YYYY-MM-DD format.");
-                  }}
-                >
-                  <Text style={styles.applyDateBtnText}>Go</Text>
+              {/* Date Navigator Header Bar */}
+              <View style={styles.dateNavRow}>
+                <Pressable style={styles.dateNavBtn} onPress={() => shiftAttendanceDate(-1)}>
+                  <MaterialIcons name="chevron-left" size={24} color={colors.text.primary} />
+                </Pressable>
+                <View style={styles.dateNavCenter}>
+                  <Text style={styles.dateNavTitle}>{getDayLabel(selectedAttendanceTargetKey)}</Text>
+                  <Text style={styles.dateNavSub}>
+                    {new Date(selectedAttendanceTargetKey).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}
+                  </Text>
+                </View>
+                <Pressable style={styles.dateNavBtn} onPress={() => shiftAttendanceDate(1)}>
+                  <MaterialIcons name="chevron-right" size={24} color={colors.text.primary} />
                 </Pressable>
               </View>
-            </View>
 
-            {/* List of Dates with Attendance History */}
-            <Text style={styles.attSectionTitle}>Attendance History Dates</Text>
-            <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled">
-              {availableAttendanceDates.map((item) => {
-                const isSelected = selectedAttendanceTargetKey === item.timestamp;
-                const itemDate = new Date(item.timestamp);
-                const dateStr = itemDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-                const dayName = itemDate.toLocaleDateString("en-IN", { weekday: "short" });
-                const label = getDayLabel(item.timestamp);
+              {/* Quick Date Pills */}
+              <View style={styles.quickDateRow}>
+                {[
+                  { label: "Today", days: 0 },
+                  { label: "Yesterday", days: -1 },
+                  { label: "7 Days Ago", days: -7 },
+                  { label: "30 Days Ago", days: -30 },
+                ].map((item) => {
+                  const target = new Date();
+                  target.setDate(target.getDate() + item.days);
+                  target.setHours(0, 0, 0, 0);
+                  const isSelected = selectedAttendanceTargetKey === target.getTime();
+                  return (
+                    <Pressable
+                      key={item.label}
+                      style={[
+                        styles.quickDatePill,
+                        isSelected && { backgroundColor: `${colors.accent.info}1A`, borderColor: colors.accent.info },
+                      ]}
+                      onPress={() => selectAttendanceDate(target, true)}
+                    >
+                      <Text style={[styles.quickDatePillText, isSelected && { color: colors.accent.info, fontWeight: "700" }]}>
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-                return (
+              {/* Custom YYYY-MM-DD Date Input */}
+              <View style={styles.customDateContainer}>
+                <Text style={styles.fieldLabel}>Custom Date (YYYY-MM-DD)</Text>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <TextInput
+                    style={[styles.modalSearchInput, { flex: 1 }]}
+                    placeholder="e.g. 2026-07-18"
+                    placeholderTextColor={colors.text.muted}
+                    value={customAttendanceDateInput}
+                    onChangeText={setCustomAttendanceDateInput}
+                  />
                   <Pressable
-                    key={item.timestamp}
-                    style={[
-                      styles.calendarDateRow,
-                      isSelected && { backgroundColor: `${colors.accent.info}10`, borderColor: `${colors.accent.info}40` },
-                    ]}
+                    style={[styles.applyDateBtn, { backgroundColor: colors.accent.info }]}
                     onPress={() => {
-                      setSelectedAttendanceDate(itemDate);
-                      setAttendanceEntries({});
-                      setEditingWorkerIds({});
-                      setIsAttendanceCalendarModalOpen(false);
+                      const trimmed = customAttendanceDateInput.trim();
+                      const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                      if (match) {
+                        const y = Number(match[1]);
+                        const m = Number(match[2]) - 1;
+                        const d = Number(match[3]);
+                        const parsed = new Date(y, m, d);
+                        if (
+                          !isNaN(parsed.getTime()) &&
+                          parsed.getFullYear() === y &&
+                          parsed.getMonth() === m &&
+                          parsed.getDate() === d
+                        ) {
+                          selectAttendanceDate(parsed, true);
+                          setCustomAttendanceDateInput("");
+                          return;
+                        }
+                      }
+                      Alert.alert("Invalid Date", "Please enter a valid date in YYYY-MM-DD format.");
                     }}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                      <MaterialIcons
-                        name={isSelected ? "event-available" : "event"}
-                        size={20}
-                        color={isSelected ? colors.accent.info : colors.text.secondary}
-                      />
-                      <View>
-                        <Text style={[styles.calendarDateTitle, isSelected && { color: colors.accent.info }]}>
-                          {label} ({dateStr})
-                        </Text>
-                        <Text style={styles.calendarDateSub}>
-                          {dayName} • {item.count > 0 ? `${item.count} worker${item.count > 1 ? "s" : ""} marked${item.units > 0 ? ` • ${item.units} units` : ""}` : "No attendance marked"}
-                        </Text>
-                      </View>
-                    </View>
-                    {isSelected && (
-                      <MaterialIcons name="check-circle" size={20} color={colors.accent.info} />
-                    )}
+                    <Text style={styles.applyDateBtnText}>Go</Text>
                   </Pressable>
-                );
-              })}
+                </View>
+              </View>
+
+              {/* List of Dates with Attendance History */}
+              <Text style={styles.attSectionTitle}>Attendance History Dates</Text>
+              <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                {availableAttendanceDates.map((item) => {
+                  const isSelected = selectedAttendanceTargetKey === item.timestamp;
+                  const itemDate = new Date(item.timestamp);
+                  const dateStr = itemDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+                  const dayName = itemDate.toLocaleDateString("en-IN", { weekday: "short" });
+                  const label = getDayLabel(item.timestamp);
+
+                  return (
+                    <Pressable
+                      key={item.timestamp}
+                      style={[
+                        styles.calendarDateRow,
+                        isSelected && { backgroundColor: `${colors.accent.info}10`, borderColor: `${colors.accent.info}40` },
+                      ]}
+                      onPress={() => selectAttendanceDate(itemDate, true)}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                        <MaterialIcons
+                          name={isSelected ? "event-available" : "event"}
+                          size={20}
+                          color={isSelected ? colors.accent.info : colors.text.secondary}
+                        />
+                        <View>
+                          <Text style={[styles.calendarDateTitle, isSelected && { color: colors.accent.info }]}>
+                            {label} ({dateStr})
+                          </Text>
+                          <Text style={styles.calendarDateSub}>
+                            {dayName} • {item.count > 0 ? `${item.count} worker${item.count > 1 ? "s" : ""} marked${item.units > 0 ? ` • ${item.units} units` : ""}` : "No attendance marked"}
+                          </Text>
+                        </View>
+                      </View>
+                      {isSelected && (
+                        <MaterialIcons name="check-circle" size={20} color={colors.accent.info} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -6298,7 +6466,7 @@ export default function Home() {
         animationType="fade"
         onRequestClose={() => setIsCalendarModalOpen(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.summaryModalCenterBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.summaryModalCenterBackdrop, { paddingTop: Math.max(insets.top, 24) }]}>
           <Pressable style={styles.summaryModalCenterOverlay} onPress={() => setIsCalendarModalOpen(false)} />
           <View style={[styles.calendarModalContent, { maxHeight: "88%" }]}>
             <View style={styles.modalHeader}>
@@ -6311,132 +6479,135 @@ export default function Home() {
               </Pressable>
             </View>
 
-            {/* Date Navigator Header Bar */}
-            <View style={styles.dateNavRow}>
-              <Pressable style={styles.dateNavBtn} onPress={() => shiftReportDate(-1)}>
-                <MaterialIcons name="chevron-left" size={24} color={colors.text.primary} />
-              </Pressable>
-              <View style={styles.dateNavCenter}>
-                <Text style={styles.dateNavTitle}>{getDayLabel(selectedTargetKey)}</Text>
-                <Text style={styles.dateNavSub}>
-                  {new Date(selectedTargetKey).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}
-                </Text>
-              </View>
-              <Pressable style={styles.dateNavBtn} onPress={() => shiftReportDate(1)}>
-                <MaterialIcons name="chevron-right" size={24} color={colors.text.primary} />
-              </Pressable>
-            </View>
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
 
-            {/* Quick Date Pills */}
-            <View style={styles.quickDateRow}>
-              {[
-                { label: "Today", days: 0 },
-                { label: "Yesterday", days: -1 },
-                { label: "7 Days Ago", days: -7 },
-                { label: "30 Days Ago", days: -30 },
-              ].map((item) => {
-                const target = new Date();
-                target.setDate(target.getDate() + item.days);
-                target.setHours(0, 0, 0, 0);
-                const isSelected = selectedTargetKey === target.getTime();
-                return (
-                  <Pressable
-                    key={item.label}
-                    style={[
-                      styles.quickDatePill,
-                      isSelected && styles.quickDatePillActive,
-                    ]}
-                    onPress={() => {
-                      updateSelectedReportDate(target);
-                      setIsCalendarModalOpen(false);
-                    }}
-                  >
-                    <Text style={[styles.quickDatePillText, isSelected && styles.quickDatePillTextActive]}>
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {/* Custom YYYY-MM-DD Date Input */}
-            <View style={styles.customDateContainer}>
-              <Text style={styles.fieldLabel}>Custom Date (YYYY-MM-DD)</Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <TextInput
-                  style={[styles.modalSearchInput, { flex: 1 }]}
-                  placeholder="e.g. 2026-07-18"
-                  placeholderTextColor={colors.text.muted}
-                  value={customDateInput}
-                  onChangeText={setCustomDateInput}
-                />
-                <Pressable
-                  style={styles.applyDateBtn}
-                  onPress={() => {
-                    const parts = customDateInput.split("-");
-                    if (parts.length === 3) {
-                      const y = Number(parts[0]);
-                      const m = Number(parts[1]) - 1;
-                      const d = Number(parts[2]);
-                      const parsed = new Date(y, m, d);
-                      if (!isNaN(parsed.getTime())) {
-                        updateSelectedReportDate(parsed);
-                        setIsCalendarModalOpen(false);
-                        setCustomDateInput("");
-                        return;
-                      }
-                    }
-                    Alert.alert("Invalid Date", "Please enter a valid date in YYYY-MM-DD format.");
-                  }}
-                >
-                  <Text style={styles.applyDateBtnText}>Go</Text>
+              {/* Date Navigator Header Bar */}
+              <View style={styles.dateNavRow}>
+                <Pressable style={styles.dateNavBtn} onPress={() => shiftReportDate(-1)}>
+                  <MaterialIcons name="chevron-left" size={24} color={colors.text.primary} />
+                </Pressable>
+                <View style={styles.dateNavCenter}>
+                  <Text style={styles.dateNavTitle}>{getDayLabel(selectedTargetKey)}</Text>
+                  <Text style={styles.dateNavSub}>
+                    {new Date(selectedTargetKey).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}
+                  </Text>
+                </View>
+                <Pressable style={styles.dateNavBtn} onPress={() => shiftReportDate(1)}>
+                  <MaterialIcons name="chevron-right" size={24} color={colors.text.primary} />
                 </Pressable>
               </View>
-            </View>
 
-            {/* List of Dates with Activity History */}
-            <Text style={styles.attSectionTitle}>Activity History Dates</Text>
-            <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled">
-              {availableReportDates.map((item) => {
-                const isSelected = selectedTargetKey === item.timestamp;
-                const itemDate = new Date(item.timestamp);
-                const dateStr = itemDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-                const dayName = itemDate.toLocaleDateString("en-IN", { weekday: "short" });
-                const label = getDayLabel(item.timestamp);
+              {/* Quick Date Pills */}
+              <View style={styles.quickDateRow}>
+                {[
+                  { label: "Today", days: 0 },
+                  { label: "Yesterday", days: -1 },
+                  { label: "7 Days Ago", days: -7 },
+                  { label: "30 Days Ago", days: -30 },
+                ].map((item) => {
+                  const target = new Date();
+                  target.setDate(target.getDate() + item.days);
+                  target.setHours(0, 0, 0, 0);
+                  const isSelected = selectedTargetKey === target.getTime();
+                  return (
+                    <Pressable
+                      key={item.label}
+                      style={[
+                        styles.quickDatePill,
+                        isSelected && styles.quickDatePillActive,
+                      ]}
+                      onPress={() => {
+                        updateSelectedReportDate(target);
+                        setIsCalendarModalOpen(false);
+                      }}
+                    >
+                      <Text style={[styles.quickDatePillText, isSelected && styles.quickDatePillTextActive]}>
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-                return (
+              {/* Custom YYYY-MM-DD Date Input */}
+              <View style={styles.customDateContainer}>
+                <Text style={styles.fieldLabel}>Custom Date (YYYY-MM-DD)</Text>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <TextInput
+                    style={[styles.modalSearchInput, { flex: 1 }]}
+                    placeholder="e.g. 2026-07-18"
+                    placeholderTextColor={colors.text.muted}
+                    value={customDateInput}
+                    onChangeText={setCustomDateInput}
+                  />
                   <Pressable
-                    key={item.timestamp}
-                    style={[
-                      styles.calendarDateRow,
-                      isSelected && styles.calendarDateRowActive,
-                    ]}
+                    style={styles.applyDateBtn}
                     onPress={() => {
-                      updateSelectedReportDate(itemDate);
-                      setIsCalendarModalOpen(false);
+                      const parts = customDateInput.split("-");
+                      if (parts.length === 3) {
+                        const y = Number(parts[0]);
+                        const m = Number(parts[1]) - 1;
+                        const d = Number(parts[2]);
+                        const parsed = new Date(y, m, d);
+                        if (!isNaN(parsed.getTime())) {
+                          updateSelectedReportDate(parsed);
+                          setIsCalendarModalOpen(false);
+                          setCustomDateInput("");
+                          return;
+                        }
+                      }
+                      Alert.alert("Invalid Date", "Please enter a valid date in YYYY-MM-DD format.");
                     }}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                      <MaterialIcons
-                        name={isSelected ? "event-available" : "event"}
-                        size={20}
-                        color={isSelected ? colors.accent.primary : colors.text.secondary}
-                      />
-                      <View>
-                        <Text style={[styles.calendarDateTitle, isSelected && { color: colors.accent.primary }]}>
-                          {label} ({dateStr})
-                        </Text>
-                        <Text style={styles.calendarDateSub}>
-                          {dayName} • {item.count > 0 ? `${item.count} activity log${item.count > 1 ? "s" : ""}` : "No activities"}
-                        </Text>
-                      </View>
-                    </View>
-                    {isSelected && (
-                      <MaterialIcons name="check-circle" size={20} color={colors.accent.primary} />
-                    )}
+                    <Text style={styles.applyDateBtnText}>Go</Text>
                   </Pressable>
-                );
-              })}
+                </View>
+              </View>
+
+              {/* List of Dates with Activity History */}
+              <Text style={styles.attSectionTitle}>Activity History Dates</Text>
+              <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                {availableReportDates.map((item) => {
+                  const isSelected = selectedTargetKey === item.timestamp;
+                  const itemDate = new Date(item.timestamp);
+                  const dateStr = itemDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+                  const dayName = itemDate.toLocaleDateString("en-IN", { weekday: "short" });
+                  const label = getDayLabel(item.timestamp);
+
+                  return (
+                    <Pressable
+                      key={item.timestamp}
+                      style={[
+                        styles.calendarDateRow,
+                        isSelected && styles.calendarDateRowActive,
+                      ]}
+                      onPress={() => {
+                        updateSelectedReportDate(itemDate);
+                        setIsCalendarModalOpen(false);
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                        <MaterialIcons
+                          name={isSelected ? "event-available" : "event"}
+                          size={20}
+                          color={isSelected ? colors.accent.primary : colors.text.secondary}
+                        />
+                        <View>
+                          <Text style={[styles.calendarDateTitle, isSelected && { color: colors.accent.primary }]}>
+                            {label} ({dateStr})
+                          </Text>
+                          <Text style={styles.calendarDateSub}>
+                            {dayName} • {item.count > 0 ? `${item.count} activity log${item.count > 1 ? "s" : ""}` : "No activities"}
+                          </Text>
+                        </View>
+                      </View>
+                      {isSelected && (
+                        <MaterialIcons name="check-circle" size={20} color={colors.accent.primary} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -6449,7 +6620,7 @@ export default function Home() {
         transparent={true}
         onRequestClose={() => setIsAddExpenseModalOpen(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable style={styles.modalFlexSpacer} onPress={() => setIsAddExpenseModalOpen(false)} />
           <View style={[styles.modalContent, { maxHeight: "88%", paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
             <View style={styles.modalHeader}>
@@ -6644,7 +6815,7 @@ export default function Home() {
       >
         <KeyboardAvoidingView
           behavior={kavBehavior}
-          style={styles.summaryModalCenterBackdrop}
+          style={[styles.summaryModalCenterBackdrop, { paddingTop: Math.max(insets.top, 24) }]}
         >
           <Pressable style={styles.summaryModalCenterOverlay} onPress={() => setIsSummaryModalOpen(false)} />
           <View style={styles.summaryModalCenterCard}>
@@ -6962,7 +7133,7 @@ export default function Home() {
         transparent={true}
         onRequestClose={() => setIsActivityProfileModalOpen(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable
             style={styles.modalFlexSpacer}
             onPress={() => setIsActivityProfileModalOpen(false)}
@@ -7235,410 +7406,317 @@ export default function Home() {
                     </View>
                   </View>
 
-                {/* Outstanding Balance Banner */}
-                <View style={{
-                  backgroundColor: selectedActivityProfile.balance > 0 ? `${colors.accent.danger || "#EF4444"}12` : `${colors.accent.success || "#10B981"}12`,
-                  borderColor: selectedActivityProfile.balance > 0 ? `${colors.accent.danger || "#EF4444"}35` : `${colors.accent.success || "#10B981"}35`,
-                  borderWidth: 1,
-                  borderRadius: 14,
-                  padding: 14,
-                  marginBottom: 16,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                    <View style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 19,
-                      backgroundColor: selectedActivityProfile.balance > 0 ? `${colors.accent.danger || "#EF4444"}25` : `${colors.accent.success || "#10B981"}25`,
-                      justifyContent: "center",
-                      alignItems: "center",
-                    }}>
-                      <MaterialIcons
-                        name={selectedActivityProfile.balance > 0 ? "account-balance-wallet" : "check-circle"}
-                        size={20}
-                        color={selectedActivityProfile.balance > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981")}
-                      />
-                    </View>
-                    <View>
-                      <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.secondary, textTransform: "uppercase" }}>
-                        {selectedActivityProfile.balance > 0 ? "Outstanding Dues" : "Account Balance"}
-                      </Text>
-                      <Text style={{
-                        fontSize: 18,
-                        fontWeight: "800",
-                        color: selectedActivityProfile.balance > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"),
-                        marginTop: 1,
-                      }}>
-                        ₹{Number(selectedActivityProfile.balance || 0).toLocaleString("en-IN")}
-                      </Text>
-                    </View>
-                  </View>
-
+                  {/* Outstanding Balance Banner */}
                   <View style={{
-                    backgroundColor: selectedActivityProfile.balance > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"),
-                    paddingHorizontal: 9,
-                    paddingVertical: 4,
-                    borderRadius: 8,
+                    backgroundColor: selectedActivityProfile.balance > 0 ? `${colors.accent.danger || "#EF4444"}12` : `${colors.accent.success || "#10B981"}12`,
+                    borderColor: selectedActivityProfile.balance > 0 ? `${colors.accent.danger || "#EF4444"}35` : `${colors.accent.success || "#10B981"}35`,
+                    borderWidth: 1,
+                    borderRadius: 14,
+                    padding: 14,
+                    marginBottom: 16,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
                   }}>
-                    <Text style={{ fontSize: 11, fontWeight: "700", color: "#FFFFFF" }}>
-                      {selectedActivityProfile.balance > 0 ? "Pending" : "Cleared"}
-                    </Text>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                      <View style={{
+                        width: 38,
+                        height: 38,
+                        borderRadius: 19,
+                        backgroundColor: selectedActivityProfile.balance > 0 ? `${colors.accent.danger || "#EF4444"}25` : `${colors.accent.success || "#10B981"}25`,
+                        justifyContent: "center",
+                        alignItems: "center",
+                      }}>
+                        <MaterialIcons
+                          name={selectedActivityProfile.balance > 0 ? "account-balance-wallet" : "check-circle"}
+                          size={20}
+                          color={selectedActivityProfile.balance > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981")}
+                        />
+                      </View>
+                      <View>
+                        <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.secondary, textTransform: "uppercase" }}>
+                          {selectedActivityProfile.balance > 0 ? "Outstanding Dues" : "Account Balance"}
+                        </Text>
+                        <Text style={{
+                          fontSize: 18,
+                          fontWeight: "800",
+                          color: selectedActivityProfile.balance > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"),
+                          marginTop: 1,
+                        }}>
+                          ₹{Number(selectedActivityProfile.balance || 0).toLocaleString("en-IN")}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={{
+                      backgroundColor: selectedActivityProfile.balance > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"),
+                      paddingHorizontal: 9,
+                      paddingVertical: 4,
+                      borderRadius: 8,
+                    }}>
+                      <Text style={{ fontSize: 11, fontWeight: "700", color: "#FFFFFF" }}>
+                        {selectedActivityProfile.balance > 0 ? "Pending" : "Cleared"}
+                      </Text>
+                    </View>
                   </View>
-                </View>
 
-                {/* Profile Stats Summary (Orders, Sales, Payments) */}
-                <View style={{
-                  flexDirection: "row",
-                  backgroundColor: colors.bg.primary,
-                  borderRadius: 14,
-                  padding: 12,
-                  marginBottom: 16,
-                  borderWidth: 1,
-                  borderColor: colors.border.subtle,
-                  justifyContent: "space-around",
-                }}>
-                  <View style={{ alignItems: "center", flex: 1 }}>
-                    <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors.text.secondary, textTransform: "uppercase" }}>
-                      Orders
-                    </Text>
-                    <Text style={{ fontSize: 16, fontWeight: "800", color: colors.accent.primary, marginTop: 3 }}>
-                      {selectedActivityProfile.totalOrders}
-                    </Text>
-                  </View>
-
-                  <View style={{ width: 1, height: "80%", alignSelf: "center", backgroundColor: colors.border.subtle }} />
-
-                  <View style={{ alignItems: "center", flex: 1 }}>
-                    <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors.text.secondary, textTransform: "uppercase" }}>
-                      Total Value
-                    </Text>
-                    <Text style={{ fontSize: 16, fontWeight: "800", color: colors.text.primary, marginTop: 3 }}>
-                      ₹{Number(selectedActivityProfile.totalSpent || 0).toLocaleString("en-IN")}
-                    </Text>
-                  </View>
-
-                  <View style={{ width: 1, height: "80%", alignSelf: "center", backgroundColor: colors.border.subtle }} />
-
-                  <View style={{ alignItems: "center", flex: 1 }}>
-                    <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors.text.secondary, textTransform: "uppercase" }}>
-                      Paid
-                    </Text>
-                    <Text style={{ fontSize: 16, fontWeight: "800", color: colors.accent.success || "#10B981", marginTop: 3 }}>
-                      ₹{Number(selectedActivityProfile.totalPaid || 0).toLocaleString("en-IN")}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Additional Profile Info (Address, etc.) */}
-                {selectedActivityProfile.address ? (
+                  {/* Profile Stats Summary (Orders, Sales, Payments) */}
                   <View style={{
+                    flexDirection: "row",
                     backgroundColor: colors.bg.primary,
-                    borderRadius: 12,
+                    borderRadius: 14,
                     padding: 12,
                     marginBottom: 16,
                     borderWidth: 1,
                     borderColor: colors.border.subtle,
-                    flexDirection: "row",
-                    alignItems: "flex-start",
-                    gap: 10,
+                    justifyContent: "space-around",
                   }}>
-                    <MaterialIcons name="place" size={18} color={colors.text.secondary} style={{ marginTop: 2 }} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 11, fontWeight: "600", color: colors.text.secondary, textTransform: "uppercase" }}>
-                        Address / Location
+                    <View style={{ alignItems: "center", flex: 1 }}>
+                      <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors.text.secondary, textTransform: "uppercase" }}>
+                        Orders
                       </Text>
-                      <Text selectable={true} style={{ fontSize: 13, color: colors.text.primary, marginTop: 2, lineHeight: 18 }}>
-                        {selectedActivityProfile.address}
+                      <Text style={{ fontSize: 16, fontWeight: "800", color: colors.accent.primary, marginTop: 3 }}>
+                        {selectedActivityProfile.totalOrders}
+                      </Text>
+                    </View>
+
+                    <View style={{ width: 1, height: "80%", alignSelf: "center", backgroundColor: colors.border.subtle }} />
+
+                    <View style={{ alignItems: "center", flex: 1 }}>
+                      <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors.text.secondary, textTransform: "uppercase" }}>
+                        Total Value
+                      </Text>
+                      <Text style={{ fontSize: 16, fontWeight: "800", color: colors.text.primary, marginTop: 3 }}>
+                        ₹{Number(selectedActivityProfile.totalSpent || 0).toLocaleString("en-IN")}
+                      </Text>
+                    </View>
+
+                    <View style={{ width: 1, height: "80%", alignSelf: "center", backgroundColor: colors.border.subtle }} />
+
+                    <View style={{ alignItems: "center", flex: 1 }}>
+                      <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors.text.secondary, textTransform: "uppercase" }}>
+                        Paid
+                      </Text>
+                      <Text style={{ fontSize: 16, fontWeight: "800", color: colors.accent.success || "#10B981", marginTop: 3 }}>
+                        ₹{Number(selectedActivityProfile.totalPaid || 0).toLocaleString("en-IN")}
                       </Text>
                     </View>
                   </View>
-                ) : null}
 
-                {/* Triggered Activity Log Context Card with Full Order Payment Details */}
-                {selectedActivityProfile.activityLogItem && (() => {
-                  const actItem = selectedActivityProfile.activityLogItem;
-                  const isOrder = actItem.type === "order";
-
-                  if (!isOrder) {
-                    return (
-                      <Pressable
-                        style={({ pressed }) => [{
-                          backgroundColor: colors.bg.primary,
-                          borderRadius: 14,
-                          padding: 14,
-                          marginBottom: 20,
-                          borderWidth: 1,
-                          borderColor: colors.border.subtle,
-                          borderLeftWidth: 4,
-                          borderLeftColor: actItem.iconColor || colors.accent.primary,
-                        }, pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] }]}
-                        onPress={() => {
-                          setIsActivityProfileModalOpen(false);
-                          handlePressActivity(actItem);
-                        }}
-                      >
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                          <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.secondary, textTransform: "uppercase" }}>
-                            Selected Activity Log
-                          </Text>
-                          <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.primary }}>
-                            Tap for details ↗
-                          </Text>
-                        </View>
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                          <View style={{ flex: 1, marginRight: 8 }}>
-                            <Text selectable={true} style={{ fontSize: 14, fontWeight: "700", color: colors.text.primary }} numberOfLines={1}>
-                              {actItem.title}
-                            </Text>
-                            <Text selectable={true} style={{ fontSize: 12, color: colors.text.secondary, marginTop: 2 }} numberOfLines={2}>
-                              {actItem.subtitle}
-                            </Text>
-                          </View>
-                          <Text style={{
-                            fontSize: 15,
-                            fontWeight: "800",
-                            color: actItem.isPositive ? (colors.accent.success || "#10B981") : colors.text.primary,
-                          }}>
-                            {actItem.isPositive ? "+" : ""}₹{Number(actItem.amount || 0).toLocaleString("en-IN")}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    );
-                  }
-
-                  // CUSTOMER ORDER - FULL PAYMENT & BILLING DETAILS
-                  const rawOrder = actItem.rawOrder || (orders || []).find((o: any) => o.id === actItem.rawId) || {};
-                  const orderId = rawOrder.id || actItem.rawId || String(actItem.id || "").replace(/^order-/, "");
-                  const orderTotal = Number(rawOrder.total !== undefined ? rawOrder.total : (actItem.amount || 0));
-
-                  let paidAmt = 0;
-                  if (rawOrder.paidAmount !== undefined) paidAmt = Number(rawOrder.paidAmount || 0);
-                  else if (rawOrder.amountPaid !== undefined) paidAmt = Number(rawOrder.amountPaid || 0);
-                  else if (actItem.amountPaid !== undefined) paidAmt = Number(actItem.amountPaid || 0);
-                  else if (rawOrder.advancePaid !== undefined) paidAmt = Number(rawOrder.advancePaid || 0);
-
-                  const orderDue = Math.max(0, orderTotal - paidAmt);
-                  const previousBalance = Number(rawOrder.previousBalance !== undefined ? rawOrder.previousBalance : (rawOrder.oldBalance || 0));
-                  const grandTotal = orderTotal + previousBalance;
-                  const totalUnpaidDue = Math.max(0, grandTotal - paidAmt);
-                  const excessAdvance = Number(rawOrder.excessAdvance !== undefined ? rawOrder.excessAdvance : (rawOrder.advanceAmount !== undefined ? rawOrder.advanceAmount : Math.max(0, paidAmt - grandTotal)));
-
-                  const paymentMode = rawOrder.paymentMethod || rawOrder.paymentMode || rawOrder.paymentType || actItem.paymentMethod || "Cash";
-                  const deliveryCharge = Number(rawOrder.deliveryCharge !== undefined ? rawOrder.deliveryCharge : (rawOrder.shipmentCharge !== undefined ? rawOrder.shipmentCharge : (actItem.deliveryCharge || 0)));
-                  const shipmentDistance = rawOrder.shipmentDistance || actItem.shipmentDistance || "";
-
-                  const loadingCharge = Number(rawOrder.loadingCharge !== undefined ? rawOrder.loadingCharge : (actItem.loadingCharge || 0));
-                  const loadingWorkerName = rawOrder.loadingWorkerName || actItem.loadingWorkerName || (rawOrder.loadingByDeliveryPartner ? "Delivery Partner" : "");
-
-                  const unloadingCharge = Number(rawOrder.unloadingCharge !== undefined ? rawOrder.unloadingCharge : (actItem.unloadingCharge || 0));
-                  const unloadingWorkerName = rawOrder.unloadingWorkerName || actItem.unloadingWorkerName || (rawOrder.unloadingByDeliveryPartner ? "Delivery Partner" : "");
-
-                  const extraAmount = Number(rawOrder.extraAmount !== undefined ? rawOrder.extraAmount : (actItem.extraAmount || 0));
-                  const extraAmountDescription = (rawOrder.extraAmountDescription || actItem.extraAmountDescription || "").trim();
-
-                  const taxAmount = Number(rawOrder.taxAmount !== undefined ? rawOrder.taxAmount : (rawOrder.tax !== undefined ? rawOrder.tax : (rawOrder.gstAmount || actItem.taxAmount || 0)));
-                  const discount = Number(rawOrder.discountAmount !== undefined ? rawOrder.discountAmount : (rawOrder.discount || actItem.discount || 0));
-                  const discountType = rawOrder.discountType || "%";
-
-                  const subtotal = Number(rawOrder.grossTotal !== undefined ? rawOrder.grossTotal : (rawOrder.subtotal !== undefined ? rawOrder.subtotal : (orderTotal - deliveryCharge - loadingCharge - unloadingCharge - extraAmount - taxAmount + discount)));
-
-                  const orderNotes = (rawOrder.description || rawOrder.notes || actItem.description || actItem.notes || "").trim();
-
-                  // Logistics / Partner Info
-                  const partner = (deliveryPartners || []).find((p: any) => p.id === rawOrder.deliveryPartnerId);
-                  const partnerName = rawOrder.deliveryPartnerName || partner?.name || "";
-                  const partnerPhone = rawOrder.deliveryPartnerPhone || partner?.phone || "";
-                  const vehicleNumber = rawOrder.vehicleNumber || partner?.vehicleNumber || "";
-                  const collectorName = rawOrder.collectorName || actItem.collectorName || "";
-                  const deliveryAddress = rawOrder.deliveryAddress || rawOrder.customerAddress || "";
-
-                  const isPaid = orderDue <= 0 && totalUnpaidDue <= 0;
-                  const isPartial = !isPaid && paidAmt > 0;
-                  const paymentStatusLabel = isPaid ? "Fully Paid" : (isPartial ? "Partially Paid" : "Payment Due");
-                  const statusColor = isPaid ? (colors.accent.success || "#10B981") : (isPartial ? (colors.accent.warning || "#F59E0B") : (colors.accent.danger || "#EF4444"));
-
-                  const orderDateObj = rawOrder.createdAt ? (rawOrder.createdAt instanceof Date ? rawOrder.createdAt : (rawOrder.createdAt.toDate ? rawOrder.createdAt.toDate() : new Date(rawOrder.createdAt))) : (actItem.time || new Date());
-                  const formattedOrderDate = orderDateObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-                  const formattedOrderTime = orderDateObj.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
-
-                  const orderStatus = rawOrder.status || (actItem.isFullyCompleted ? "completed" : "pending");
-                  const orderStatusLabel = orderStatus === "completed" ? "Completed" : (orderStatus === "in_transit" ? "In Transit" : (orderStatus === "cancelled" ? "Cancelled" : "Pending Delivery"));
-                  const orderStatusColor = orderStatus === "completed" ? (colors.accent.success || "#10B981") : (orderStatus === "cancelled" ? (colors.accent.danger || "#EF4444") : (colors.accent.warning || "#F59E0B"));
-
-                  // Find chronological payment logs linked specifically to this order
-                  const linkedOrderPayments = (payments || []).filter((p: any) => {
-                    if (p.orderId && (p.orderId === orderId || p.orderId === `order-${orderId}`)) return true;
-                    if (p.notes && orderId && p.notes.toLowerCase().includes(orderId.slice(-6).toLowerCase())) return true;
-                    return false;
-                  }).sort((a: any, b: any) => {
-                    const da = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-                    const db = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-                    return da - db;
-                  });
-
-                  const orderItemsList = Array.isArray(rawOrder.items) && rawOrder.items.length > 0 ? rawOrder.items : [];
-                  const totalItemsQuantity = orderItemsList.reduce((sum: number, itm: any) => sum + Number(itm.quantity || itm.qty || 0), 0);
-                  const effectiveCollectAmount = previousBalance > 0 ? totalUnpaidDue : orderDue;
-
-                  return (
+                  {/* Additional Profile Info (Address, etc.) */}
+                  {selectedActivityProfile.address ? (
                     <View style={{
                       backgroundColor: colors.bg.primary,
-                      borderRadius: 16,
-                      padding: 14,
-                      marginBottom: 20,
+                      borderRadius: 12,
+                      padding: 12,
+                      marginBottom: 16,
                       borderWidth: 1,
                       borderColor: colors.border.subtle,
-                      borderLeftWidth: 4,
-                      borderLeftColor: colors.accent.primary,
+                      flexDirection: "row",
+                      alignItems: "flex-start",
+                      gap: 10,
                     }}>
-                      {/* Selected Order Header */}
-                      <View style={{ marginBottom: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.border.subtle }}>
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, flexWrap: "wrap" }}>
-                            <MaterialIcons name="receipt-long" size={17} color={colors.accent.primary} />
-                            <Text style={{ fontSize: 13, fontWeight: "800", color: colors.text.primary, letterSpacing: 0.5, textTransform: "uppercase" }}>
-                              Selected Order Log
-                            </Text>
-                            {orderId ? (
-                              <View style={{ backgroundColor: `${colors.accent.primary}15`, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6 }}>
-                                <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.primary }}>
-                                  #{orderId.slice(-6).toUpperCase()}
-                                </Text>
-                              </View>
-                            ) : null}
-                          </View>
-
-                          {/* Order Delivery Status Badge */}
-                          <View style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 3,
-                            backgroundColor: `${orderStatusColor}18`,
-                            paddingHorizontal: 7,
-                            paddingVertical: 2.5,
-                            borderRadius: 6,
-                            borderWidth: 1,
-                            borderColor: `${orderStatusColor}35`,
-                          }}>
-                            <MaterialIcons
-                              name={orderStatus === "completed" ? "done-all" : (orderStatus === "in_transit" ? "local-shipping" : "schedule")}
-                              size={11}
-                              color={orderStatusColor}
-                            />
-                            <Text style={{ fontSize: 10.5, fontWeight: "700", color: orderStatusColor }}>
-                              {orderStatusLabel}
-                            </Text>
-                          </View>
-                        </View>
-
-                        {/* Order Subtitle & Date Row */}
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
-                          <Text style={{ fontSize: 11, color: colors.text.muted, flex: 1, marginRight: 8 }} numberOfLines={1}>
-                            {actItem.subtitle || "Order details"}
-                          </Text>
-                          <Text style={{ fontSize: 10.5, color: colors.text.secondary, fontWeight: "600" }}>
-                            📅 {formattedOrderDate} • {formattedOrderTime}
-                          </Text>
-                        </View>
+                      <MaterialIcons name="place" size={18} color={colors.text.secondary} style={{ marginTop: 2 }} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 11, fontWeight: "600", color: colors.text.secondary, textTransform: "uppercase" }}>
+                          Address / Location
+                        </Text>
+                        <Text selectable={true} style={{ fontSize: 13, color: colors.text.primary, marginTop: 2, lineHeight: 18 }}>
+                          {selectedActivityProfile.address}
+                        </Text>
                       </View>
+                    </View>
+                  ) : null}
 
-                      {/* 3-Column Order Payment Financial Matrix */}
+                  {/* Triggered Activity Log Context Card with Full Order Payment Details */}
+                  {selectedActivityProfile.activityLogItem && (() => {
+                    const actItem = selectedActivityProfile.activityLogItem;
+                    const isOrder = actItem.type === "order";
+
+                    if (!isOrder) {
+                      return (
+                        <Pressable
+                          style={({ pressed }) => [{
+                            backgroundColor: colors.bg.primary,
+                            borderRadius: 14,
+                            padding: 14,
+                            marginBottom: 20,
+                            borderWidth: 1,
+                            borderColor: colors.border.subtle,
+                            borderLeftWidth: 4,
+                            borderLeftColor: actItem.iconColor || colors.accent.primary,
+                          }, pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] }]}
+                          onPress={() => {
+                            setIsActivityProfileModalOpen(false);
+                            handlePressActivity(actItem);
+                          }}
+                        >
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                            <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.secondary, textTransform: "uppercase" }}>
+                              Selected Activity Log
+                            </Text>
+                            <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.primary }}>
+                              Tap for details ↗
+                            </Text>
+                          </View>
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                            <View style={{ flex: 1, marginRight: 8 }}>
+                              <Text selectable={true} style={{ fontSize: 14, fontWeight: "700", color: colors.text.primary }} numberOfLines={1}>
+                                {actItem.title}
+                              </Text>
+                              <Text selectable={true} style={{ fontSize: 12, color: colors.text.secondary, marginTop: 2 }} numberOfLines={2}>
+                                {actItem.subtitle}
+                              </Text>
+                            </View>
+                            <Text style={{
+                              fontSize: 15,
+                              fontWeight: "800",
+                              color: actItem.isPositive ? (colors.accent.success || "#10B981") : colors.text.primary,
+                            }}>
+                              {actItem.isPositive ? "+" : ""}₹{Number(actItem.amount || 0).toLocaleString("en-IN")}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      );
+                    }
+
+                    // CUSTOMER ORDER - FULL PAYMENT & BILLING DETAILS
+                    const rawOrder = actItem.rawOrder || (orders || []).find((o: any) => o.id === actItem.rawId) || {};
+                    const orderId = rawOrder.id || actItem.rawId || String(actItem.id || "").replace(/^order-/, "");
+                    const orderTotal = Number(rawOrder.total !== undefined ? rawOrder.total : (actItem.amount || 0));
+
+                    let paidAmt = 0;
+                    if (rawOrder.paidAmount !== undefined) paidAmt = Number(rawOrder.paidAmount || 0);
+                    else if (rawOrder.amountPaid !== undefined) paidAmt = Number(rawOrder.amountPaid || 0);
+                    else if (actItem.amountPaid !== undefined) paidAmt = Number(actItem.amountPaid || 0);
+                    else if (rawOrder.advancePaid !== undefined) paidAmt = Number(rawOrder.advancePaid || 0);
+
+                    const orderDue = Math.max(0, orderTotal - paidAmt);
+                    const previousBalance = Number(rawOrder.previousBalance !== undefined ? rawOrder.previousBalance : (rawOrder.oldBalance || 0));
+                    const grandTotal = orderTotal + previousBalance;
+                    const totalUnpaidDue = Math.max(0, grandTotal - paidAmt);
+                    const excessAdvance = Number(rawOrder.excessAdvance !== undefined ? rawOrder.excessAdvance : (rawOrder.advanceAmount !== undefined ? rawOrder.advanceAmount : Math.max(0, paidAmt - grandTotal)));
+
+                    const paymentMode = rawOrder.paymentMethod || rawOrder.paymentMode || rawOrder.paymentType || actItem.paymentMethod || "Cash";
+                    const deliveryCharge = Number(rawOrder.deliveryCharge !== undefined ? rawOrder.deliveryCharge : (rawOrder.shipmentCharge !== undefined ? rawOrder.shipmentCharge : (actItem.deliveryCharge || 0)));
+                    const shipmentDistance = rawOrder.shipmentDistance || actItem.shipmentDistance || "";
+
+                    const loadingCharge = Number(rawOrder.loadingCharge !== undefined ? rawOrder.loadingCharge : (actItem.loadingCharge || 0));
+                    const loadingWorkerName = rawOrder.loadingWorkerName || actItem.loadingWorkerName || (rawOrder.loadingByDeliveryPartner ? "Delivery Partner" : "");
+
+                    const unloadingCharge = Number(rawOrder.unloadingCharge !== undefined ? rawOrder.unloadingCharge : (actItem.unloadingCharge || 0));
+                    const unloadingWorkerName = rawOrder.unloadingWorkerName || actItem.unloadingWorkerName || (rawOrder.unloadingByDeliveryPartner ? "Delivery Partner" : "");
+
+                    const extraAmount = Number(rawOrder.extraAmount !== undefined ? rawOrder.extraAmount : (actItem.extraAmount || 0));
+                    const extraAmountDescription = (rawOrder.extraAmountDescription || actItem.extraAmountDescription || "").trim();
+
+                    const taxAmount = Number(rawOrder.taxAmount !== undefined ? rawOrder.taxAmount : (rawOrder.tax !== undefined ? rawOrder.tax : (rawOrder.gstAmount || actItem.taxAmount || 0)));
+                    const discount = Number(rawOrder.discountAmount !== undefined ? rawOrder.discountAmount : (rawOrder.discount || actItem.discount || 0));
+                    const discountType = rawOrder.discountType || "%";
+
+                    const subtotal = Number(rawOrder.grossTotal !== undefined ? rawOrder.grossTotal : (rawOrder.subtotal !== undefined ? rawOrder.subtotal : (orderTotal - deliveryCharge - loadingCharge - unloadingCharge - extraAmount - taxAmount + discount)));
+
+                    const orderNotes = (rawOrder.description || rawOrder.notes || actItem.description || actItem.notes || "").trim();
+
+                    // Logistics / Partner Info
+                    const partner = (deliveryPartners || []).find((p: any) => p.id === rawOrder.deliveryPartnerId);
+                    const partnerName = rawOrder.deliveryPartnerName || partner?.name || "";
+                    const partnerPhone = rawOrder.deliveryPartnerPhone || partner?.phone || "";
+                    const vehicleNumber = rawOrder.vehicleNumber || partner?.vehicleNumber || "";
+                    const collectorName = rawOrder.collectorName || actItem.collectorName || "";
+                    const deliveryAddress = rawOrder.deliveryAddress || rawOrder.customerAddress || "";
+
+                    const isPaid = orderDue <= 0 && totalUnpaidDue <= 0;
+                    const isPartial = !isPaid && paidAmt > 0;
+                    const paymentStatusLabel = isPaid ? "Fully Paid" : (isPartial ? "Partially Paid" : "Payment Due");
+                    const statusColor = isPaid ? (colors.accent.success || "#10B981") : (isPartial ? (colors.accent.warning || "#F59E0B") : (colors.accent.danger || "#EF4444"));
+
+                    const orderDateObj = rawOrder.createdAt ? (rawOrder.createdAt instanceof Date ? rawOrder.createdAt : (rawOrder.createdAt.toDate ? rawOrder.createdAt.toDate() : new Date(rawOrder.createdAt))) : (actItem.time || new Date());
+                    const formattedOrderDate = orderDateObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+                    const formattedOrderTime = orderDateObj.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+
+                    const orderStatus = rawOrder.status || (actItem.isFullyCompleted ? "completed" : "pending");
+                    const orderStatusLabel = orderStatus === "completed" ? "Completed" : (orderStatus === "in_transit" ? "In Transit" : (orderStatus === "cancelled" ? "Cancelled" : "Pending Delivery"));
+                    const orderStatusColor = orderStatus === "completed" ? (colors.accent.success || "#10B981") : (orderStatus === "cancelled" ? (colors.accent.danger || "#EF4444") : (colors.accent.warning || "#F59E0B"));
+
+                    // Find chronological payment logs linked specifically to this order
+                    const linkedOrderPayments = (payments || []).filter((p: any) => {
+                      if (p.orderId && (p.orderId === orderId || p.orderId === `order-${orderId}`)) return true;
+                      if (p.notes && orderId && p.notes.toLowerCase().includes(orderId.slice(-6).toLowerCase())) return true;
+                      return false;
+                    }).sort((a: any, b: any) => {
+                      const da = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+                      const db = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+                      return da - db;
+                    });
+
+                    const orderItemsList = Array.isArray(rawOrder.items) && rawOrder.items.length > 0 ? rawOrder.items : [];
+                    const totalItemsQuantity = orderItemsList.reduce((sum: number, itm: any) => sum + Number(itm.quantity || itm.qty || 0), 0);
+                    const effectiveCollectAmount = previousBalance > 0 ? totalUnpaidDue : orderDue;
+
+                    return (
                       <View style={{
-                        backgroundColor: colors.bg.card,
-                        borderRadius: 12,
-                        padding: 10,
-                        marginBottom: 12,
+                        backgroundColor: colors.bg.primary,
+                        borderRadius: 16,
+                        padding: 14,
+                        marginBottom: 20,
                         borderWidth: 1,
                         borderColor: colors.border.subtle,
+                        borderLeftWidth: 4,
+                        borderLeftColor: colors.accent.primary,
                       }}>
-                        <View style={{ flexDirection: "row" }}>
-                          {/* Total Invoiced */}
-                          <View style={{ flex: 1, alignItems: "center" }}>
-                            <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.text.muted, textTransform: "uppercase" }}>
-                              Total Invoiced
-                            </Text>
-                            <Text style={{ fontSize: 15, fontWeight: "800", color: colors.text.primary, marginTop: 2 }}>
-                              ₹{orderTotal.toLocaleString("en-IN")}
-                            </Text>
+                        {/* Selected Order Header */}
+                        <View style={{ marginBottom: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.border.subtle }}>
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, flexWrap: "wrap" }}>
+                              <MaterialIcons name="receipt-long" size={17} color={colors.accent.primary} />
+                              <Text style={{ fontSize: 13, fontWeight: "800", color: colors.text.primary, letterSpacing: 0.5, textTransform: "uppercase" }}>
+                                Selected Order Log
+                              </Text>
+                              {orderId ? (
+                                <View style={{ backgroundColor: `${colors.accent.primary}15`, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6 }}>
+                                  <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.primary }}>
+                                    #{orderId.slice(-6).toUpperCase()}
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+
+                            {/* Order Delivery Status Badge */}
+                            <View style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 3,
+                              backgroundColor: `${orderStatusColor}18`,
+                              paddingHorizontal: 7,
+                              paddingVertical: 2.5,
+                              borderRadius: 6,
+                              borderWidth: 1,
+                              borderColor: `${orderStatusColor}35`,
+                            }}>
+                              <MaterialIcons
+                                name={orderStatus === "completed" ? "done-all" : (orderStatus === "in_transit" ? "local-shipping" : "schedule")}
+                                size={11}
+                                color={orderStatusColor}
+                              />
+                              <Text style={{ fontSize: 10.5, fontWeight: "700", color: orderStatusColor }}>
+                                {orderStatusLabel}
+                              </Text>
+                            </View>
                           </View>
 
-                          <View style={{ width: 1, height: "75%", alignSelf: "center", backgroundColor: colors.border.subtle }} />
-
-                          {/* Paid Amount */}
-                          <View style={{ flex: 1, alignItems: "center" }}>
-                            <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.accent.success, textTransform: "uppercase" }}>
-                              Amount Paid
+                          {/* Order Subtitle & Date Row */}
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
+                            <Text style={{ fontSize: 11, color: colors.text.muted, flex: 1, marginRight: 8 }} numberOfLines={1}>
+                              {actItem.subtitle || "Order details"}
                             </Text>
-                            <Text style={{ fontSize: 15, fontWeight: "800", color: colors.accent.success || "#10B981", marginTop: 2 }}>
-                              ₹{paidAmt.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-
-                          <View style={{ width: 1, height: "75%", alignSelf: "center", backgroundColor: colors.border.subtle }} />
-
-                          {/* Balance Due */}
-                          <View style={{ flex: 1, alignItems: "center" }}>
-                            <Text style={{ fontSize: 9.5, fontWeight: "700", color: effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : colors.text.muted, textTransform: "uppercase" }}>
-                              Balance Due
-                            </Text>
-                            <Text style={{ fontSize: 15, fontWeight: "800", color: effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"), marginTop: 2 }}>
-                              ₹{effectiveCollectAmount.toLocaleString("en-IN")}
+                            <Text style={{ fontSize: 10.5, color: colors.text.secondary, fontWeight: "600" }}>
+                              📅 {formattedOrderDate} • {formattedOrderTime}
                             </Text>
                           </View>
                         </View>
 
-                        {/* Old Balance / Grand Total Sub-strip (if previous dues existed) */}
-                        {previousBalance > 0 && (
-                          <View style={{
-                            marginTop: 8,
-                            paddingTop: 8,
-                            borderTopWidth: 1,
-                            borderTopColor: colors.border.subtle,
-                            flexDirection: "row",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                          }}>
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                              <MaterialIcons name="history-toggle-off" size={13} color={colors.accent.danger || "#EF4444"} />
-                              <Text style={{ fontSize: 11, color: colors.accent.danger || "#EF4444", fontWeight: "600" }}>
-                                Old Balance: +₹{previousBalance.toLocaleString("en-IN")}
-                              </Text>
-                            </View>
-                            <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.primary }}>
-                              Grand Total: ₹{grandTotal.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        )}
-
-                        {/* Excess Advance Strip (if customer overpaid) */}
-                        {excessAdvance > 0 && (
-                          <View style={{
-                            marginTop: 8,
-                            paddingTop: 8,
-                            borderTopWidth: 1,
-                            borderTopColor: colors.border.subtle,
-                            flexDirection: "row",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                          }}>
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                              <MaterialIcons name="stars" size={13} color={colors.accent.success || "#10B981"} />
-                              <Text style={{ fontSize: 11, color: colors.accent.success || "#10B981", fontWeight: "700" }}>
-                                Advance Credit (To Account):
-                              </Text>
-                            </View>
-                            <Text style={{ fontSize: 12, fontWeight: "800", color: colors.accent.success || "#10B981" }}>
-                              +₹{excessAdvance.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-
-                      {/* Ordered Items Breakdown */}
-                      {orderItemsList.length > 0 && (
+                        {/* 3-Column Order Payment Financial Matrix */}
                         <View style={{
                           backgroundColor: colors.bg.card,
                           borderRadius: 12,
@@ -7647,314 +7725,154 @@ export default function Home() {
                           borderWidth: 1,
                           borderColor: colors.border.subtle,
                         }}>
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border.subtle }}>
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                              <MaterialIcons name="inventory-2" size={14} color={colors.accent.primary} />
-                              <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.primary, textTransform: "uppercase" }}>
-                                Ordered Items ({orderItemsList.length})
+                          <View style={{ flexDirection: "row" }}>
+                            {/* Total Invoiced */}
+                            <View style={{ flex: 1, alignItems: "center" }}>
+                              <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.text.muted, textTransform: "uppercase" }}>
+                                Total Invoiced
+                              </Text>
+                              <Text style={{ fontSize: 15, fontWeight: "800", color: colors.text.primary, marginTop: 2 }}>
+                                ₹{orderTotal.toLocaleString("en-IN")}
                               </Text>
                             </View>
-                            {totalItemsQuantity > 0 && (
-                              <View style={{ backgroundColor: `${colors.accent.primary}12`, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 5 }}>
-                                <Text style={{ fontSize: 10, fontWeight: "700", color: colors.accent.primary }}>
-                                  Total: {totalItemsQuantity.toLocaleString("en-IN")} units
-                                </Text>
-                              </View>
-                            )}
+
+                            <View style={{ width: 1, height: "75%", alignSelf: "center", backgroundColor: colors.border.subtle }} />
+
+                            {/* Paid Amount */}
+                            <View style={{ flex: 1, alignItems: "center" }}>
+                              <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.accent.success, textTransform: "uppercase" }}>
+                                Amount Paid
+                              </Text>
+                              <Text style={{ fontSize: 15, fontWeight: "800", color: colors.accent.success || "#10B981", marginTop: 2 }}>
+                                ₹{paidAmt.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+
+                            <View style={{ width: 1, height: "75%", alignSelf: "center", backgroundColor: colors.border.subtle }} />
+
+                            {/* Balance Due */}
+                            <View style={{ flex: 1, alignItems: "center" }}>
+                              <Text style={{ fontSize: 9.5, fontWeight: "700", color: effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : colors.text.muted, textTransform: "uppercase" }}>
+                                Balance Due
+                              </Text>
+                              <Text style={{ fontSize: 15, fontWeight: "800", color: effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"), marginTop: 2 }}>
+                                ₹{effectiveCollectAmount.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
                           </View>
 
-                          {orderItemsList.map((itm: any, idx: number) => {
-                            const itmName = itm.itemName || itm.name || "Item";
-                            const itmQty = Number(itm.quantity !== undefined ? itm.quantity : (itm.qty || 0));
-                            const itmRate = Number(itm.rate !== undefined ? itm.rate : (itm.price || 0));
-                            const itmTotal = itm.grossTotal !== undefined ? Number(itm.grossTotal) : (itm.amount !== undefined ? Number(itm.amount) : (itmQty * itmRate));
-                            const itmUnit = itm.unit ? String(itm.unit).trim() : "pcs";
-                            const itmDesc = itm.description ? String(itm.description).trim() : "";
+                          {/* Old Balance / Grand Total Sub-strip (if previous dues existed) */}
+                          {previousBalance > 0 && (
+                            <View style={{
+                              marginTop: 8,
+                              paddingTop: 8,
+                              borderTopWidth: 1,
+                              borderTopColor: colors.border.subtle,
+                              flexDirection: "row",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                            }}>
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                <MaterialIcons name="history-toggle-off" size={13} color={colors.accent.danger || "#EF4444"} />
+                                <Text style={{ fontSize: 11, color: colors.accent.danger || "#EF4444", fontWeight: "600" }}>
+                                  Old Balance: +₹{previousBalance.toLocaleString("en-IN")}
+                                </Text>
+                              </View>
+                              <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.primary }}>
+                                Grand Total: ₹{grandTotal.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          )}
 
-                            return (
-                              <View key={idx} style={{
-                                paddingVertical: 5,
-                                borderTopWidth: idx > 0 ? 1 : 0,
-                                borderTopColor: colors.border.subtle,
-                              }}>
-                                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
-                                  <View style={{ flex: 1, marginRight: 8 }}>
-                                    <Text style={{ fontSize: 12, color: colors.text.primary, fontWeight: "700" }} numberOfLines={1}>
-                                      {idx + 1}. {itmName}
-                                    </Text>
-                                    <Text style={{ fontSize: 11, color: colors.text.muted, marginTop: 1 }}>
-                                      {itmQty.toLocaleString("en-IN")} {itmUnit} × ₹{itmRate.toLocaleString("en-IN")}
-                                    </Text>
-                                    {itmDesc ? (
-                                      <Text style={{ fontSize: 10.5, color: colors.text.secondary, fontStyle: "italic", marginTop: 2 }}>
-                                        ↳ {itmDesc}
-                                      </Text>
-                                    ) : null}
-                                  </View>
-                                  <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.text.primary }}>
-                                    ₹{itmTotal.toLocaleString("en-IN")}
+                          {/* Excess Advance Strip (if customer overpaid) */}
+                          {excessAdvance > 0 && (
+                            <View style={{
+                              marginTop: 8,
+                              paddingTop: 8,
+                              borderTopWidth: 1,
+                              borderTopColor: colors.border.subtle,
+                              flexDirection: "row",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                            }}>
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                <MaterialIcons name="stars" size={13} color={colors.accent.success || "#10B981"} />
+                                <Text style={{ fontSize: 11, color: colors.accent.success || "#10B981", fontWeight: "700" }}>
+                                  Advance Credit (To Account):
+                                </Text>
+                              </View>
+                              <Text style={{ fontSize: 12, fontWeight: "800", color: colors.accent.success || "#10B981" }}>
+                                +₹{excessAdvance.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+
+                        {/* Ordered Items Breakdown */}
+                        {orderItemsList.length > 0 && (
+                          <View style={{
+                            backgroundColor: colors.bg.card,
+                            borderRadius: 12,
+                            padding: 10,
+                            marginBottom: 12,
+                            borderWidth: 1,
+                            borderColor: colors.border.subtle,
+                          }}>
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border.subtle }}>
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                                <MaterialIcons name="inventory-2" size={14} color={colors.accent.primary} />
+                                <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.primary, textTransform: "uppercase" }}>
+                                  Ordered Items ({orderItemsList.length})
+                                </Text>
+                              </View>
+                              {totalItemsQuantity > 0 && (
+                                <View style={{ backgroundColor: `${colors.accent.primary}12`, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 5 }}>
+                                  <Text style={{ fontSize: 10, fontWeight: "700", color: colors.accent.primary }}>
+                                    Total: {totalItemsQuantity.toLocaleString("en-IN")} units
                                   </Text>
                                 </View>
-                              </View>
-                            );
-                          })}
-                        </View>
-                      )}
-
-                      {/* Detailed Billing & Charges Breakdown */}
-                      <View style={{
-                        backgroundColor: colors.bg.card,
-                        borderRadius: 12,
-                        padding: 10,
-                        marginBottom: 12,
-                        borderWidth: 1,
-                        borderColor: colors.border.subtle,
-                        gap: 6,
-                      }}>
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border.subtle }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                            <MaterialIcons name="calculate" size={14} color={colors.accent.primary} />
-                            <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.primary, textTransform: "uppercase" }}>
-                              Bill Breakdown & Charges
-                            </Text>
-                          </View>
-                          <View style={{ backgroundColor: `${statusColor}15`, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5 }}>
-                            <Text style={{ fontSize: 10, fontWeight: "800", color: statusColor }}>
-                              {paymentStatusLabel}
-                            </Text>
-                          </View>
-                        </View>
-
-                        {/* 1. Base Products Subtotal */}
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                            <MaterialIcons name="shopping-bag" size={13} color={colors.text.secondary} />
-                            <Text style={{ fontSize: 12, color: colors.text.secondary }}>Base Products Subtotal</Text>
-                          </View>
-                          <Text style={{ fontSize: 12, fontWeight: "700", color: colors.text.primary }}>
-                            ₹{subtotal.toLocaleString("en-IN")}
-                          </Text>
-                        </View>
-
-                        {/* 2. Transport / Delivery Charge */}
-                        {deliveryCharge > 0 && (
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                            <View style={{ flex: 1, marginRight: 8 }}>
-                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                                <MaterialIcons name="local-shipping" size={13} color={colors.accent.primary} />
-                                <Text style={{ fontSize: 12, color: colors.text.secondary }}>
-                                  Delivery / Transport Charge
-                                </Text>
-                              </View>
-                              {(shipmentDistance || partnerName || vehicleNumber) ? (
-                                <Text style={{ fontSize: 10, color: colors.text.muted, marginLeft: 17, marginTop: 1 }}>
-                                  {shipmentDistance ? `${shipmentDistance} km` : ""}{partnerName ? ` • ${partnerName}` : ""}{vehicleNumber ? ` (${vehicleNumber})` : ""}
-                                </Text>
-                              ) : null}
+                              )}
                             </View>
-                            <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.primary }}>
-                              + ₹{deliveryCharge.toLocaleString("en-IN")}
-                            </Text>
+
+                            {orderItemsList.map((itm: any, idx: number) => {
+                              const itmName = itm.itemName || itm.name || "Item";
+                              const itmQty = Number(itm.quantity !== undefined ? itm.quantity : (itm.qty || 0));
+                              const itmRate = Number(itm.rate !== undefined ? itm.rate : (itm.price || 0));
+                              const itmTotal = itm.grossTotal !== undefined ? Number(itm.grossTotal) : (itm.amount !== undefined ? Number(itm.amount) : (itmQty * itmRate));
+                              const itmUnit = itm.unit ? String(itm.unit).trim() : "pcs";
+                              const itmDesc = itm.description ? String(itm.description).trim() : "";
+
+                              return (
+                                <View key={idx} style={{
+                                  paddingVertical: 5,
+                                  borderTopWidth: idx > 0 ? 1 : 0,
+                                  borderTopColor: colors.border.subtle,
+                                }}>
+                                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
+                                    <View style={{ flex: 1, marginRight: 8 }}>
+                                      <Text style={{ fontSize: 12, color: colors.text.primary, fontWeight: "700" }} numberOfLines={1}>
+                                        {idx + 1}. {itmName}
+                                      </Text>
+                                      <Text style={{ fontSize: 11, color: colors.text.muted, marginTop: 1 }}>
+                                        {itmQty.toLocaleString("en-IN")} {itmUnit} × ₹{itmRate.toLocaleString("en-IN")}
+                                      </Text>
+                                      {itmDesc ? (
+                                        <Text style={{ fontSize: 10.5, color: colors.text.secondary, fontStyle: "italic", marginTop: 2 }}>
+                                          ↳ {itmDesc}
+                                        </Text>
+                                      ) : null}
+                                    </View>
+                                    <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.text.primary }}>
+                                      ₹{itmTotal.toLocaleString("en-IN")}
+                                    </Text>
+                                  </View>
+                                </View>
+                              );
+                            })}
                           </View>
                         )}
 
-                        {/* 3. Loading Charge */}
-                        {loadingCharge > 0 && (
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                            <View style={{ flex: 1, marginRight: 8 }}>
-                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                                <MaterialIcons name="unarchive" size={13} color="#0284C7" />
-                                <Text style={{ fontSize: 12, color: colors.text.secondary }}>Loading Charge</Text>
-                              </View>
-                              {loadingWorkerName ? (
-                                <Text style={{ fontSize: 10, color: colors.text.muted, marginLeft: 17, marginTop: 1 }}>
-                                  Handler: {loadingWorkerName}
-                                </Text>
-                              ) : null}
-                            </View>
-                            <Text style={{ fontSize: 12, fontWeight: "700", color: "#0284C7" }}>
-                              + ₹{loadingCharge.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        )}
-
-                        {/* 4. Unloading Charge */}
-                        {unloadingCharge > 0 && (
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                            <View style={{ flex: 1, marginRight: 8 }}>
-                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                                <MaterialIcons name="archive" size={13} color="#0D9488" />
-                                <Text style={{ fontSize: 12, color: colors.text.secondary }}>Unloading Charge</Text>
-                              </View>
-                              {unloadingWorkerName ? (
-                                <Text style={{ fontSize: 10, color: colors.text.muted, marginLeft: 17, marginTop: 1 }}>
-                                  Handler: {unloadingWorkerName}
-                                </Text>
-                              ) : null}
-                            </View>
-                            <Text style={{ fontSize: 12, fontWeight: "700", color: "#0D9488" }}>
-                              + ₹{unloadingCharge.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        )}
-
-                        {/* 5. Extra Amount */}
-                        {extraAmount > 0 && (
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                            <View style={{ flex: 1, marginRight: 8 }}>
-                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                                <MaterialIcons name="add-circle-outline" size={13} color="#D97706" />
-                                <Text style={{ fontSize: 12, color: colors.text.secondary }}>Extra Surcharge</Text>
-                              </View>
-                              {extraAmountDescription ? (
-                                <Text style={{ fontSize: 10, color: colors.text.muted, marginLeft: 17, marginTop: 1 }}>
-                                  {extraAmountDescription}
-                                </Text>
-                              ) : null}
-                            </View>
-                            <Text style={{ fontSize: 12, fontWeight: "700", color: "#D97706" }}>
-                              + ₹{extraAmount.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        )}
-
-                        {/* 6. GST / Tax Amount */}
-                        {taxAmount > 0 && (
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                              <MaterialIcons name="receipt" size={13} color="#6366F1" />
-                              <Text style={{ fontSize: 12, color: colors.text.secondary }}>GST / Tax Amount</Text>
-                            </View>
-                            <Text style={{ fontSize: 12, fontWeight: "700", color: "#6366F1" }}>
-                              + ₹{taxAmount.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        )}
-
-                        {/* 7. Discount Applied */}
-                        {discount > 0 && (
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                              <MaterialIcons name="local-offer" size={13} color={colors.accent.danger || "#EF4444"} />
-                              <Text style={{ fontSize: 12, color: colors.accent.danger || "#EF4444" }}>Discount Applied</Text>
-                            </View>
-                            <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.danger || "#EF4444" }}>
-                              - ₹{discount.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        )}
-
-                        <View style={{ height: 1, backgroundColor: colors.border.subtle, marginVertical: 3 }} />
-
-                        {/* 8. Current Bill Total */}
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                          <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.text.primary }}>Current Bill Amount</Text>
-                          <Text style={{ fontSize: 13, fontWeight: "800", color: colors.text.primary }}>
-                            ₹{orderTotal.toLocaleString("en-IN")}
-                          </Text>
-                        </View>
-
-                        {/* 9. Old Dues (if any) */}
-                        {previousBalance > 0 && (
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                              <MaterialIcons name="history" size={13} color={colors.accent.danger || "#EF4444"} />
-                              <Text style={{ fontSize: 12, color: colors.accent.danger || "#EF4444", fontWeight: "600" }}>Old Pending Dues</Text>
-                            </View>
-                            <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.danger || "#EF4444" }}>
-                              + ₹{previousBalance.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        )}
-
-                        {/* 10. Grand Total Payable */}
-                        {previousBalance > 0 && (
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: `${colors.accent.primary}0D`, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6 }}>
-                            <Text style={{ fontSize: 12, fontWeight: "800", color: colors.accent.primary }}>Grand Total (Bill + Old Dues)</Text>
-                            <Text style={{ fontSize: 13, fontWeight: "800", color: colors.accent.primary }}>
-                              ₹{grandTotal.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        )}
-
-                        {/* 11. Amount Paid */}
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                            <MaterialIcons name="check-circle" size={13} color={colors.accent.success || "#10B981"} />
-                            <Text style={{ fontSize: 12, color: colors.accent.success || "#10B981", fontWeight: "600" }}>
-                              Amount Paid ({paymentMode})
-                            </Text>
-                          </View>
-                          <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.success || "#10B981" }}>
-                            - ₹{paidAmt.toLocaleString("en-IN")}
-                          </Text>
-                        </View>
-
-                        <View style={{ height: 1, backgroundColor: colors.border.subtle, marginVertical: 3 }} />
-
-                        {/* 12. Net Balance Due Remaining */}
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                            <MaterialIcons
-                              name={effectiveCollectAmount > 0 ? "error-outline" : "verified"}
-                              size={14}
-                              color={effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981")}
-                            />
-                            <Text style={{
-                              fontSize: 12.5,
-                              fontWeight: "800",
-                              color: effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"),
-                            }}>
-                              {effectiveCollectAmount > 0 ? "Net Unpaid Balance Due" : "Bill Fully Settled"}
-                            </Text>
-                          </View>
-                          <Text style={{
-                            fontSize: 14,
-                            fontWeight: "800",
-                            color: effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"),
-                          }}>
-                            ₹{effectiveCollectAmount.toLocaleString("en-IN")}
-                          </Text>
-                        </View>
-
-                        {/* Payment Mode Footer Pill */}
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border.subtle }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                            <MaterialIcons name="payment" size={13} color={colors.text.secondary} />
-                            <Text style={{ fontSize: 11, color: colors.text.secondary }}>Recorded Payment Method</Text>
-                          </View>
-                          <View style={{ backgroundColor: `${colors.accent.primary}15`, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 5 }}>
-                            <Text style={{ fontSize: 10.5, fontWeight: "800", color: colors.accent.primary }}>
-                              {paymentMode}
-                            </Text>
-                          </View>
-                        </View>
-                      </View>
-
-                      {/* Bill Description / Notes Box (if provided) */}
-                      {orderNotes ? (
-                        <View style={{
-                          backgroundColor: `${colors.accent.primary}0C`,
-                          borderRadius: 12,
-                          padding: 10,
-                          marginBottom: 12,
-                          borderWidth: 1,
-                          borderColor: `${colors.accent.primary}25`,
-                        }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 4 }}>
-                            <MaterialIcons name="notes" size={14} color={colors.accent.primary} />
-                            <Text style={{ fontSize: 11, fontWeight: "800", color: colors.accent.primary, textTransform: "uppercase" }}>
-                              Bill Description / Notes
-                            </Text>
-                          </View>
-                          <Text selectable={true} style={{ fontSize: 12, color: colors.text.primary, lineHeight: 17 }}>
-                            {orderNotes}
-                          </Text>
-                        </View>
-                      ) : null}
-
-                      {/* Logistics & Delivery Partner Info (if assigned) */}
-                      {(partnerName || vehicleNumber || collectorName || deliveryAddress) ? (
+                        {/* Detailed Billing & Charges Breakdown */}
                         <View style={{
                           backgroundColor: colors.bg.card,
                           borderRadius: 12,
@@ -7964,141 +7882,429 @@ export default function Home() {
                           borderColor: colors.border.subtle,
                           gap: 6,
                         }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 2 }}>
-                            <MaterialIcons name="local-shipping" size={14} color={colors.accent.info || "#3B82F6"} />
-                            <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.primary, textTransform: "uppercase" }}>
-                              Logistics & Delivery Information
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border.subtle }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                              <MaterialIcons name="calculate" size={14} color={colors.accent.primary} />
+                              <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.primary, textTransform: "uppercase" }}>
+                                Bill Breakdown & Charges
+                              </Text>
+                            </View>
+                            <View style={{ backgroundColor: `${statusColor}15`, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5 }}>
+                              <Text style={{ fontSize: 10, fontWeight: "800", color: statusColor }}>
+                                {paymentStatusLabel}
+                              </Text>
+                            </View>
+                          </View>
+
+                          {/* 1. Base Products Subtotal */}
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                              <MaterialIcons name="shopping-bag" size={13} color={colors.text.secondary} />
+                              <Text style={{ fontSize: 12, color: colors.text.secondary }}>Base Products Subtotal</Text>
+                            </View>
+                            <Text style={{ fontSize: 12, fontWeight: "700", color: colors.text.primary }}>
+                              ₹{subtotal.toLocaleString("en-IN")}
                             </Text>
                           </View>
 
-                          {partnerName ? (
+                          {/* 2. Transport / Delivery Charge */}
+                          {deliveryCharge > 0 && (
                             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                              <Text style={{ fontSize: 11.5, color: colors.text.secondary }}>Delivery Partner</Text>
-                              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                                <Text style={{ fontSize: 12, fontWeight: "700", color: colors.text.primary }}>
-                                  {partnerName}
-                                </Text>
-                                {partnerPhone ? (
-                                  <Pressable
-                                    onPress={() => handleCallCustomer(partnerPhone)}
-                                    style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: `${colors.accent.success || "#10B981"}18` }}
-                                  >
-                                    <Text style={{ fontSize: 10, fontWeight: "700", color: colors.accent.success || "#10B981" }}>📞 Call</Text>
-                                  </Pressable>
-                                ) : null}
-                              </View>
-                            </View>
-                          ) : null}
-
-                          {vehicleNumber ? (
-                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                              <Text style={{ fontSize: 11.5, color: colors.text.secondary }}>Vehicle Number</Text>
-                              <View style={{ backgroundColor: `${colors.accent.primary}12`, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 4 }}>
-                                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.accent.primary }}>
-                                  {vehicleNumber}
-                                </Text>
-                              </View>
-                            </View>
-                          ) : null}
-
-                          {collectorName ? (
-                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                              <Text style={{ fontSize: 11.5, color: colors.text.secondary }}>Balance Collector</Text>
-                              <Text style={{ fontSize: 12, fontWeight: "700", color: colors.text.primary }}>
-                                {collectorName}
-                              </Text>
-                            </View>
-                          ) : null}
-
-                          {deliveryAddress ? (
-                            <View style={{ marginTop: 2, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.border.subtle }}>
-                              <Text style={{ fontSize: 10.5, color: colors.text.muted, textTransform: "uppercase", fontWeight: "700" }}>
-                                Delivery Destination
-                              </Text>
-                              <Text selectable={true} style={{ fontSize: 11.5, color: colors.text.primary, marginTop: 1 }}>
-                                {deliveryAddress}
-                              </Text>
-                            </View>
-                          ) : null}
-                        </View>
-                      ) : null}
-
-                      {/* Installment Receipts / Linked Payments History */}
-                      <View style={{
-                        backgroundColor: colors.bg.card,
-                        borderRadius: 12,
-                        padding: 10,
-                        marginBottom: 12,
-                        borderWidth: 1,
-                        borderColor: colors.border.subtle,
-                      }}>
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                            <MaterialIcons name="history" size={14} color={colors.accent.success || "#10B981"} />
-                            <Text style={{ fontSize: 10.5, fontWeight: "800", color: colors.text.secondary, textTransform: "uppercase" }}>
-                              Payment Receipts History
-                            </Text>
-                          </View>
-                          <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.success || "#10B981" }}>
-                            Total Paid: ₹{paidAmt.toLocaleString("en-IN")}
-                          </Text>
-                        </View>
-
-                        {linkedOrderPayments.length > 0 ? (
-                          linkedOrderPayments.map((p: any, idx: number) => {
-                            const pDate = p.createdAt ? (p.createdAt instanceof Date ? p.createdAt : (p.createdAt.toDate ? p.createdAt.toDate() : new Date(p.createdAt))) : new Date();
-                            const pAmt = Number(p.amountReceived || p.amount || 0);
-                            const pMethod = p.paymentMethod || p.paymentMode || "Cash";
-
-                            return (
-                              <View key={p.id || idx} style={{
-                                flexDirection: "row",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                paddingVertical: 5,
-                                borderTopWidth: idx > 0 ? 1 : 0,
-                                borderTopColor: colors.border.subtle,
-                              }}>
-                                <View style={{ flex: 1, marginRight: 8 }}>
-                                  <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.text.primary }}>
-                                    Payment #{idx + 1} ({pMethod})
-                                  </Text>
-                                  <Text style={{ fontSize: 10, color: colors.text.muted }}>
-                                    {pDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}{p.notes ? ` • ${p.notes}` : ""}
+                              <View style={{ flex: 1, marginRight: 8 }}>
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                  <MaterialIcons name="local-shipping" size={13} color={colors.accent.primary} />
+                                  <Text style={{ fontSize: 12, color: colors.text.secondary }}>
+                                    Delivery / Transport Charge
                                   </Text>
                                 </View>
-                                <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.accent.success || "#10B981" }}>
-                                  + ₹{pAmt.toLocaleString("en-IN")}
-                                </Text>
+                                {(shipmentDistance || partnerName || vehicleNumber) ? (
+                                  <Text style={{ fontSize: 10, color: colors.text.muted, marginLeft: 17, marginTop: 1 }}>
+                                    {shipmentDistance ? `${shipmentDistance} km` : ""}{partnerName ? ` • ${partnerName}` : ""}{vehicleNumber ? ` (${vehicleNumber})` : ""}
+                                  </Text>
+                                ) : null}
                               </View>
-                            );
-                          })
-                        ) : paidAmt > 0 ? (
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 4 }}>
-                            <View>
-                              <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.text.primary }}>
-                                Advance / Invoiced Payment ({paymentMode})
-                              </Text>
-                              <Text style={{ fontSize: 10, color: colors.text.muted }}>
-                                Recorded at time of order creation
+                              <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.primary }}>
+                                + ₹{deliveryCharge.toLocaleString("en-IN")}
                               </Text>
                             </View>
-                            <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.accent.success || "#10B981" }}>
-                              + ₹{paidAmt.toLocaleString("en-IN")}
-                            </Text>
-                          </View>
-                        ) : (
-                          <View style={{ paddingVertical: 6, alignItems: "center" }}>
-                            <Text style={{ fontSize: 11, color: colors.text.muted, fontStyle: "italic" }}>
-                              No payments recorded yet for this order.
-                            </Text>
-                          </View>
-                        )}
-                      </View>
+                          )}
 
-                      {/* Action Buttons for this Order */}
-                      <View style={{ flexDirection: "row", gap: 8 }}>
-                        {effectiveCollectAmount > 0 && (
+                          {/* 3. Loading Charge */}
+                          {loadingCharge > 0 && (
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                              <View style={{ flex: 1, marginRight: 8 }}>
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                  <MaterialIcons name="unarchive" size={13} color="#0284C7" />
+                                  <Text style={{ fontSize: 12, color: colors.text.secondary }}>Loading Charge</Text>
+                                </View>
+                                {loadingWorkerName ? (
+                                  <Text style={{ fontSize: 10, color: colors.text.muted, marginLeft: 17, marginTop: 1 }}>
+                                    Handler: {loadingWorkerName}
+                                  </Text>
+                                ) : null}
+                              </View>
+                              <Text style={{ fontSize: 12, fontWeight: "700", color: "#0284C7" }}>
+                                + ₹{loadingCharge.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          )}
+
+                          {/* 4. Unloading Charge */}
+                          {unloadingCharge > 0 && (
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                              <View style={{ flex: 1, marginRight: 8 }}>
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                  <MaterialIcons name="archive" size={13} color="#0D9488" />
+                                  <Text style={{ fontSize: 12, color: colors.text.secondary }}>Unloading Charge</Text>
+                                </View>
+                                {unloadingWorkerName ? (
+                                  <Text style={{ fontSize: 10, color: colors.text.muted, marginLeft: 17, marginTop: 1 }}>
+                                    Handler: {unloadingWorkerName}
+                                  </Text>
+                                ) : null}
+                              </View>
+                              <Text style={{ fontSize: 12, fontWeight: "700", color: "#0D9488" }}>
+                                + ₹{unloadingCharge.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          )}
+
+                          {/* 5. Extra Amount */}
+                          {extraAmount > 0 && (
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                              <View style={{ flex: 1, marginRight: 8 }}>
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                  <MaterialIcons name="add-circle-outline" size={13} color="#D97706" />
+                                  <Text style={{ fontSize: 12, color: colors.text.secondary }}>Extra Surcharge</Text>
+                                </View>
+                                {extraAmountDescription ? (
+                                  <Text style={{ fontSize: 10, color: colors.text.muted, marginLeft: 17, marginTop: 1 }}>
+                                    {extraAmountDescription}
+                                  </Text>
+                                ) : null}
+                              </View>
+                              <Text style={{ fontSize: 12, fontWeight: "700", color: "#D97706" }}>
+                                + ₹{extraAmount.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          )}
+
+                          {/* 6. GST / Tax Amount */}
+                          {taxAmount > 0 && (
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                <MaterialIcons name="receipt" size={13} color="#6366F1" />
+                                <Text style={{ fontSize: 12, color: colors.text.secondary }}>GST / Tax Amount</Text>
+                              </View>
+                              <Text style={{ fontSize: 12, fontWeight: "700", color: "#6366F1" }}>
+                                + ₹{taxAmount.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          )}
+
+                          {/* 7. Discount Applied */}
+                          {discount > 0 && (
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                <MaterialIcons name="local-offer" size={13} color={colors.accent.danger || "#EF4444"} />
+                                <Text style={{ fontSize: 12, color: colors.accent.danger || "#EF4444" }}>Discount Applied</Text>
+                              </View>
+                              <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.danger || "#EF4444" }}>
+                                - ₹{discount.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          )}
+
+                          <View style={{ height: 1, backgroundColor: colors.border.subtle, marginVertical: 3 }} />
+
+                          {/* 8. Current Bill Total */}
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                            <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.text.primary }}>Current Bill Amount</Text>
+                            <Text style={{ fontSize: 13, fontWeight: "800", color: colors.text.primary }}>
+                              ₹{orderTotal.toLocaleString("en-IN")}
+                            </Text>
+                          </View>
+
+                          {/* 9. Old Dues (if any) */}
+                          {previousBalance > 0 && (
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                <MaterialIcons name="history" size={13} color={colors.accent.danger || "#EF4444"} />
+                                <Text style={{ fontSize: 12, color: colors.accent.danger || "#EF4444", fontWeight: "600" }}>Old Pending Dues</Text>
+                              </View>
+                              <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.danger || "#EF4444" }}>
+                                + ₹{previousBalance.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          )}
+
+                          {/* 10. Grand Total Payable */}
+                          {previousBalance > 0 && (
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: `${colors.accent.primary}0D`, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6 }}>
+                              <Text style={{ fontSize: 12, fontWeight: "800", color: colors.accent.primary }}>Grand Total (Bill + Old Dues)</Text>
+                              <Text style={{ fontSize: 13, fontWeight: "800", color: colors.accent.primary }}>
+                                ₹{grandTotal.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          )}
+
+                          {/* 11. Amount Paid */}
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                              <MaterialIcons name="check-circle" size={13} color={colors.accent.success || "#10B981"} />
+                              <Text style={{ fontSize: 12, color: colors.accent.success || "#10B981", fontWeight: "600" }}>
+                                Amount Paid ({paymentMode})
+                              </Text>
+                            </View>
+                            <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.success || "#10B981" }}>
+                              - ₹{paidAmt.toLocaleString("en-IN")}
+                            </Text>
+                          </View>
+
+                          <View style={{ height: 1, backgroundColor: colors.border.subtle, marginVertical: 3 }} />
+
+                          {/* 12. Net Balance Due Remaining */}
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                              <MaterialIcons
+                                name={effectiveCollectAmount > 0 ? "error-outline" : "verified"}
+                                size={14}
+                                color={effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981")}
+                              />
+                              <Text style={{
+                                fontSize: 12.5,
+                                fontWeight: "800",
+                                color: effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"),
+                              }}>
+                                {effectiveCollectAmount > 0 ? "Net Unpaid Balance Due" : "Bill Fully Settled"}
+                              </Text>
+                            </View>
+                            <Text style={{
+                              fontSize: 14,
+                              fontWeight: "800",
+                              color: effectiveCollectAmount > 0 ? (colors.accent.danger || "#EF4444") : (colors.accent.success || "#10B981"),
+                            }}>
+                              ₹{effectiveCollectAmount.toLocaleString("en-IN")}
+                            </Text>
+                          </View>
+
+                          {/* Payment Mode Footer Pill */}
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border.subtle }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                              <MaterialIcons name="payment" size={13} color={colors.text.secondary} />
+                              <Text style={{ fontSize: 11, color: colors.text.secondary }}>Recorded Payment Method</Text>
+                            </View>
+                            <View style={{ backgroundColor: `${colors.accent.primary}15`, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 5 }}>
+                              <Text style={{ fontSize: 10.5, fontWeight: "800", color: colors.accent.primary }}>
+                                {paymentMode}
+                              </Text>
+                            </View>
+                          </View>
+                        </View>
+
+                        {/* Bill Description / Notes Box (if provided) */}
+                        {orderNotes ? (
+                          <View style={{
+                            backgroundColor: `${colors.accent.primary}0C`,
+                            borderRadius: 12,
+                            padding: 10,
+                            marginBottom: 12,
+                            borderWidth: 1,
+                            borderColor: `${colors.accent.primary}25`,
+                          }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 4 }}>
+                              <MaterialIcons name="notes" size={14} color={colors.accent.primary} />
+                              <Text style={{ fontSize: 11, fontWeight: "800", color: colors.accent.primary, textTransform: "uppercase" }}>
+                                Bill Description / Notes
+                              </Text>
+                            </View>
+                            <Text selectable={true} style={{ fontSize: 12, color: colors.text.primary, lineHeight: 17 }}>
+                              {orderNotes}
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        {/* Logistics & Delivery Partner Info (if assigned) */}
+                        {(partnerName || vehicleNumber || collectorName || deliveryAddress) ? (
+                          <View style={{
+                            backgroundColor: colors.bg.card,
+                            borderRadius: 12,
+                            padding: 10,
+                            marginBottom: 12,
+                            borderWidth: 1,
+                            borderColor: colors.border.subtle,
+                            gap: 6,
+                          }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 2 }}>
+                              <MaterialIcons name="local-shipping" size={14} color={colors.accent.info || "#3B82F6"} />
+                              <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text.primary, textTransform: "uppercase" }}>
+                                Logistics & Delivery Information
+                              </Text>
+                            </View>
+
+                            {partnerName ? (
+                              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                                <Text style={{ fontSize: 11.5, color: colors.text.secondary }}>Delivery Partner</Text>
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                  <Text style={{ fontSize: 12, fontWeight: "700", color: colors.text.primary }}>
+                                    {partnerName}
+                                  </Text>
+                                  {partnerPhone ? (
+                                    <Pressable
+                                      onPress={() => handleCallCustomer(partnerPhone)}
+                                      style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: `${colors.accent.success || "#10B981"}18` }}
+                                    >
+                                      <Text style={{ fontSize: 10, fontWeight: "700", color: colors.accent.success || "#10B981" }}>📞 Call</Text>
+                                    </Pressable>
+                                  ) : null}
+                                </View>
+                              </View>
+                            ) : null}
+
+                            {vehicleNumber ? (
+                              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                                <Text style={{ fontSize: 11.5, color: colors.text.secondary }}>Vehicle Number</Text>
+                                <View style={{ backgroundColor: `${colors.accent.primary}12`, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 4 }}>
+                                  <Text style={{ fontSize: 11, fontWeight: "700", color: colors.accent.primary }}>
+                                    {vehicleNumber}
+                                  </Text>
+                                </View>
+                              </View>
+                            ) : null}
+
+                            {collectorName ? (
+                              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                                <Text style={{ fontSize: 11.5, color: colors.text.secondary }}>Balance Collector</Text>
+                                <Text style={{ fontSize: 12, fontWeight: "700", color: colors.text.primary }}>
+                                  {collectorName}
+                                </Text>
+                              </View>
+                            ) : null}
+
+                            {deliveryAddress ? (
+                              <View style={{ marginTop: 2, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.border.subtle }}>
+                                <Text style={{ fontSize: 10.5, color: colors.text.muted, textTransform: "uppercase", fontWeight: "700" }}>
+                                  Delivery Destination
+                                </Text>
+                                <Text selectable={true} style={{ fontSize: 11.5, color: colors.text.primary, marginTop: 1 }}>
+                                  {deliveryAddress}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                        ) : null}
+
+                        {/* Installment Receipts / Linked Payments History */}
+                        <View style={{
+                          backgroundColor: colors.bg.card,
+                          borderRadius: 12,
+                          padding: 10,
+                          marginBottom: 12,
+                          borderWidth: 1,
+                          borderColor: colors.border.subtle,
+                        }}>
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                              <MaterialIcons name="history" size={14} color={colors.accent.success || "#10B981"} />
+                              <Text style={{ fontSize: 10.5, fontWeight: "800", color: colors.text.secondary, textTransform: "uppercase" }}>
+                                Payment Receipts History
+                              </Text>
+                            </View>
+                            <Text style={{ fontSize: 10.5, fontWeight: "700", color: colors.accent.success || "#10B981" }}>
+                              Total Paid: ₹{paidAmt.toLocaleString("en-IN")}
+                            </Text>
+                          </View>
+
+                          {linkedOrderPayments.length > 0 ? (
+                            linkedOrderPayments.map((p: any, idx: number) => {
+                              const pDate = p.createdAt ? (p.createdAt instanceof Date ? p.createdAt : (p.createdAt.toDate ? p.createdAt.toDate() : new Date(p.createdAt))) : new Date();
+                              const pAmt = Number(p.amountReceived || p.amount || 0);
+                              const pMethod = p.paymentMethod || p.paymentMode || "Cash";
+
+                              return (
+                                <View key={p.id || idx} style={{
+                                  flexDirection: "row",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  paddingVertical: 5,
+                                  borderTopWidth: idx > 0 ? 1 : 0,
+                                  borderTopColor: colors.border.subtle,
+                                }}>
+                                  <View style={{ flex: 1, marginRight: 8 }}>
+                                    <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.text.primary }}>
+                                      Payment #{idx + 1} ({pMethod})
+                                    </Text>
+                                    <Text style={{ fontSize: 10, color: colors.text.muted }}>
+                                      {pDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}{p.notes ? ` • ${p.notes}` : ""}
+                                    </Text>
+                                  </View>
+                                  <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.accent.success || "#10B981" }}>
+                                    + ₹{pAmt.toLocaleString("en-IN")}
+                                  </Text>
+                                </View>
+                              );
+                            })
+                          ) : paidAmt > 0 ? (
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 4 }}>
+                              <View>
+                                <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.text.primary }}>
+                                  Advance / Invoiced Payment ({paymentMode})
+                                </Text>
+                                <Text style={{ fontSize: 10, color: colors.text.muted }}>
+                                  Recorded at time of order creation
+                                </Text>
+                              </View>
+                              <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.accent.success || "#10B981" }}>
+                                + ₹{paidAmt.toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          ) : (
+                            <View style={{ paddingVertical: 6, alignItems: "center" }}>
+                              <Text style={{ fontSize: 11, color: colors.text.muted, fontStyle: "italic" }}>
+                                No payments recorded yet for this order.
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+
+                        {/* Action Buttons for this Order */}
+                        <View style={{ flexDirection: "row", gap: 8 }}>
+                          {effectiveCollectAmount > 0 && (
+                            <Pressable
+                              style={({ pressed }) => [{
+                                flex: 1,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                gap: 5,
+                                backgroundColor: `${colors.accent.success || "#10B981"}18`,
+                                borderColor: `${colors.accent.success || "#10B981"}45`,
+                                borderWidth: 1,
+                                paddingVertical: 9,
+                                borderRadius: 10,
+                              }, pressed && { opacity: 0.8, transform: [{ scale: 0.98 }] }]}
+                              onPress={() => {
+                                setIsActivityProfileModalOpen(false);
+                                const cust = selectedActivityProfile.matchedCustomer || (customers || []).find((c: any) => c.id === actItem.customerId) || {
+                                  id: actItem.customerId || rawOrder.customerId,
+                                  name: actItem.title,
+                                  phone: selectedActivityProfile.phone,
+                                };
+                                setSelectedCustomer(cust);
+                                setPaymentAmount(String(effectiveCollectAmount));
+                                setPaymentDiscount("");
+                                setPaymentNotes(orderId ? `Payment for Order #${orderId.slice(-6).toUpperCase()}` : "");
+                                setPaymentStep(2);
+                                setIsPaymentModalOpen(true);
+                              }}
+                            >
+                              <MaterialIcons name="payments" size={15} color={colors.accent.success || "#10B981"} />
+                              <Text style={{ fontSize: 12, fontWeight: "800", color: colors.accent.success || "#10B981" }}>
+                                + Collect ₹{effectiveCollectAmount.toLocaleString("en-IN")}
+                              </Text>
+                            </Pressable>
+                          )}
+
                           <Pressable
                             style={({ pressed }) => [{
                               flex: 1,
@@ -8106,64 +8312,29 @@ export default function Home() {
                               alignItems: "center",
                               justifyContent: "center",
                               gap: 5,
-                              backgroundColor: `${colors.accent.success || "#10B981"}18`,
-                              borderColor: `${colors.accent.success || "#10B981"}45`,
+                              backgroundColor: colors.accent.primary + "15",
+                              borderColor: colors.accent.primary + "35",
                               borderWidth: 1,
                               paddingVertical: 9,
                               borderRadius: 10,
                             }, pressed && { opacity: 0.8, transform: [{ scale: 0.98 }] }]}
                             onPress={() => {
                               setIsActivityProfileModalOpen(false);
-                              const cust = selectedActivityProfile.matchedCustomer || (customers || []).find((c: any) => c.id === actItem.customerId) || {
-                                id: actItem.customerId || rawOrder.customerId,
-                                name: actItem.title,
-                                phone: selectedActivityProfile.phone,
-                              };
-                              setSelectedCustomer(cust);
-                              setPaymentAmount(String(effectiveCollectAmount));
-                              setPaymentDiscount("");
-                              setPaymentNotes(orderId ? `Payment for Order #${orderId.slice(-6).toUpperCase()}` : "");
-                              setPaymentStep(2);
-                              setIsPaymentModalOpen(true);
+                              router.push({
+                                pathname: "/orders" as any,
+                                params: { orderId },
+                              });
                             }}
                           >
-                            <MaterialIcons name="payments" size={15} color={colors.accent.success || "#10B981"} />
-                            <Text style={{ fontSize: 12, fontWeight: "800", color: colors.accent.success || "#10B981" }}>
-                              + Collect ₹{effectiveCollectAmount.toLocaleString("en-IN")}
+                            <MaterialIcons name="receipt" size={15} color={colors.accent.primary} />
+                            <Text style={{ fontSize: 12, fontWeight: "800", color: colors.accent.primary }}>
+                              View Order Invoice ↗
                             </Text>
                           </Pressable>
-                        )}
-
-                        <Pressable
-                          style={({ pressed }) => [{
-                            flex: 1,
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            gap: 5,
-                            backgroundColor: colors.accent.primary + "15",
-                            borderColor: colors.accent.primary + "35",
-                            borderWidth: 1,
-                            paddingVertical: 9,
-                            borderRadius: 10,
-                          }, pressed && { opacity: 0.8, transform: [{ scale: 0.98 }] }]}
-                          onPress={() => {
-                            setIsActivityProfileModalOpen(false);
-                            router.push({
-                              pathname: "/orders" as any,
-                              params: { orderId },
-                            });
-                          }}
-                        >
-                          <MaterialIcons name="receipt" size={15} color={colors.accent.primary} />
-                          <Text style={{ fontSize: 12, fontWeight: "800", color: colors.accent.primary }}>
-                            View Order Invoice ↗
-                          </Text>
-                        </Pressable>
+                        </View>
                       </View>
-                    </View>
-                  );
-                })()}
+                    );
+                  })()}
                 </View>
 
                 {/* Action Buttons */}
@@ -8185,12 +8356,12 @@ export default function Home() {
                     <Text style={{ fontSize: 15, fontWeight: "800", color: "#FFFFFF" }}>
                       {selectedActivityProfile.isRegistered
                         ? (selectedActivityProfile.entityType === "worker"
-                            ? "View Worker Details ↗"
-                            : (selectedActivityProfile.entityType === "supplier"
-                                ? "View Supplier Details ↗"
-                                : (selectedActivityProfile.entityType === "delivery_partner"
-                                    ? "View Partner Details ↗"
-                                    : "View Full Customer Profile ↗")))
+                          ? "View Worker Details ↗"
+                          : (selectedActivityProfile.entityType === "supplier"
+                            ? "View Supplier Details ↗"
+                            : (selectedActivityProfile.entityType === "delivery_partner"
+                              ? "View Partner Details ↗"
+                              : "View Full Customer Profile ↗")))
                         : "Search in Customers ↗"}
                     </Text>
                   </Pressable>
@@ -8223,1273 +8394,1277 @@ export default function Home() {
 const getStyles = (theme: any) => {
   const { colors, spacing, radius, shadows } = theme;
   return StyleSheet.create({
-  scrollContainer: {
-    padding: spacing.lg,
-    paddingBottom: 96,
-    backgroundColor: colors.bg.primary,
-    flexGrow: 1,
-  },
+    scrollContainer: {
+      padding: spacing.lg,
+      paddingBottom: 96,
+      backgroundColor: colors.bg.primary,
+      flexGrow: 1,
+    },
 
-  // Hero
-  heroSection: {
-    marginBottom: spacing.xl,
-  },
-  welcomeText: {
-    fontSize: 26,
-    fontWeight: "800",
-    color: colors.text.primary,
-    letterSpacing: -0.5,
-  },
-  welcomeEmoji: {
-    fontSize: 24,
-    includeFontPadding: false,
-  },
-  syncText: {
-    fontSize: 13,
-    color: colors.text.muted,
-    fontWeight: "500",
-    marginTop: 4,
-  },
+    // Hero
+    heroSection: {
+      marginBottom: spacing.xl,
+    },
+    welcomeText: {
+      fontSize: 26,
+      fontWeight: "800",
+      color: colors.text.primary,
+      letterSpacing: -0.5,
+    },
+    welcomeEmoji: {
+      fontSize: 24,
+      includeFontPadding: false,
+    },
+    syncText: {
+      fontSize: 13,
+      color: colors.text.muted,
+      fontWeight: "500",
+      marginTop: 4,
+    },
 
-  // Stats Row
-  statsRow: {
-    gap: 12,
-    paddingBottom: spacing.xl,
-  },
-  statCard: {
-    width: 155,
-    minWidth: 145,
-    backgroundColor: colors.bg.card,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    ...shadows.card,
-  },
-  statCardSales: {
-    borderLeftWidth: 3,
-    borderLeftColor: colors.accent.success,
-  },
-  statCardPending: {
-    borderLeftWidth: 3,
-    borderLeftColor: colors.accent.danger,
-  },
-  statCardExpense: {
-    borderLeftWidth: 3,
-    borderLeftColor: colors.accent.warning,
-  },
-  statCardAdvance: {
-    borderLeftWidth: 3,
-    borderLeftColor: colors.accent.success,
-    backgroundColor: `${colors.accent.success}0D`,
-    borderColor: `${colors.accent.success}35`,
-  },
-  statAdvanceTopRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: spacing.xs || 6,
-  },
-  statIconWrapAdvance: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: `${colors.accent.success}1F`,
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: `${colors.accent.success}35`,
-  },
-  statAdvanceBadge: {
-    backgroundColor: `${colors.accent.success}20`,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: `${colors.accent.success}35`,
-  },
-  statAdvanceBadgeText: {
-    fontSize: 9,
-    fontWeight: "800",
-    color: colors.accent.success,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  statLabelAdvance: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: colors.text.secondary,
-    marginBottom: 4,
-  },
-  statValueAdvance: {
-    fontSize: 22,
-    fontWeight: "800",
-    color: colors.accent.success,
-  },
-  statIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.sm,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: spacing.sm,
-    backgroundColor: colors.bg.elevated,
-  },
-  statLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: colors.text.secondary,
-    marginBottom: 4,
-  },
-  statValue: {
-    fontSize: 22,
-    fontWeight: "800",
-    color: colors.text.primary,
-  },
+    // Stats Row
+    statsRow: {
+      gap: 12,
+      paddingBottom: spacing.xl,
+    },
+    statCard: {
+      width: 155,
+      minWidth: 145,
+      backgroundColor: colors.bg.card,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      ...shadows.card,
+    },
+    statCardSales: {
+      borderLeftWidth: 3,
+      borderLeftColor: colors.accent.success,
+    },
+    statCardPending: {
+      borderLeftWidth: 3,
+      borderLeftColor: colors.accent.danger,
+    },
+    statCardExpense: {
+      borderLeftWidth: 3,
+      borderLeftColor: colors.accent.warning,
+    },
+    statCardAdvance: {
+      borderLeftWidth: 3,
+      borderLeftColor: colors.accent.success,
+      backgroundColor: `${colors.accent.success}0D`,
+      borderColor: `${colors.accent.success}35`,
+    },
+    statAdvanceTopRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: spacing.xs || 6,
+    },
+    statIconWrapAdvance: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: `${colors.accent.success}1F`,
+      justifyContent: "center",
+      alignItems: "center",
+      borderWidth: 1,
+      borderColor: `${colors.accent.success}35`,
+    },
+    statAdvanceBadge: {
+      backgroundColor: `${colors.accent.success}20`,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: `${colors.accent.success}35`,
+    },
+    statAdvanceBadgeText: {
+      fontSize: 9,
+      fontWeight: "800",
+      color: colors.accent.success,
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+    },
+    statLabelAdvance: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.text.secondary,
+      marginBottom: 4,
+    },
+    statValueAdvance: {
+      fontSize: 22,
+      fontWeight: "800",
+      color: colors.accent.success,
+    },
+    statIconWrap: {
+      width: 36,
+      height: 36,
+      borderRadius: radius.sm,
+      justifyContent: "center",
+      alignItems: "center",
+      marginBottom: spacing.sm,
+      backgroundColor: colors.bg.elevated,
+    },
+    statLabel: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.text.secondary,
+      marginBottom: 4,
+    },
+    statValue: {
+      fontSize: 22,
+      fontWeight: "800",
+      color: colors.text.primary,
+    },
 
-  // Section Title
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.text.secondary,
-    textTransform: "uppercase",
-    letterSpacing: 0.8,
-    marginBottom: spacing.md,
-    marginLeft: 2,
-  },
+    // Section Title
+    sectionTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text.secondary,
+      textTransform: "uppercase",
+      letterSpacing: 0.8,
+      marginBottom: spacing.md,
+      marginLeft: 2,
+    },
 
-  // Quick Actions Grid
-  actionsGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
-    marginBottom: spacing.xl,
-  },
-  actionCard: {
-    width: "48%",
-    flexGrow: 1,
-    minWidth: 128,
-    backgroundColor: colors.bg.card,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    alignItems: "center",
-    ...shadows.subtle,
-  },
-  actionIconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: spacing.sm,
-  },
-  actionLabel: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.text.primary,
-    textAlign: "center",
-  },
+    // Quick Actions Grid
+    actionsGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 12,
+      marginBottom: spacing.xl,
+    },
+    actionCard: {
+      width: "48%",
+      flexGrow: 1,
+      minWidth: 128,
+      backgroundColor: colors.bg.card,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      alignItems: "center",
+      ...shadows.subtle,
+    },
+    actionIconWrap: {
+      width: 48,
+      height: 48,
+      borderRadius: radius.md,
+      justifyContent: "center",
+      alignItems: "center",
+      marginBottom: spacing.sm,
+    },
+    actionLabel: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.primary,
+      textAlign: "center",
+    },
 
-  // Attendance Strip
-  attendanceStrip: {
-    backgroundColor: colors.bg.card,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    ...shadows.subtle,
-  },
-  attendanceStripLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    flex: 1,
-  },
-  attendanceStripTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  attendanceStripSub: {
-    fontSize: 12,
-    color: colors.text.muted,
-    marginTop: 2,
-  },
-  attendanceStripRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  attendanceDots: {
-    flexDirection: "row",
-    gap: 4,
-  },
-  attendanceDot: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  dotText: {
-    fontSize: 11,
-    fontWeight: "800",
-    color: "#ffffff",
-  },
+    // Attendance Strip
+    attendanceStrip: {
+      backgroundColor: colors.bg.card,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      marginBottom: spacing.md,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      ...shadows.subtle,
+    },
+    attendanceStripLeft: {
+      flexDirection: "row",
+      alignItems: "center",
+      flex: 1,
+    },
+    attendanceStripTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    attendanceStripSub: {
+      fontSize: 12,
+      color: colors.text.muted,
+      marginTop: 2,
+    },
+    attendanceStripRight: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    attendanceDots: {
+      flexDirection: "row",
+      gap: 4,
+    },
+    attendanceDot: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    dotText: {
+      fontSize: 11,
+      fontWeight: "800",
+      color: "#ffffff",
+    },
 
-  // Received Strip
-  receivedStrip: {
-    backgroundColor: colors.bg.card,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    marginBottom: spacing.xl,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    ...shadows.subtle,
-  },
-  receivedStripValue: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: colors.accent.success,
-    marginTop: 2,
-  },
-  quickPayBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: colors.accent.successMuted,
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: colors.accent.success,
-  },
+    // Received Strip
+    receivedStrip: {
+      backgroundColor: colors.bg.card,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      marginBottom: spacing.xl,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      ...shadows.subtle,
+    },
+    receivedStripValue: {
+      fontSize: 18,
+      fontWeight: "800",
+      color: colors.accent.success,
+      marginTop: 2,
+    },
+    quickPayBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.accent.successMuted,
+      justifyContent: "center",
+      alignItems: "center",
+      borderWidth: 1,
+      borderColor: colors.accent.success,
+    },
 
-  // Activity Feed
-  activityCard: {
-    backgroundColor: colors.bg.card,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    marginBottom: spacing.xl,
-    overflow: "hidden",
-    ...shadows.subtle,
-  },
-  activityRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: spacing.lg,
-  },
-  activityRowBorder: {
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.subtle,
-  },
-  activityIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  activityInfo: {
-    flex: 1,
-    marginLeft: 12,
-    marginRight: 8,
-  },
-  activityTitle: {
-    fontSize: 15,
-    fontWeight: "800",
-    color: colors.text.primary,
-    letterSpacing: 0.2,
-  },
-  activitySubtitle: {
-    fontSize: 12,
-    color: colors.text.secondary,
-    marginTop: 2,
-  },
-  activityRight: {
-    alignItems: "flex-end",
-  },
-  activityAmount: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  activityTime: {
-    fontSize: 11,
-    color: colors.text.muted,
-    marginTop: 2,
-  },
-  emptyActivity: {
-    padding: 32,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emptyText: {
-    fontSize: 14,
-    color: colors.text.muted,
-    marginTop: 8,
-    textAlign: "center",
-  },
+    // Activity Feed
+    activityCard: {
+      backgroundColor: colors.bg.card,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      marginBottom: spacing.xl,
+      overflow: "hidden",
+      ...shadows.subtle,
+    },
+    activityRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      padding: spacing.lg,
+    },
+    activityRowBorder: {
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+    },
+    activityIconWrap: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    activityInfo: {
+      flex: 1,
+      marginLeft: 12,
+      marginRight: 8,
+    },
+    activityTitle: {
+      fontSize: 15,
+      fontWeight: "800",
+      color: colors.text.primary,
+      letterSpacing: 0.2,
+    },
+    activitySubtitle: {
+      fontSize: 12,
+      color: colors.text.secondary,
+      marginTop: 2,
+    },
+    activityRight: {
+      alignItems: "flex-end",
+    },
+    activityAmount: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    activityTime: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 2,
+    },
+    emptyActivity: {
+      padding: 32,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emptyText: {
+      fontSize: 14,
+      color: colors.text.muted,
+      marginTop: 8,
+      textAlign: "center",
+    },
 
-  // Calendar Button Pill & Date Nav Buttons
-  dateNavArrowBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: colors.bg.card,
-    borderWidth: 1,
-    borderColor: colors.accent.primary + "40",
-    justifyContent: "center",
-    alignItems: "center",
-    ...shadows.subtle,
-  },
-  calendarBtnPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.bg.card,
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderColor: colors.accent.primary + "40",
-    ...shadows.subtle,
-  },
-  calendarBtnPillText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.accent.primary,
-  },
+    // Calendar Button Pill & Date Nav Buttons
+    dateNavArrowBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.accent.primary + "40",
+      justifyContent: "center",
+      alignItems: "center",
+      ...shadows.subtle,
+    },
+    calendarBtnPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg.card,
+      borderRadius: 20,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderWidth: 1,
+      borderColor: colors.accent.primary + "40",
+      ...shadows.subtle,
+    },
+    calendarBtnPillText: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
 
-  // Calendar Modal
-  calendarModalContent: {
-    backgroundColor: colors.bg.card,
-    borderRadius: radius.xl,
-    padding: spacing.xl,
-    width: "92%",
-    maxWidth: 420,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    ...shadows.strong,
-  },
-  dateNavRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: colors.bg.primary,
-    borderRadius: 14,
-    padding: 8,
-    marginVertical: 12,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  dateNavBtn: {
-    padding: 6,
-    borderRadius: 10,
-    backgroundColor: colors.bg.card,
-  },
-  dateNavCenter: {
-    alignItems: "center",
-  },
-  dateNavTitle: {
-    fontSize: 15,
-    fontWeight: "800",
-    color: colors.text.primary,
-  },
-  dateNavSub: {
-    fontSize: 11,
-    color: colors.text.muted,
-    marginTop: 1,
-  },
-  quickDateRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 14,
-  },
-  quickDatePill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: colors.bg.primary,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  quickDatePillActive: {
-    backgroundColor: colors.accent.primary + "1A",
-    borderColor: colors.accent.primary,
-  },
-  quickDatePillText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: colors.text.secondary,
-  },
-  quickDatePillTextActive: {
-    color: colors.accent.primary,
-    fontWeight: "700",
-  },
-  customDateContainer: {
-    marginBottom: 14,
-  },
-  applyDateBtn: {
-    backgroundColor: colors.accent.primary,
-    borderRadius: radius.md,
-    paddingHorizontal: 16,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  applyDateBtnText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-  calendarDateRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: 10,
-    borderRadius: radius.md,
-    marginBottom: 6,
-    borderWidth: 1,
-    borderColor: "transparent",
-  },
-  calendarDateRowActive: {
-    backgroundColor: colors.accent.primary + "10",
-    borderColor: colors.accent.primary + "40",
-  },
-  calendarDateTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  calendarDateSub: {
-    fontSize: 11,
-    color: colors.text.muted,
-    marginTop: 1,
-  },
-  resetDateBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: colors.accent.primary + "1A",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    marginTop: 12,
-  },
-  resetDateBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.accent.primary,
-  },
+    // Calendar Modal
+    calendarModalContent: {
+      backgroundColor: colors.bg.card,
+      borderRadius: radius.xl,
+      padding: spacing.xl,
+      width: "92%",
+      maxWidth: 420,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      zIndex: 10,
+      elevation: 10,
+      ...shadows.strong,
+    },
+    dateNavRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      backgroundColor: colors.bg.primary,
+      borderRadius: 14,
+      padding: 8,
+      marginVertical: 12,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    dateNavBtn: {
+      padding: 6,
+      borderRadius: 10,
+      backgroundColor: colors.bg.card,
+    },
+    dateNavCenter: {
+      alignItems: "center",
+    },
+    dateNavTitle: {
+      fontSize: 15,
+      fontWeight: "800",
+      color: colors.text.primary,
+    },
+    dateNavSub: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 1,
+    },
+    quickDateRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+      marginBottom: 14,
+    },
+    quickDatePill: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 16,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    quickDatePillActive: {
+      backgroundColor: colors.accent.primary + "1A",
+      borderColor: colors.accent.primary,
+    },
+    quickDatePillText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    quickDatePillTextActive: {
+      color: colors.accent.primary,
+      fontWeight: "700",
+    },
+    customDateContainer: {
+      marginBottom: 14,
+    },
+    applyDateBtn: {
+      backgroundColor: colors.accent.primary,
+      borderRadius: radius.md,
+      paddingHorizontal: 16,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    applyDateBtnText: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: "#ffffff",
+    },
+    calendarDateRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      padding: 10,
+      borderRadius: radius.md,
+      marginBottom: 6,
+      borderWidth: 1,
+      borderColor: "transparent",
+    },
+    calendarDateRowActive: {
+      backgroundColor: colors.accent.primary + "10",
+      borderColor: colors.accent.primary + "40",
+    },
+    calendarDateTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    calendarDateSub: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 1,
+    },
+    resetDateBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      backgroundColor: colors.accent.primary + "1A",
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 20,
+      marginTop: 12,
+    },
+    resetDateBtnText: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
 
-  // Overview Cards
-  overviewRow: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: spacing.xl,
-  },
-  overviewCard: {
-    flex: 1,
-    backgroundColor: colors.bg.card,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    ...shadows.subtle,
-  },
-  overviewLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: colors.text.secondary,
-    marginTop: spacing.sm,
-  },
-  overviewValue: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: colors.text.primary,
-    marginTop: 4,
-  },
+    // Overview Cards
+    overviewRow: {
+      flexDirection: "row",
+      gap: 12,
+      marginBottom: spacing.xl,
+    },
+    overviewCard: {
+      flex: 1,
+      backgroundColor: colors.bg.card,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      ...shadows.subtle,
+    },
+    overviewLabel: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.text.secondary,
+      marginTop: spacing.sm,
+    },
+    overviewValue: {
+      fontSize: 20,
+      fontWeight: "800",
+      color: colors.text.primary,
+      marginTop: 4,
+    },
 
-  // Stock breakdown row styles
-  stockBreakdownRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border.subtle,
-    gap: 6,
-  },
-  stockBreakdownItem: {
-    flex: 1,
-    alignItems: "center",
-  },
-  stockBreakdownLabel: {
-    fontSize: 9,
-    fontWeight: "600",
-    color: colors.text.muted,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    marginBottom: 2,
-  },
-  stockBreakdownValue: {
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  stockBreakdownDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: colors.border.subtle,
-  },
-  stockProfitBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  stockProfitText: {
-    fontSize: 9,
-    fontWeight: "800",
-  },
+    // Stock breakdown row styles
+    stockBreakdownRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      marginTop: 10,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: colors.border.subtle,
+      gap: 6,
+    },
+    stockBreakdownItem: {
+      flex: 1,
+      alignItems: "center",
+    },
+    stockBreakdownLabel: {
+      fontSize: 9,
+      fontWeight: "600",
+      color: colors.text.muted,
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+      marginBottom: 2,
+    },
+    stockBreakdownValue: {
+      fontSize: 11,
+      fontWeight: "800",
+    },
+    stockBreakdownDivider: {
+      width: 1,
+      height: 24,
+      backgroundColor: colors.border.subtle,
+    },
+    stockProfitBadge: {
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 8,
+    },
+    stockProfitText: {
+      fontSize: 9,
+      fontWeight: "800",
+    },
 
-  // ========== MODAL STYLES ==========
-  summaryModalCenterBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.65)",
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 24,
-  },
-  summaryModalCenterOverlay: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: "transparent",
-    zIndex: 1,
-  },
-  summaryModalCenterCard: {
-    width: "92%",
-    maxWidth: 480,
-    height: "84%",
-    maxHeight: "88%",
-    backgroundColor: colors.bg.card,
-    borderRadius: 24,
-    padding: 16,
-    zIndex: 10,
-    elevation: 10,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.25,
-    shadowRadius: 25,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: colors.bg.overlay,
-  },
-  modalFlexSpacer: {
-    flex: 0.15,
-  },
-  modalContent: {
-    flex: 0.85,
-    width: "100%",
-    maxWidth: 560,
-    alignSelf: "center",
-    backgroundColor: colors.bg.card,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: spacing.xl,
-    ...shadows.elevated,
-  },
-  modalHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: spacing.lg,
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  modalCloseBtn: {
-    padding: 6,
-    borderRadius: radius.full,
-    backgroundColor: colors.bg.elevated,
-  },
+    // ========== MODAL STYLES ==========
+    summaryModalCenterBackdrop: {
+      flex: 1,
+      backgroundColor: "rgba(0, 0, 0, 0.65)",
+      justifyContent: "center",
+      alignItems: "center",
+      paddingHorizontal: 16,
+      paddingVertical: 24,
+    },
+    summaryModalCenterOverlay: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: "transparent",
+      zIndex: 1,
+    },
+    summaryModalCenterCard: {
+      width: "92%",
+      maxWidth: 480,
+      height: "84%",
+      maxHeight: "88%",
+      backgroundColor: colors.bg.card,
+      borderRadius: 24,
+      padding: 16,
+      zIndex: 10,
+      elevation: 10,
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: 0.25,
+      shadowRadius: 25,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: colors.bg.overlay,
+      justifyContent: "flex-end",
+    },
+    modalFlexSpacer: {
+      flex: 1,
+    },
+    modalContent: {
+      width: "100%",
+      maxWidth: 560,
+      maxHeight: "88%",
+      flexShrink: 1,
+      alignSelf: "center",
+      backgroundColor: colors.bg.card,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      padding: spacing.xl,
+      ...shadows.elevated,
+    },
+    modalHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: spacing.lg,
+    },
+    modalTitle: {
+      fontSize: 20,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    modalCloseBtn: {
+      padding: 6,
+      borderRadius: radius.full,
+      backgroundColor: colors.bg.elevated,
+    },
 
-  // Success Animation
-  successContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  successBadge: {
-    marginBottom: 16,
-  },
-  successTitle: {
-    fontSize: 22,
-    fontWeight: "800",
-    color: colors.text.primary,
-    marginBottom: 8,
-  },
-  successSub: {
-    fontSize: 14,
-    color: colors.text.secondary,
-    textAlign: "center",
-  },
+    // Success Animation
+    successContainer: {
+      flex: 1,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    successBadge: {
+      marginBottom: 16,
+    },
+    successTitle: {
+      fontSize: 22,
+      fontWeight: "800",
+      color: colors.text.primary,
+      marginBottom: 8,
+    },
+    successSub: {
+      fontSize: 14,
+      color: colors.text.secondary,
+      textAlign: "center",
+    },
 
-  // Payment Modal
-  modalStepContainer: {
-    flex: 1,
-  },
-  modalStepLabel: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: colors.text.secondary,
-    marginBottom: spacing.md,
-  },
-  modalSearchBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.bg.input,
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    marginBottom: spacing.md,
-  },
-  modalSearchInput: {
-    flex: 1,
-    fontSize: 15,
-    color: colors.text.primary,
-    fontWeight: "500",
-  },
-  modalCustList: {
-    flex: 1,
-  },
-  modalCustRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.subtle,
-  },
-  modalCustInitials: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.accent.primaryMuted,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  modalCustInitialsText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.accent.primary,
-  },
-  modalCustName: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  modalCustPhone: {
-    fontSize: 12,
-    color: colors.text.muted,
-    marginTop: 2,
-  },
-  modalCustPending: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: colors.accent.danger,
-  },
-  modalEmptyState: {
-    paddingVertical: 40,
-    alignItems: "center",
-  },
-  modalEmptyText: {
-    fontSize: 14,
-    color: colors.text.muted,
-    textAlign: "center",
-    marginTop: 8,
-  },
+    // Payment Modal
+    modalStepContainer: {
+      flex: 1,
+    },
+    modalStepLabel: {
+      fontSize: 14,
+      fontWeight: "600",
+      color: colors.text.secondary,
+      marginBottom: spacing.md,
+    },
+    modalSearchBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg.input,
+      borderRadius: radius.md,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      marginBottom: spacing.md,
+    },
+    modalSearchInput: {
+      flex: 1,
+      fontSize: 15,
+      color: colors.text.primary,
+      fontWeight: "500",
+    },
+    modalCustList: {
+      flex: 1,
+    },
+    modalCustRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingVertical: 12,
+      paddingHorizontal: 4,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+    },
+    modalCustInitials: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.accent.primaryMuted,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    modalCustInitialsText: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
+    modalCustName: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    modalCustPhone: {
+      fontSize: 12,
+      color: colors.text.muted,
+      marginTop: 2,
+    },
+    modalCustPending: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: colors.accent.danger,
+    },
+    modalEmptyState: {
+      paddingVertical: 40,
+      alignItems: "center",
+    },
+    modalEmptyText: {
+      fontSize: 14,
+      color: colors.text.muted,
+      textAlign: "center",
+      marginTop: 8,
+    },
 
-  // Step 2
-  backToStep1: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: spacing.lg,
-  },
-  backToStep1Text: {
-    color: colors.accent.primary,
-    fontSize: 14,
-    fontWeight: "600",
-    marginLeft: 4,
-  },
-  selectedCustomerCard: {
-    backgroundColor: colors.bg.elevated,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  selectedCustomerHeader: {
-    marginBottom: 8,
-  },
-  selectedCustomerName: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  selectedCustomerPhone: {
-    fontSize: 13,
-    color: colors.text.secondary,
-    marginTop: 4,
-  },
-  selectedCustomerPendingCol: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 8,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: colors.border.subtle,
-  },
-  selectedPendingLabel: {
-    fontSize: 13,
-    color: colors.text.secondary,
-    fontWeight: "500",
-  },
-  selectedPendingValue: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: colors.accent.danger,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: colors.text.secondary,
-    marginBottom: 6,
-    marginTop: 4,
-  },
-  amountInput: {
-    backgroundColor: colors.bg.input,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 18,
-    fontWeight: "700",
-    color: colors.text.primary,
-    marginBottom: spacing.md,
-  },
-  shortcutRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: spacing.lg,
-  },
-  shortcutBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: radius.sm,
-    backgroundColor: colors.bg.elevated,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    alignItems: "center",
-  },
-  shortcutBtnText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: colors.text.secondary,
-  },
-  methodGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: spacing.lg,
-  },
-  methodChip: {
-    width: "48%",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: radius.md,
-    borderWidth: 1.5,
-    borderColor: colors.border.subtle,
-    backgroundColor: colors.bg.elevated,
-  },
-  methodChipText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: colors.text.muted,
-  },
-  submitPaymentBtn: {
-    backgroundColor: colors.accent.primary,
-    paddingVertical: 16,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 8,
-    marginBottom: 20,
-  },
-  submitPaymentBtnText: {
-    color: "#ffffff",
-    fontSize: 16,
-    fontWeight: "700",
-  },
+    // Step 2
+    backToStep1: {
+      flexDirection: "row",
+      alignItems: "center",
+      marginBottom: spacing.lg,
+    },
+    backToStep1Text: {
+      color: colors.accent.primary,
+      fontSize: 14,
+      fontWeight: "600",
+      marginLeft: 4,
+    },
+    selectedCustomerCard: {
+      backgroundColor: colors.bg.elevated,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      marginBottom: spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    selectedCustomerHeader: {
+      marginBottom: 8,
+    },
+    selectedCustomerName: {
+      fontSize: 18,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    selectedCustomerPhone: {
+      fontSize: 13,
+      color: colors.text.secondary,
+      marginTop: 4,
+    },
+    selectedCustomerPendingCol: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginTop: 8,
+      paddingTop: 8,
+      borderTopWidth: 1,
+      borderTopColor: colors.border.subtle,
+    },
+    selectedPendingLabel: {
+      fontSize: 13,
+      color: colors.text.secondary,
+      fontWeight: "500",
+    },
+    selectedPendingValue: {
+      fontSize: 18,
+      fontWeight: "800",
+      color: colors.accent.danger,
+    },
+    fieldLabel: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: colors.text.secondary,
+      marginBottom: 6,
+      marginTop: 4,
+    },
+    amountInput: {
+      backgroundColor: colors.bg.input,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: radius.md,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      fontSize: 18,
+      fontWeight: "700",
+      color: colors.text.primary,
+      marginBottom: spacing.md,
+    },
+    shortcutRow: {
+      flexDirection: "row",
+      gap: 8,
+      marginBottom: spacing.lg,
+    },
+    shortcutBtn: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: radius.sm,
+      backgroundColor: colors.bg.elevated,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      alignItems: "center",
+    },
+    shortcutBtnText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    methodGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+      marginBottom: spacing.lg,
+    },
+    methodChip: {
+      width: "48%",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      paddingVertical: 14,
+      borderRadius: radius.md,
+      borderWidth: 1.5,
+      borderColor: colors.border.subtle,
+      backgroundColor: colors.bg.elevated,
+    },
+    methodChipText: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    submitPaymentBtn: {
+      backgroundColor: colors.accent.primary,
+      paddingVertical: 16,
+      borderRadius: radius.md,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: 8,
+      marginBottom: 20,
+    },
+    submitPaymentBtnText: {
+      color: "#ffffff",
+      fontSize: 16,
+      fontWeight: "700",
+    },
 
-  // ========== ATTENDANCE MODAL STYLES ==========
-  attDateBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.accent.infoMuted,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    paddingHorizontal: spacing.md,
-    marginBottom: spacing.md,
-    gap: 8,
-  },
-  attDateText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: colors.accent.info,
-  },
-  attBulkRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: spacing.md,
-  },
-  attBulkBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-  },
-  attBulkBtnText: {
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  attSectionTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.text.secondary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    marginBottom: 8,
-  },
-  attWorkerCard: {
-    backgroundColor: colors.bg.elevated,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  attWorkerTop: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  attWorkerInitials: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: colors.accent.primaryMuted,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  attWorkerInitialsText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.accent.primary,
-  },
-  attWorkerName: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  attWorkerRole: {
-    fontSize: 11,
-    color: colors.text.muted,
-    marginTop: 2,
-  },
-  attStatusRow: {
-    flexDirection: "row",
-    gap: 6,
-    marginTop: 10,
-  },
-  attStatusChip: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    paddingVertical: 8,
-    borderRadius: radius.sm,
-    borderWidth: 1.5,
-    borderColor: colors.border.subtle,
-    backgroundColor: colors.bg.card,
-  },
-  attStatusChipText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: colors.text.muted,
-  },
-  attOvertimeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 8,
-    gap: 6,
-  },
-  attOvertimeLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: colors.text.secondary,
-  },
-  attOvertimeInput: {
-    flex: 1,
-    backgroundColor: colors.bg.input,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    borderRadius: radius.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.text.primary,
-    textAlign: "center",
-  },
-  attMarkedBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  attMarkedBadgeText: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  attSaveBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: colors.accent.primary,
-    paddingVertical: 16,
-    borderRadius: radius.md,
-    marginTop: 8,
-  },
-  attSaveBtnText: {
-    color: "#ffffff",
-    fontSize: 15,
-    fontWeight: "700",
-  },
+    // ========== ATTENDANCE MODAL STYLES ==========
+    attDateBanner: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.accent.infoMuted,
+      borderRadius: radius.sm,
+      padding: spacing.sm,
+      paddingHorizontal: spacing.md,
+      marginBottom: spacing.md,
+      gap: 8,
+    },
+    attDateText: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: colors.accent.info,
+    },
+    attBulkRow: {
+      flexDirection: "row",
+      gap: 8,
+      marginBottom: spacing.md,
+    },
+    attBulkBtn: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      paddingVertical: 10,
+      borderRadius: radius.sm,
+      borderWidth: 1,
+    },
+    attBulkBtnText: {
+      fontSize: 13,
+      fontWeight: "600",
+    },
+    attSectionTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.secondary,
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+      marginBottom: 8,
+    },
+    attWorkerCard: {
+      backgroundColor: colors.bg.elevated,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      marginBottom: 8,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    attWorkerTop: {
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    attWorkerInitials: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.accent.primaryMuted,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    attWorkerInitialsText: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
+    attWorkerName: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    attWorkerRole: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 2,
+    },
+    attStatusRow: {
+      flexDirection: "row",
+      gap: 6,
+      marginTop: 10,
+    },
+    attStatusChip: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 4,
+      paddingVertical: 8,
+      borderRadius: radius.sm,
+      borderWidth: 1.5,
+      borderColor: colors.border.subtle,
+      backgroundColor: colors.bg.card,
+    },
+    attStatusChipText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    attOvertimeRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      marginTop: 8,
+      gap: 6,
+    },
+    attOvertimeLabel: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    attOvertimeInput: {
+      flex: 1,
+      backgroundColor: colors.bg.input,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: radius.sm,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text.primary,
+      textAlign: "center",
+    },
+    attMarkedBadge: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6,
+    },
+    attMarkedBadgeText: {
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    attSaveBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      backgroundColor: colors.accent.primary,
+      paddingVertical: 16,
+      borderRadius: radius.md,
+      marginTop: 8,
+    },
+    attSaveBtnText: {
+      color: "#ffffff",
+      fontSize: 15,
+      fontWeight: "700",
+    },
 
-  // Floating Action Bar
-  floatingBar: {
-    position: "absolute",
-    bottom: 20,
-    left: 16,
-    right: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "transparent",
-    gap: 12,
-  },
-  floatingBtn: {
-    flex: 1,
-    height: 48,
-    borderRadius: 24,
-    justifyContent: "center",
-    alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    elevation: 5,
-  },
-  btnReceivedPayment: {
-    backgroundColor: colors.accent.success,
-  },
-  btnBillInvoice: {
-    backgroundColor: colors.accent.primary,
-    flex: 1.2,
-  },
-  btnPlusCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "#1E202C", // premium dark slate
-    justifyContent: "center",
-    alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    elevation: 5,
-  },
-  floatingBtnText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "800",
-    textAlign: "center",
-  },
-  buttonPressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.96 }],
-  },
+    // Floating Action Bar
+    floatingBar: {
+      position: "absolute",
+      bottom: 20,
+      left: 16,
+      right: 16,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      backgroundColor: "transparent",
+      gap: 12,
+    },
+    floatingBtn: {
+      flex: 1,
+      height: 48,
+      borderRadius: 24,
+      justifyContent: "center",
+      alignItems: "center",
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.15,
+      shadowRadius: 8,
+      elevation: 5,
+    },
+    btnReceivedPayment: {
+      backgroundColor: colors.accent.success,
+    },
+    btnBillInvoice: {
+      backgroundColor: colors.accent.primary,
+      flex: 1.2,
+    },
+    btnPlusCircle: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: "#1E202C", // premium dark slate
+      justifyContent: "center",
+      alignItems: "center",
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.15,
+      shadowRadius: 8,
+      elevation: 5,
+    },
+    floatingBtnText: {
+      color: "#FFFFFF",
+      fontSize: 12,
+      fontWeight: "800",
+      textAlign: "center",
+    },
+    buttonPressed: {
+      opacity: 0.85,
+      transform: [{ scale: 0.96 }],
+    },
 
-  // Quick Add Modal styles
-  quickAddContent: {
-    width: "100%",
-    maxWidth: 560,
-    alignSelf: "center",
-    backgroundColor: colors.bg.card,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 20,
-    paddingBottom: 40,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.1,
-    shadowRadius: 16,
-    elevation: 10,
-  },
-  quickAddGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
-    marginTop: 10,
-  },
-  quickAddGridItem: {
-    width: "48%",
-    flexGrow: 1,
-    minWidth: 128,
-    backgroundColor: colors.bg.primary,
-    borderRadius: 16,
-    padding: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  quickAddIconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 10,
-  },
-  quickAddLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: colors.text.primary,
-    textAlign: "center",
-  },
-  quickSaveAttendanceBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: `${colors.accent.success}15`,
-    borderWidth: 1,
-    borderColor: `${colors.accent.success}30`,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  attendanceChipsRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 8,
-    marginTop: 16,
-  },
-  attendanceChipButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  attendanceChipText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  filterPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    backgroundColor: colors.bg.primary,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  filterPillActive: {
-    backgroundColor: colors.accent.primary,
-    borderColor: colors.accent.primary,
-  },
-  filterPillText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: colors.text.secondary,
-  },
-  filterPillTextActive: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-  },
-  searchBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.bg.primary,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  searchInput: {
-    flex: 1,
-    color: colors.text.primary,
-    paddingVertical: 4,
-  },
-  circleAvatar: {
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  circleAvatarText: {
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
+    // Quick Add Modal styles
+    quickAddContent: {
+      width: "100%",
+      maxWidth: 560,
+      alignSelf: "center",
+      backgroundColor: colors.bg.card,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      padding: 20,
+      paddingBottom: 40,
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: -8 },
+      shadowOpacity: 0.1,
+      shadowRadius: 16,
+      elevation: 10,
+    },
+    quickAddGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 12,
+      marginTop: 10,
+    },
+    quickAddGridItem: {
+      width: "48%",
+      flexGrow: 1,
+      minWidth: 128,
+      backgroundColor: colors.bg.primary,
+      borderRadius: 16,
+      padding: 16,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    quickAddIconWrap: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      justifyContent: "center",
+      alignItems: "center",
+      marginBottom: 10,
+    },
+    quickAddLabel: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.text.primary,
+      textAlign: "center",
+    },
+    quickSaveAttendanceBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: `${colors.accent.success}15`,
+      borderWidth: 1,
+      borderColor: `${colors.accent.success}30`,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    attendanceChipsRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      gap: 8,
+      marginTop: 16,
+    },
+    attendanceChipButton: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      paddingVertical: 8,
+      borderRadius: 8,
+      borderWidth: 1,
+    },
+    attendanceChipText: {
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    filterPill: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 20,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    filterPillActive: {
+      backgroundColor: colors.accent.primary,
+      borderColor: colors.accent.primary,
+    },
+    filterPillText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    filterPillTextActive: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+    },
+    searchBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg.primary,
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    searchInput: {
+      flex: 1,
+      color: colors.text.primary,
+      paddingVertical: 4,
+    },
+    circleAvatar: {
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    circleAvatarText: {
+      fontWeight: "700",
+      color: "#FFFFFF",
+    },
 
-  // ─── GST Due Dates ───
-  gstSection: {
-    backgroundColor: colors.bg.card,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    padding: spacing.lg,
-    marginBottom: spacing.md,
-    ...shadows.subtle,
-  },
-  gstSectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: spacing.md,
-  },
-  gstSectionLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  gstHeaderIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    backgroundColor: "#3B82F615",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  gstSectionTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  gstManageBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 2,
-  },
-  gstManageBtnText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: colors.accent.primary,
-  },
-  gstDueItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.subtle,
-    marginBottom: 2,
-  },
-  gstDueLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    flex: 1,
-    marginRight: 8,
-  },
-  gstDueIconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 9,
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 10,
-  },
-  gstDueInfo: {
-    flex: 1,
-  },
-  gstDueName: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  gstDueDesc: {
-    fontSize: 11,
-    color: colors.text.muted,
-    marginTop: 1,
-  },
-  gstDueDateText: {
-    fontSize: 11,
-    color: colors.text.secondary,
-    marginTop: 3,
-    fontWeight: "500",
-  },
-  gstDueRight: {
-    alignItems: "flex-end",
-    gap: 6,
-  },
-  gstDaysLeftBadge: {
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-  },
-  gstDaysLeftText: {
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  gstCompleteBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: `${colors.accent.success}12`,
-    borderWidth: 1,
-    borderColor: `${colors.accent.success}30`,
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 12,
-  },
-  gstCompleteBtnText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: colors.accent.success,
-  },
-});
+    // ─── GST Due Dates ───
+    gstSection: {
+      backgroundColor: colors.bg.card,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      padding: spacing.lg,
+      marginBottom: spacing.md,
+      ...shadows.subtle,
+    },
+    gstSectionHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: spacing.md,
+    },
+    gstSectionLeft: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    gstHeaderIcon: {
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+      backgroundColor: "#3B82F615",
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    gstSectionTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    gstManageBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 2,
+    },
+    gstManageBtnText: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: colors.accent.primary,
+    },
+    gstDueItem: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingVertical: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+      marginBottom: 2,
+    },
+    gstDueLeft: {
+      flexDirection: "row",
+      alignItems: "center",
+      flex: 1,
+      marginRight: 8,
+    },
+    gstDueIconWrap: {
+      width: 34,
+      height: 34,
+      borderRadius: 9,
+      justifyContent: "center",
+      alignItems: "center",
+      marginRight: 10,
+    },
+    gstDueInfo: {
+      flex: 1,
+    },
+    gstDueName: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    gstDueDesc: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 1,
+    },
+    gstDueDateText: {
+      fontSize: 11,
+      color: colors.text.secondary,
+      marginTop: 3,
+      fontWeight: "500",
+    },
+    gstDueRight: {
+      alignItems: "flex-end",
+      gap: 6,
+    },
+    gstDaysLeftBadge: {
+      paddingVertical: 3,
+      paddingHorizontal: 8,
+      borderRadius: 10,
+    },
+    gstDaysLeftText: {
+      fontSize: 11,
+      fontWeight: "800",
+    },
+    gstCompleteBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: `${colors.accent.success}12`,
+      borderWidth: 1,
+      borderColor: `${colors.accent.success}30`,
+      paddingVertical: 5,
+      paddingHorizontal: 10,
+      borderRadius: 12,
+    },
+    gstCompleteBtnText: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.accent.success,
+    },
+  });
 };

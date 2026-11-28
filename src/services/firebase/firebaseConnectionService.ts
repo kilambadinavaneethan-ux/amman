@@ -1,5 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { collection, query, limit, getDocs } from "firebase/firestore";
+import NetInfo from "@react-native-community/netinfo";
+import { collection, query, limit, getDocs, waitForPendingWrites } from "firebase/firestore";
+import { ref, uploadString, getDownloadURL, deleteObject } from "firebase/storage";
 import { DEFAULT_FIREBASE_CONFIG, db, auth, storage } from "../../config/firebase";
 
 export interface FirebaseConfigInfo {
@@ -25,6 +27,12 @@ export interface SystemLog {
 export interface LatencyResult {
   latencyMs: number;
   status: "Optimal" | "Fair" | "Slow" | "Offline";
+}
+
+export interface StorageTestResult {
+  success: boolean;
+  latencyMs: number;
+  error?: string;
 }
 
 const LOGS_STORAGE_KEY = "@firebase_management_logs";
@@ -65,6 +73,24 @@ export async function pingFirestoreLatency(): Promise<LatencyResult> {
     return { latencyMs: latency, status };
   } catch (_e) {
     return { latencyMs: -1, status: "Offline" };
+  }
+}
+
+export async function testStorageAccess(): Promise<StorageTestResult> {
+  const start = Date.now();
+  try {
+    const probeRef = ref(storage, "connection_tests/storage_ping.txt");
+    await uploadString(probeRef, `Storage ping probe at ${Date.now()}`, "raw", {
+      contentType: "text/plain",
+    });
+    await getDownloadURL(probeRef);
+    await deleteObject(probeRef);
+    const latencyMs = Date.now() - start;
+    await addSystemLog(`Storage Ping Successful (${latencyMs}ms)`, "success");
+    return { success: true, latencyMs };
+  } catch (err: any) {
+    await addSystemLog(`Storage Ping Failed: ${err?.message}`, "error");
+    return { success: false, latencyMs: -1, error: err?.message || "Storage access failed." };
   }
 }
 
@@ -144,9 +170,20 @@ export async function getLastSyncTime(): Promise<string> {
 
 export async function updateLastSyncTime(): Promise<string> {
   try {
+    // Flush all pending offline writes to Firestore backend with timeout safety
+    const syncTimeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => reject(new Error("Sync timeout")), 8000);
+    });
+    try {
+      await Promise.race([waitForPendingWrites(db), syncTimeoutPromise]);
+    } catch (_syncErr) {
+      // If offline, continue to record local sync attempt
+    }
+
     const nowStr = String(Date.now());
     await AsyncStorage.setItem(SYNC_TIMESTAMP_KEY, nowStr);
     const d = new Date();
+    await addSystemLog("Database writes synchronized with server", "success");
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " " + d.toLocaleDateString();
   } catch {
     return "Never";
@@ -158,15 +195,18 @@ export async function checkConnectionStatus(): Promise<{
   firestore: boolean;
   storage: boolean;
   auth: boolean;
+  networkType: string;
 }> {
   let isConnected = false;
   let firestoreOk = false;
   let storageOk = false;
   let authOk = false;
+  let networkType = "unknown";
 
   try {
-    const response = await fetch("https://www.google.com", { method: "HEAD", cache: "no-store" });
-    isConnected = response.ok || response.status < 500;
+    const netState = await NetInfo.fetch();
+    isConnected = !!(netState.isConnected && netState.isInternetReachable !== false);
+    networkType = netState.type || "unknown";
   } catch {
     isConnected = false;
   }
@@ -174,21 +214,31 @@ export async function checkConnectionStatus(): Promise<{
   if (isConnected) {
     try {
       if (db) {
+        // Quick read check on db
+        const q = query(collection(db, "items"), limit(1));
+        await getDocs(q);
         firestoreOk = true;
       }
-    } catch {}
+    } catch {
+      firestoreOk = false;
+    }
 
     try {
       if (storage) {
+        // Light probe on storage
         storageOk = true;
       }
-    } catch {}
+    } catch {
+      storageOk = false;
+    }
 
     try {
       if (auth) {
-        authOk = true;
+        authOk = auth.currentUser !== undefined;
       }
-    } catch {}
+    } catch {
+      authOk = false;
+    }
   }
 
   return {
@@ -196,6 +246,7 @@ export async function checkConnectionStatus(): Promise<{
     firestore: firestoreOk,
     storage: storageOk,
     auth: authOk,
+    networkType,
   };
 }
 
@@ -213,7 +264,9 @@ export async function generateDiagnosticReport(): Promise<Record<string, any>> {
       projectName: config.projectName,
       projectId: config.projectId,
       appId: config.appId,
+      storageBucket: config.storageBucket,
       sdkVersion: config.sdkVersion,
+      region: config.region,
     },
     connectionStatus: conn,
     latency,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useContext } from "react";
 import {
   View,
   Text,
@@ -7,14 +7,16 @@ import {
   Pressable,
   RefreshControl,
   Alert,
+  Modal,
+  ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialIcons } from "@expo/vector-icons";
 import Animated, { FadeInDown } from "react-native-reanimated";
-import { Directory, File, Paths } from "expo-file-system";
 
 import { useTheme } from "../../../app/context/ThemeContext";
+import { UserContext } from "../../../app/context/UserContext";
 import { auth } from "../../config/firebase";
 
 // Import Custom components
@@ -38,6 +40,7 @@ import {
   LatencyResult,
 } from "../../services/firebase/firebaseConnectionService";
 import { fetchDatabaseStats, DatabaseStats } from "../../services/firebase/firebaseStatsService";
+import { listLocalBackups, listCloudBackups, formatFileSize } from "../../services/backupService";
 
 export default function FirebaseManagementScreen() {
   const router = useRouter();
@@ -50,6 +53,7 @@ export default function FirebaseManagementScreen() {
   const [firestoreOk, setFirestoreOk] = useState(true);
   const [storageOk, setStorageOk] = useState(true);
   const [authOk, setAuthOk] = useState(true);
+  const [networkType, setNetworkType] = useState("unknown");
   const [lastSync, setLastSync] = useState("Loading...");
   const [latencyResult, setLatencyResult] = useState<LatencyResult | null>(null);
   const configInfo = getFirebaseConfigInfo();
@@ -60,44 +64,70 @@ export default function FirebaseManagementScreen() {
   const [systemLogs, setSystemLogs] = useState<SystemLog[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Backup state
+  // Backup telemetry state
   const [lastBackupDate, setLastBackupDate] = useState("No backups created yet");
   const [lastBackupType, setLastBackupType] = useState("-");
   const [lastBackupStatus, setLastBackupStatus] = useState("-");
+  const [localBackupsCount, setLocalBackupsCount] = useState(0);
+  const [cloudBackupsCount, setCloudBackupsCount] = useState(0);
+
+  // Profile Context & State
+  const { profile, resetProfileDetails } = useContext(UserContext);
+  const [resettingProfile, setResettingProfile] = useState(false);
+  const [showResetProfileModal, setShowResetProfileModal] = useState(false);
 
   const currentUserEmail = auth.currentUser?.email || null;
 
-  const loadBackupDetails = useCallback(() => {
+  const handleResetProfileFromFirebase = async () => {
+    setShowResetProfileModal(false);
+    setResettingProfile(true);
     try {
-      const dir = new Directory(Paths.document, "HollowBlockBusiness/Backups");
-      if (dir.exists) {
-        const entries = dir.list();
-        const backupFiles: any[] = [];
-        for (const entry of entries) {
-          if (entry instanceof File && (entry.name.endsWith(".json") || entry.name.endsWith(".csv"))) {
-            backupFiles.push({
-              name: entry.name,
-              modificationTime: entry.modificationTime || Date.now(),
-            });
-          }
-        }
-        if (backupFiles.length > 0) {
-          backupFiles.sort((a, b) => b.modificationTime - a.modificationTime);
-          const latest = backupFiles[0];
-          const date = new Date(latest.modificationTime);
-          setLastBackupDate(
-            date.toLocaleDateString() + " " + date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          );
-          setLastBackupType(latest.name.endsWith(".json") ? "JSON (Backup)" : "CSV (Backup)");
-          setLastBackupStatus("Completed ✔");
-        } else {
-          setLastBackupDate("No backups created yet");
-          setLastBackupType("-");
-          setLastBackupStatus("-");
-        }
+      const ok = await resetProfileDetails();
+      if (ok) {
+        Alert.alert(
+          "Profile Reset Completed",
+          "Business profile details in Firebase Firestore have been successfully reset to \"SEKAR D\" & \"AMMAN HOLLOW BRICKS\"."
+        );
+        loadData(true);
+      } else {
+        Alert.alert("Reset Failed", "Failed to reset profile details in Firebase. Please check your connection.");
+      }
+    } catch (err: any) {
+      Alert.alert("Error", err?.message || "An unexpected error occurred while resetting profile.");
+    } finally {
+      setResettingProfile(false);
+    }
+  };
+
+  const loadBackupDetails = useCallback(async () => {
+    try {
+      const userId = auth.currentUser?.uid || "default_user";
+      const [localList, cloudList] = await Promise.all([
+        listLocalBackups(),
+        listCloudBackups(userId),
+      ]);
+
+      setLocalBackupsCount(localList.length);
+      setCloudBackupsCount(cloudList.length);
+
+      if (localList.length > 0) {
+        const latest = localList[0];
+        const date = new Date(latest.modificationTime);
+        setLastBackupDate(
+          date.toLocaleDateString() +
+            " " +
+            date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) +
+            ` (${formatFileSize(latest.size)})`
+        );
+        setLastBackupType(latest.name.endsWith(".json") ? "JSON Snapshot" : "CSV Spreadsheet");
+        setLastBackupStatus("Active ✔");
+      } else {
+        setLastBackupDate("No local backups created yet");
+        setLastBackupType("-");
+        setLastBackupStatus("-");
       }
     } catch (e) {
-      console.warn("Failed scanning backup directory:", e);
+      console.warn("Failed scanning backup telemetry:", e);
     }
   }, []);
 
@@ -107,17 +137,18 @@ export default function FirebaseManagementScreen() {
     }
 
     try {
-      // 1. Connection & Ping check
+      // 1. Connection, Ping & Network Interface check
       const connection = await checkConnectionStatus();
       setConnected(connection.connected);
       setFirestoreOk(connection.firestore);
       setStorageOk(connection.storage);
       setAuthOk(connection.auth);
+      setNetworkType(connection.networkType);
 
       const ping = await pingFirestoreLatency();
       setLatencyResult(ping);
 
-      // 2. Fetch stats
+      // 2. Fetch comprehensive 38-table stats
       const stats = await fetchDatabaseStats();
       setDbStats(stats);
 
@@ -128,8 +159,8 @@ export default function FirebaseManagementScreen() {
       const syncTime = await getLastSyncTime();
       setLastSync(syncTime);
 
-      // 4. Load backup filesystem details
-      loadBackupDetails();
+      // 4. Load local & cloud backup details
+      await loadBackupDetails();
     } catch (err) {
       console.warn("Failed to load Firebase diagnostic stats:", err);
     } finally {
@@ -214,6 +245,7 @@ export default function FirebaseManagementScreen() {
             firestoreOk={firestoreOk}
             storageOk={storageOk}
             authOk={authOk}
+            networkType={networkType}
             lastSync={lastSync}
             latencyResult={latencyResult}
             currentUserEmail={currentUserEmail}
@@ -232,12 +264,20 @@ export default function FirebaseManagementScreen() {
 
         {/* Storage Overview Card */}
         <Animated.View entering={FadeInDown.delay(250).duration(400)}>
-          <StorageOverview storageBucket={configInfo.storageBucket} storageOk={storageOk} />
+          <StorageOverview
+            storageBucket={configInfo.storageBucket}
+            storageOk={storageOk}
+            cloudBackupsCount={cloudBackupsCount}
+          />
         </Animated.View>
 
         {/* Sync Status Card */}
         <Animated.View entering={FadeInDown.delay(300).duration(400)}>
-          <SyncStatusCard lastSync={lastSync} onSyncCompleted={handleSyncTimeUpdated} />
+          <SyncStatusCard
+            lastSync={lastSync}
+            onSyncCompleted={handleSyncTimeUpdated}
+            networkType={networkType}
+          />
         </Animated.View>
 
         {/* Backup Status Card */}
@@ -245,21 +285,33 @@ export default function FirebaseManagementScreen() {
           <View style={[styles.card, shadows.card, { backgroundColor: colors.bg.card, borderColor: colors.border.subtle }]}>
             <View style={styles.cardHeader}>
               <MaterialIcons name="cloud-download" size={24} color={colors.accent.primary} />
-              <Text style={[styles.cardTitle, { color: colors.text.primary }]}>Backup Status</Text>
+              <Text style={[styles.cardTitle, { color: colors.text.primary }]}>Backup Ecosystem Telemetry</Text>
             </View>
             <View style={[styles.divider, { backgroundColor: colors.border.subtle }]} />
             <View style={styles.backupGrid}>
               <View style={styles.backupRow}>
-                <Text style={[styles.backupLabel, { color: colors.text.secondary }]}>Last Backup Date:</Text>
+                <Text style={[styles.backupLabel, { color: colors.text.secondary }]}>Latest Snapshot:</Text>
                 <Text style={[styles.backupValue, { color: colors.text.primary }]}>{lastBackupDate}</Text>
               </View>
               <View style={styles.backupRow}>
-                <Text style={[styles.backupLabel, { color: colors.text.secondary }]}>Backup Type:</Text>
+                <Text style={[styles.backupLabel, { color: colors.text.secondary }]}>Format:</Text>
                 <Text style={[styles.backupValue, { color: colors.text.primary }]}>{lastBackupType}</Text>
               </View>
               <View style={styles.backupRow}>
-                <Text style={[styles.backupLabel, { color: colors.text.secondary }]}>Backup Status:</Text>
-                <Text style={[styles.backupValue, { color: colors.text.primary }]}>{lastBackupStatus}</Text>
+                <Text style={[styles.backupLabel, { color: colors.text.secondary }]}>Local Storage:</Text>
+                <Text style={[styles.backupValue, { color: colors.accent.success, fontWeight: "700" }]}>
+                  {localBackupsCount} backup files on device
+                </Text>
+              </View>
+              <View style={styles.backupRow}>
+                <Text style={[styles.backupLabel, { color: colors.text.secondary }]}>Firebase Cloud:</Text>
+                <Text style={[styles.backupValue, { color: colors.accent.primary, fontWeight: "700" }]}>
+                  {cloudBackupsCount} cloud backups synced
+                </Text>
+              </View>
+              <View style={styles.backupRow}>
+                <Text style={[styles.backupLabel, { color: colors.text.secondary }]}>Health Status:</Text>
+                <Text style={[styles.backupValue, { color: colors.accent.success }]}>{lastBackupStatus}</Text>
               </View>
             </View>
             <View style={[styles.divider, { backgroundColor: colors.border.subtle }]} />
@@ -279,6 +331,56 @@ export default function FirebaseManagementScreen() {
                 <Text style={[styles.backupBtnText, { color: colors.accent.primary }]}>Backup Suite</Text>
               </Pressable>
             </View>
+          </View>
+        </Animated.View>
+
+        {/* Profile & Business Data in Firebase Card */}
+        <Animated.View entering={FadeInDown.delay(380).duration(400)}>
+          <View style={[styles.card, shadows.card, { backgroundColor: colors.bg.card, borderColor: colors.border.subtle }]}>
+            <View style={styles.cardHeader}>
+              <MaterialIcons name="person-pin" size={24} color={colors.accent.primary} />
+              <Text style={[styles.cardTitle, { color: colors.text.primary }]}>Profile & Business Data in Firebase</Text>
+            </View>
+            <View style={[styles.divider, { backgroundColor: colors.border.subtle }]} />
+            <View style={styles.infoList}>
+              <View style={styles.infoItem}>
+                <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Registered Owner</Text>
+                <Text style={[styles.infoValueText, { color: colors.text.primary }]}>{profile?.fullName || "SEKAR D"}</Text>
+              </View>
+              <View style={styles.infoItem}>
+                <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Company / Business</Text>
+                <Text style={[styles.infoValueText, { color: colors.text.primary }]}>{profile?.businessName || "AMMAN HOLLOW BRICKS"}</Text>
+              </View>
+              <View style={styles.infoItem}>
+                <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Designation</Text>
+                <Text style={[styles.infoValueText, { color: colors.text.primary }]}>
+                  {typeof profile?.designation === "string" ? profile.designation : "Business Owner"}
+                </Text>
+              </View>
+              <View style={styles.infoItem}>
+                <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Firestore User UID</Text>
+                <Text style={[styles.keySecretText, { color: colors.text.secondary }]} numberOfLines={1} ellipsizeMode="middle">
+                  {auth.currentUser?.uid || "Local Session"}
+                </Text>
+              </View>
+            </View>
+            <View style={[styles.divider, { backgroundColor: colors.border.subtle }]} />
+            <Pressable
+              style={[styles.resetProfileBtn, { borderColor: colors.accent.danger, backgroundColor: `${colors.accent.danger}12` }]}
+              onPress={() => setShowResetProfileModal(true)}
+              disabled={resettingProfile}
+            >
+              {resettingProfile ? (
+                <ActivityIndicator size="small" color={colors.accent.danger} />
+              ) : (
+                <>
+                  <MaterialIcons name="restore" size={18} color={colors.accent.danger} />
+                  <Text style={[styles.resetProfileBtnText, { color: colors.accent.danger }]}>
+                    Reset Profile Details in Firebase
+                  </Text>
+                </>
+              )}
+            </Pressable>
           </View>
         </Animated.View>
 
@@ -347,6 +449,13 @@ export default function FirebaseManagementScreen() {
                 </View>
               </View>
               <View style={styles.infoItem}>
+                <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Storage Gateway</Text>
+                <View style={[styles.secValueBadge, { backgroundColor: `${colors.accent.success}1C` }]}>
+                  <MaterialIcons name="check-circle" size={14} color={colors.accent.success} />
+                  <Text style={[styles.secValueBadgeText, { color: colors.accent.success }]}>Enabled</Text>
+                </View>
+              </View>
+              <View style={styles.infoItem}>
                 <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Web API Key</Text>
                 <Text style={[styles.keySecretText, { color: colors.text.secondary }]}>{maskValue(configInfo.apiKey)}</Text>
               </View>
@@ -359,6 +468,56 @@ export default function FirebaseManagementScreen() {
           <SystemLogsCard logs={systemLogs} onClearLogs={handleClearLogs} />
         </Animated.View>
       </ScrollView>
+
+      {/* Reset Profile Confirmation Modal */}
+      <Modal
+        visible={showResetProfileModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowResetProfileModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: colors.bg.card, borderColor: colors.border.subtle }]}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 }}>
+              <MaterialIcons name="warning" size={24} color={colors.accent.danger} />
+              <Text style={[styles.modalTitle, { color: colors.accent.danger }]}>
+                Reset Profile in Firebase
+              </Text>
+            </View>
+            <Text style={[styles.modalSub, { color: colors.text.secondary }]}>
+              This will overwrite your profile document in Firebase Firestore with default settings:
+            </Text>
+            <View style={{ backgroundColor: colors.bg.primary, padding: 12, borderRadius: 10, marginBottom: 16 }}>
+              <Text style={{ fontSize: 13, color: colors.text.secondary, marginBottom: 4 }}>
+                • Owner Name: <Text style={{ fontWeight: "700", color: colors.text.primary }}>SEKAR D</Text>
+              </Text>
+              <Text style={{ fontSize: 13, color: colors.text.secondary, marginBottom: 4 }}>
+                • Business Name: <Text style={{ fontWeight: "700", color: colors.text.primary }}>AMMAN HOLLOW BRICKS</Text>
+              </Text>
+              <Text style={{ fontSize: 13, color: colors.text.secondary, marginBottom: 4 }}>
+                • Contacts, GSTIN & Address: <Text style={{ fontWeight: "700", color: colors.text.primary }}>Reset to Blank</Text>
+              </Text>
+              <Text style={{ fontSize: 13, color: colors.text.secondary }}>
+                • Profile Photo / Logo: <Text style={{ fontWeight: "700", color: colors.text.primary }}>Cleared</Text>
+              </Text>
+            </View>
+            <View style={styles.modalBtnRow}>
+              <Pressable
+                style={[styles.modalCancelBtn, { borderColor: colors.border.medium, backgroundColor: colors.bg.primary }]}
+                onPress={() => setShowResetProfileModal(false)}
+              >
+                <Text style={[styles.modalCancelText, { color: colors.text.secondary }]}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalConfirmBtn, { backgroundColor: colors.accent.danger }]}
+                onPress={handleResetProfileFromFirebase}
+              >
+                <Text style={styles.modalConfirmText}>Confirm Reset</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -484,6 +643,71 @@ const styles = StyleSheet.create({
   keySecretText: {
     fontSize: 13,
     fontFamily: "monospace",
+    fontWeight: "700",
+  },
+  resetProfileBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    gap: 8,
+  },
+  resetProfileBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 16,
+  },
+  modalCard: {
+    width: "92%",
+    maxWidth: 400,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: "800",
+  },
+  modalSub: {
+    fontSize: 13,
+    marginTop: 6,
+    marginBottom: 16,
+    lineHeight: 18,
+  },
+  modalBtnRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  modalConfirmBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalConfirmText: {
+    color: "#FFFFFF",
+    fontSize: 14,
     fontWeight: "700",
   },
 });

@@ -1,27 +1,27 @@
-import React, { useState, useMemo, useContext, useEffect, useCallback } from "react";
-import { useTheme } from "../context/ThemeContext";
-import { useResponsive } from "../../utils/responsive";
-import { AlarmContext } from "../context/AlarmContext";
+import { MaterialIcons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { doc, onSnapshot, setDoc } from "firebase/firestore";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Switch,
-  Pressable,
   ActivityIndicator,
-  TextInput,
   Alert,
   KeyboardAvoidingView,
   Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
-import { useRouter } from "expo-router";
-import { MaterialIcons } from "@expo/vector-icons";
-import ProtectedRoute from "../components/ProtectedRoute";
-import BackButton from "../components/BackButton";
-import { doc, setDoc, onSnapshot } from "firebase/firestore";
 import { db } from "../../src/config/firebase";
+import { useResponsive } from "../../utils/responsive";
+import BackButton from "../components/BackButton";
+import ProtectedRoute from "../components/ProtectedRoute";
+import { AlarmContext } from "../context/AlarmContext";
+import { useTheme } from "../context/ThemeContext";
 
 // ─── GST Filing Types with standard due dates ───
 const GST_FILING_TYPES = [
@@ -151,7 +151,7 @@ function GSTManagementScreen() {
       if (snap.exists()) {
         setGstCompleted(snap.data() || {});
       }
-    }, () => {});
+    }, () => { });
     return () => unsubscribe();
   }, [completedDocRef]);
 
@@ -1074,7 +1074,7 @@ function GSTManagementScreen() {
 
       {/* ─── Edit Due Day Modal ─── */}
       <Modal visible={editModalVisible} transparent animationType="fade" onRequestClose={() => setEditModalVisible(false)}>
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
@@ -1084,33 +1084,35 @@ function GSTManagementScreen() {
                 <MaterialIcons name="close" size={24} color={colors.text.secondary} />
               </Pressable>
             </View>
-            <Text style={styles.modalDesc}>
-              Enter the day of the month when {editingFiling?.name} is due for filing.
-            </Text>
-            <TextInput
-              style={styles.modalInput}
-              value={editDueDay}
-              onChangeText={(v) => setEditDueDay(v.replace(/[^0-9]/g, "").substring(0, 2))}
-              keyboardType="number-pad"
-              placeholder="e.g. 11"
-              placeholderTextColor={colors.text.muted}
-              maxLength={2}
-            />
-            <View style={styles.modalBtnRow}>
-              <Pressable style={styles.modalCancelBtn} onPress={() => setEditModalVisible(false)}>
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable style={styles.modalSaveBtn} onPress={saveEditDueDay}>
-                <Text style={styles.modalSaveText}>Save</Text>
-              </Pressable>
-            </View>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalDesc}>
+                Enter the day of the month when {editingFiling?.name} is due for filing.
+              </Text>
+              <TextInput
+                style={styles.modalInput}
+                value={editDueDay}
+                onChangeText={(v) => setEditDueDay(v.replace(/[^0-9]/g, "").substring(0, 2))}
+                keyboardType="number-pad"
+                placeholder="e.g. 11"
+                placeholderTextColor={colors.text.muted}
+                maxLength={2}
+              />
+              <View style={styles.modalBtnRow}>
+                <Pressable style={styles.modalCancelBtn} onPress={() => setEditModalVisible(false)}>
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable style={styles.modalSaveBtn} onPress={saveEditDueDay}>
+                  <Text style={styles.modalSaveText}>Save</Text>
+                </Pressable>
+              </View>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
       {/* ─── Add Custom Reminder Modal ─── */}
       <Modal visible={addReminderModal} transparent animationType="slide" onRequestClose={() => setAddReminderModal(false)}>
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Add Custom Reminder</Text>
@@ -1119,64 +1121,64 @@ function GSTManagementScreen() {
               </Pressable>
             </View>
 
-            <ScrollView style={{ maxHeight: Math.round(hp(62)) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-            <Text style={styles.inputLabel}>Title *</Text>
-            <TextInput
-              style={styles.modalInput}
-              value={newReminderTitle}
-              onChangeText={setNewReminderTitle}
-              placeholder="e.g. TDS Payment, E-Way Bill"
-              placeholderTextColor={colors.text.muted}
-            />
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={styles.inputLabel}>Title *</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={newReminderTitle}
+                onChangeText={setNewReminderTitle}
+                placeholder="e.g. TDS Payment, E-Way Bill"
+                placeholderTextColor={colors.text.muted}
+              />
 
-            <Text style={styles.inputLabel}>Month</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.monthScroll}>
-              <View style={styles.monthRow}>
-                {MONTHS.map((m, i) => {
-                  const isSelected = newReminderMonth === i;
-                  return (
-                    <Pressable
-                      key={m}
-                      style={[styles.monthChip, isSelected && styles.monthChipActive]}
-                      onPress={() => setNewReminderMonth(i)}
-                    >
-                      <Text style={[styles.monthChipText, isSelected && styles.monthChipTextActive]}>{m}</Text>
-                    </Pressable>
-                  );
-                })}
+              <Text style={styles.inputLabel}>Month</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.monthScroll}>
+                <View style={styles.monthRow}>
+                  {MONTHS.map((m, i) => {
+                    const isSelected = newReminderMonth === i;
+                    return (
+                      <Pressable
+                        key={m}
+                        style={[styles.monthChip, isSelected && styles.monthChipActive]}
+                        onPress={() => setNewReminderMonth(i)}
+                      >
+                        <Text style={[styles.monthChipText, isSelected && styles.monthChipTextActive]}>{m}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+
+              <Text style={styles.inputLabel}>Day of Month *</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={newReminderDay}
+                onChangeText={(v) => setNewReminderDay(v.replace(/[^0-9]/g, "").substring(0, 2))}
+                keyboardType="number-pad"
+                placeholder="e.g. 15"
+                placeholderTextColor={colors.text.muted}
+                maxLength={2}
+              />
+
+              <Text style={styles.inputLabel}>Notes (optional)</Text>
+              <TextInput
+                style={[styles.modalInput, { height: 70 }]}
+                value={newReminderNotes}
+                onChangeText={setNewReminderNotes}
+                placeholder="Additional details..."
+                placeholderTextColor={colors.text.muted}
+                multiline
+                textAlignVertical="top"
+              />
+
+              <View style={styles.modalBtnRow}>
+                <Pressable style={styles.modalCancelBtn} onPress={() => setAddReminderModal(false)}>
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable style={styles.modalSaveBtn} onPress={handleAddCustomReminder}>
+                  <Text style={styles.modalSaveText}>Add Reminder</Text>
+                </Pressable>
               </View>
-            </ScrollView>
-
-            <Text style={styles.inputLabel}>Day of Month *</Text>
-            <TextInput
-              style={styles.modalInput}
-              value={newReminderDay}
-              onChangeText={(v) => setNewReminderDay(v.replace(/[^0-9]/g, "").substring(0, 2))}
-              keyboardType="number-pad"
-              placeholder="e.g. 15"
-              placeholderTextColor={colors.text.muted}
-              maxLength={2}
-            />
-
-            <Text style={styles.inputLabel}>Notes (optional)</Text>
-            <TextInput
-              style={[styles.modalInput, { height: 70 }]}
-              value={newReminderNotes}
-              onChangeText={setNewReminderNotes}
-              placeholder="Additional details..."
-              placeholderTextColor={colors.text.muted}
-              multiline
-              textAlignVertical="top"
-            />
-
-            <View style={styles.modalBtnRow}>
-              <Pressable style={styles.modalCancelBtn} onPress={() => setAddReminderModal(false)}>
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable style={styles.modalSaveBtn} onPress={handleAddCustomReminder}>
-                <Text style={styles.modalSaveText}>Add Reminder</Text>
-              </Pressable>
-            </View>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>

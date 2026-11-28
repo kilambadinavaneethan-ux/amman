@@ -3,6 +3,17 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useContext, useMemo, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useResponsive } from "../../../../utils/responsive";
+import {
+  buildSupplierStatement,
+  filterSupplierStatement,
+  isSupplierOrderMatch,
+} from "../../../../utils/supplierStatement";
+import {
+  exportSupplierStatementCsv,
+  exportSupplierStatementPdf,
+  printSupplierStatement,
+  shareSupplierStatementText,
+} from "../../../../src/services/sharing/supplierStatementService";
 import BackButton from "../../../components/BackButton";
 import EasyCalendarModal from "../../../components/EasyCalendarModal";
 import ProtectedRoute from "../../../components/ProtectedRoute";
@@ -12,6 +23,25 @@ import { RawMaterialContext } from "../../../context/RawMaterialContext";
 import { RawMaterialSupplierContext } from "../../../context/RawMaterialSupplierContext";
 import { useTheme } from "../../../context/ThemeContext";
 import { UserContext } from "../../../context/UserContext";
+
+const STMT_TYPE_CONFIG = {
+  opening: { label: "Opening Bal.", icon: "account-balance-wallet", color: "#4f46e5", bg: "#e0e7ff" },
+  purchase: { label: "Purchase", icon: "add-shopping-cart", color: "#dc2626", bg: "#fef2f2" },
+  payment: { label: "Payout", icon: "payment", color: "#059669", bg: "#ecfdf5" },
+  order: { label: "Brick Order", icon: "shopping-bag", color: "#2563eb", bg: "#eff6ff" },
+  adjustment: { label: "Adjustment", icon: "tune", color: "#d97706", bg: "#fef3c7" },
+};
+
+const formatStmtMoney = (val, symbol) => {
+  const num = Number(val || 0);
+  return `${symbol}${Math.abs(num).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+};
+
+const formatStmtBalSuffix = (val) => {
+  const num = Number(val || 0);
+  if (Math.abs(num) < 0.01) return "Settled";
+  return num > 0 ? "Due" : "Adv";
+};
 
 function SupplierDetailsScreen() {
   const { theme } = useTheme();
@@ -56,6 +86,20 @@ function SupplierDetailsScreen() {
   const [activeLogId, setActiveLogId] = useState(null);
   const [editingLog, setEditingLog] = useState(null);
 
+  // Account Statement View, Filters & Export States
+  const [stmtViewMode, setStmtViewMode] = useState("all"); // "all" | "daily"
+  const [stmtDatePreset, setStmtDatePreset] = useState("all"); // "all" | "today" | "week" | "month" | "year" | "custom"
+  const [stmtStartDate, setStmtStartDate] = useState(null);
+  const [stmtEndDate, setStmtEndDate] = useState(null);
+  const [isStmtCalendarOpen, setIsStmtCalendarOpen] = useState(false);
+  const [stmtCalendarMode, setStmtCalendarMode] = useState("start");
+  const [stmtSearchQuery, setStmtSearchQuery] = useState("");
+  const [stmtTypeFilter, setStmtTypeFilter] = useState("all"); // "all" | "purchase" | "payment" | "order" | "adjustment"
+  const [stmtDirectionFilter, setStmtDirectionFilter] = useState("all"); // "all" | "credit" | "debit"
+  const [stmtSortOrder, setStmtSortOrder] = useState("newest"); // "newest" | "oldest"
+  const [exportModalVisible, setExportModalVisible] = useState(false);
+  const [exportingAction, setExportingAction] = useState(null);
+
   // Operations loading states
   const [deletingSupplier, setDeletingSupplier] = useState(false);
   const [loggingPayment, setLoggingPayment] = useState(false);
@@ -76,141 +120,81 @@ function SupplierDetailsScreen() {
     return isNaN(d.getTime()) ? new Date() : d;
   };
 
-  // Filter transaction ledger logs for this supplier (linked purchases or payments)
+  // Filter transaction ledger logs for this supplier (linked purchases, payments, adjustments)
   const ledgerLogs = useMemo(() => {
     if (!supplier?.id) return [];
-    return logs
+    return (logs || [])
       .filter((log) => log.supplierId === supplier.id)
       .sort((a, b) => parseLogDate(b.date).getTime() - parseLogDate(a.date).getTime());
   }, [logs, supplier?.id]);
 
-  // Unified Stock Movement & Order Logs stream with Opening Balance and Running Balance calculation
-  const combinedLogs = useMemo(() => {
+  // Build double-entry chronological Supplier Account Statement
+  const chronologicalStatement = useMemo(() => {
     if (!supplier?.id) return [];
-
-    const stockLogs = (ledgerLogs || []).map((l) => {
-      const dt = parseLogDate(l.date || l.createdAt);
-      return {
-        ...l,
-        logKind: "ledger",
-        date: dt,
-        timestamp: dt.getTime(),
-      };
+    return buildSupplierStatement({
+      supplier,
+      logs: ledgerLogs,
+      orders,
     });
+  }, [supplier, ledgerLogs, orders]);
 
-    const orderLogs = (orders || [])
-      .filter((o) => o.customerId === supplier.id || o.customerId === `sup_${supplier.id}` || o.customerId === `supplier_${supplier.id}`)
-      .map((o) => {
-        const dt = parseLogDate(o.createdAt || o.date);
-        return {
-          id: `order-${o.id}`,
-          logKind: "order",
-          orderId: o.id,
-          itemName: o.itemName || "Brick Order",
-          quantity: o.quantity,
-          total: Number(o.total || 0),
-          paidAmount: Number(o.paidAmount || 0),
-          balanceDue: Number(o.balanceDue || 0),
-          date: dt,
-          timestamp: dt.getTime(),
-        };
-      });
+  const balance = Number(supplier?.balance || 0);
 
-    // Check if an opening balance log is already recorded in stockLogs
-    const hasOpeningLog = stockLogs.some((l) => l.type === "opening" || l.isOpening);
-    let openingEntry = null;
-
-    if (!hasOpeningLog) {
-      const supplierCreatedDt = parseLogDate(supplier.createdAt);
-      const storedBal = Number(supplier.balance || 0);
-      const storedOpening = supplier.openingBalance !== undefined ? Number(supplier.openingBalance) : null;
-
-      // Net transactions from existing logs & orders
-      const purchasesDebt = stockLogs.filter(l => l.type === "purchase").reduce((sum, l) => {
-        const totalCost = Number(l.totalCost || 0);
-        const paid = Number(l.amountPaid !== undefined ? l.amountPaid : 0);
-        const rem = l.remainingBalance !== undefined ? Number(l.remainingBalance) : Math.max(0, totalCost - paid);
-        return sum + rem;
-      }, 0);
-      const paymentsReduction = stockLogs.filter(l => l.type === "payment").reduce((sum, l) => sum + Number(l.amount || 0), 0);
-      const adjustmentsDebt = stockLogs.filter(l => l.type === "adjustment").reduce((sum, l) => sum + Number(l.amount || 0), 0);
-      const ordersReduction = orderLogs.reduce((sum, o) => {
-        const balDue = o.balanceDue !== undefined && o.balanceDue !== null ? Number(o.balanceDue) : Math.max(0, o.total - o.paidAmount);
-        return sum + (balDue > 0 ? balDue : (o.paidAmount === 0 ? o.total : 0));
-      }, 0);
-
-      const netTransacted = purchasesDebt + adjustmentsDebt - paymentsReduction - ordersReduction;
-      const unallocatedDiff = storedBal - netTransacted;
-
-      let effectiveOpening = 0;
-      if (storedOpening !== null && storedOpening !== undefined && storedOpening !== 0) {
-        effectiveOpening = storedOpening;
-      } else if (Math.abs(unallocatedDiff) > 0.01) {
-        effectiveOpening = unallocatedDiff;
-      }
-
-      if (effectiveOpening !== 0) {
-        openingEntry = {
-          id: `opening-${supplier.id}`,
-          logKind: "ledger",
-          type: "opening",
-          isOpening: true,
-          isSynthetic: true,
-          amount: Math.abs(effectiveOpening),
-          balanceType: effectiveOpening >= 0 ? "owed" : "advance",
-          date: supplierCreatedDt,
-          timestamp: supplierCreatedDt.getTime() - 1000,
-          notes: "Opening Outstanding Balance recorded at profile creation",
-        };
-      }
-    }
-
-    const allEntries = [...stockLogs, ...orderLogs];
-    if (openingEntry) {
-      allEntries.push(openingEntry);
-    }
-
-    // Sort chronologically (oldest to newest) to calculate running balance
-    allEntries.sort((a, b) => a.timestamp - b.timestamp);
-
-    let running = 0;
-    const computedLogs = allEntries.map((log) => {
-      let change = 0;
-      if (log.logKind === "order") {
-        const balDue = log.balanceDue !== undefined && log.balanceDue !== null ? Number(log.balanceDue) : Math.max(0, log.total - log.paidAmount);
-        const offset = balDue > 0 ? balDue : (log.paidAmount === 0 ? log.total : 0);
-        change = -offset;
-      } else if (log.type === "opening") {
-        const amt = Number(log.amount || 0);
-        change = log.balanceType === "advance" ? -amt : amt;
-      } else if (log.type === "purchase") {
-        const totalCost = Number(log.totalCost || 0);
-        const paid = Number(log.amountPaid !== undefined ? log.amountPaid : 0);
-        const rem = log.remainingBalance !== undefined ? Number(log.remainingBalance) : Math.max(0, totalCost - paid);
-        change = rem;
-      } else if (log.type === "payment") {
-        change = -Number(log.amount || 0);
-      } else if (log.type === "adjustment") {
-        change = Number(log.amount || 0);
-      }
-
-      running += change;
-      return {
-        ...log,
-        balanceChange: change,
-        runningBalance: running,
-      };
+  const {
+    filteredChronological,
+    summary: stmtSummary,
+    dailySummaries,
+  } = useMemo(() => {
+    return filterSupplierStatement({
+      chronologicalEntries: chronologicalStatement,
+      currentBalance: balance,
+      datePreset: stmtDatePreset,
+      customStart: stmtStartDate,
+      customEnd: stmtEndDate,
+      typeFilter: stmtTypeFilter,
+      directionFilter: stmtDirectionFilter,
+      searchQuery: stmtSearchQuery,
     });
+  }, [
+    chronologicalStatement,
+    balance,
+    stmtDatePreset,
+    stmtStartDate,
+    stmtEndDate,
+    stmtTypeFilter,
+    stmtDirectionFilter,
+    stmtSearchQuery,
+  ]);
 
-    // Return descending (newest first) for display
-    return computedLogs.sort((a, b) => b.timestamp - a.timestamp);
-  }, [ledgerLogs, orders, supplier]);
+  const displayedStatementEntries = useMemo(() => {
+    return stmtSortOrder === "newest"
+      ? [...filteredChronological].reverse()
+      : filteredChronological;
+  }, [filteredChronological, stmtSortOrder]);
+
+  const displayedDailySummaries = useMemo(() => {
+    return stmtSortOrder === "newest"
+      ? [...dailySummaries].reverse()
+      : dailySummaries;
+  }, [dailySummaries, stmtSortOrder]);
+
+  const statementPeriodLabel = useMemo(() => {
+    if (stmtDatePreset === "all") return "All Time";
+    if (stmtDatePreset === "today") return "Today";
+    if (stmtDatePreset === "week") return "This Week";
+    if (stmtDatePreset === "month") return "This Month";
+    if (stmtDatePreset === "year") return "This Year";
+    if (stmtDatePreset === "custom") {
+      const sLabel = stmtStartDate ? stmtStartDate.toLocaleDateString("en-IN") : "Start";
+      const eLabel = stmtEndDate ? stmtEndDate.toLocaleDateString("en-IN") : "Today";
+      return `${sLabel} - ${eLabel}`;
+    }
+    return "All Time";
+  }, [stmtDatePreset, stmtStartDate, stmtEndDate]);
 
   const supplierOrders = useMemo(() => {
     if (!supplier?.id) return [];
-    return (orders || []).filter(
-      (o) => o.customerId === supplier.id || o.customerId === `sup_${supplier.id}` || o.customerId === `supplier_${supplier.id}`
-    );
+    return (orders || []).filter((o) => isSupplierOrderMatch(o, supplier.id));
   }, [orders, supplier?.id]);
 
   const orderSummary = useMemo(() => {
@@ -235,17 +219,16 @@ function SupplierDetailsScreen() {
   const openingBalanceVal = useMemo(() => {
     if (!supplier) return 0;
     if (supplier.openingBalance !== undefined) return Number(supplier.openingBalance || 0);
-    const openingLog = combinedLogs.find((l) => l.type === "opening" || l.isOpening);
-    if (openingLog) return Number(openingLog.amount || 0);
+    const openingEntry = chronologicalStatement.find((l) => l.type === "opening");
+    if (openingEntry) return openingEntry.runningBalance;
     return 0;
-  }, [supplier, combinedLogs]);
+  }, [supplier, chronologicalStatement]);
 
   const suppliedMaterialsList = useMemo(() => {
     if (!supplier?.suppliedMaterials) return [];
     return items.filter((item) => supplier.suppliedMaterials.includes(item.id));
   }, [items, supplier?.suppliedMaterials]);
 
-  const balance = Number(supplier?.balance || 0);
   const purchases = useMemo(() => ledgerLogs.filter((l) => l.type === "purchase"), [ledgerLogs]);
   const payments = useMemo(() => ledgerLogs.filter((l) => l.type === "payment"), [ledgerLogs]);
   const totalPurchases = useMemo(() => purchases.reduce((sum, l) => sum + Number(l.totalCost || 0), 0), [purchases]);
@@ -253,6 +236,43 @@ function SupplierDetailsScreen() {
     () => purchases.reduce((sum, l) => sum + Number(l.amountPaid || 0), 0) + payments.reduce((sum, l) => sum + Number(l.amount || 0), 0),
     [purchases, payments]
   );
+
+  const handleOpenStatementExport = () => {
+    if (chronologicalStatement.length === 0 && filteredChronological.length === 0) {
+      alert("No statement entries available to export.");
+      return;
+    }
+    setExportModalVisible(true);
+  };
+
+  const handleRunStatementExport = async (mode) => {
+    if (!supplier) return;
+    setExportingAction(mode);
+    try {
+      const payload = {
+        supplier,
+        currencySymbol,
+        periodLabel: statementPeriodLabel,
+        entries: displayedStatementEntries,
+        dailySummaries: displayedDailySummaries,
+        summary: stmtSummary,
+        suppliedMaterials: suppliedMaterialsList.map((m) => m.itemName).filter(Boolean),
+        company: profile || {},
+      };
+      if (mode === "pdf") {
+        await exportSupplierStatementPdf(payload);
+      } else if (mode === "csv") {
+        await exportSupplierStatementCsv(payload);
+      } else if (mode === "text") {
+        await shareSupplierStatementText(payload);
+      } else if (mode === "print") {
+        await printSupplierStatement(payload);
+      }
+      setExportModalVisible(false);
+    } finally {
+      setExportingAction(null);
+    }
+  };
 
   const handleDeleteSupplier = async () => {
     if (!supplier?.id) return;
@@ -692,272 +712,583 @@ function SupplierDetailsScreen() {
 
 
 
-      {/* Stock Movement, Orders & Payout History */}
-      <Text style={styles.sectionTitle}>Stock Movement & Order History ({combinedLogs.length})</Text>
-      <View style={styles.logsContainer}>
-        {combinedLogs.length === 0 ? (
-          <View style={styles.emptyLogsCard}>
-            <MaterialIcons name="history" size={32} color={colors.border.medium} />
-            <Text style={styles.emptyLogsTitle}>No Actions Logged</Text>
-            <Text style={styles.emptyLogsDesc}>
-              Purchases, orders, and payouts for this vendor will be listed here.
+      {/* Supplier Account Statement Section */}
+      <View style={styles.stmtHeaderRow}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+          <Text style={[styles.sectionTitle, { marginBottom: 0, marginLeft: 0 }]}>
+            Supplier Account Statement
+          </Text>
+          <View style={{ backgroundColor: colors.accent.primary + "20", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12 }}>
+            <Text style={{ fontSize: 11, fontWeight: "700", color: colors.accent.primary }}>
+              {stmtSummary.entryCount}
             </Text>
           </View>
-        ) : (
-          combinedLogs.map((log) => {
-            if (log.logKind === "order") {
-              const isUnpaid = Number(log.balanceDue || 0) > 0;
-              const logDateStr = log.date ? log.date.toLocaleDateString() : "N/A";
-              const logTimeStr = log.date ? log.date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-              return (
-                <View key={log.id} style={styles.logItem}>
-                  <View style={styles.logItemLeft}>
-                    <View style={[styles.logIndicatorCircle, { backgroundColor: `${colors.accent.primary}20` }]}>
-                      <MaterialIcons name="shopping-bag" size={16} color={colors.accent.primary} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                        <Text style={styles.logItemTitle}>
-                          Order #{log.orderId.slice(-6).toUpperCase()} • {log.itemName} {log.quantity ? `(${log.quantity} pcs)` : ""}
-                        </Text>
-                        <Text style={[styles.logQtyText, { color: colors.accent.primary }]}>
-                          {currencySymbol}{log.total.toFixed(2)}
-                        </Text>
-                      </View>
-                      <Text style={styles.logItemDate}>{logDateStr} • {logTimeStr}</Text>
-                      <View style={{ flexDirection: "row", gap: 12, marginTop: 4 }}>
-                        <Text style={{ fontSize: 11, fontWeight: "600", color: "#059669" }}>
-                          Paid: {currencySymbol}{log.paidAmount.toFixed(2)}
-                        </Text>
-                        <Text style={{ fontSize: 11, fontWeight: "700", color: isUnpaid ? "#dc2626" : "#059669" }}>
-                          Due: {currencySymbol}{log.balanceDue.toFixed(2)}
-                        </Text>
-                      </View>
-                      {log.runningBalance !== undefined ? (
-                        <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
-                          <Text style={{ fontSize: 11, fontWeight: "700", color: log.runningBalance > 0 ? colors.accent.danger : (log.runningBalance < 0 ? "#16a34a" : colors.text.muted) }}>
-                            Running Balance: {currencySymbol}{Math.abs(log.runningBalance).toFixed(2)} {log.runningBalance > 0 ? "Due" : log.runningBalance < 0 ? "Advance" : "Settled"}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-                </View>
-              );
-            }
+        </View>
+        <Pressable
+          style={({ pressed }) => [styles.stmtExportBtn, pressed && styles.buttonPressed]}
+          onPress={handleOpenStatementExport}
+        >
+          <MaterialIcons name="receipt-long" size={14} color={colors.accent.primary} />
+          <Text style={styles.stmtExportBtnText}>Statement</Text>
+        </Pressable>
+      </View>
 
-            const isPurchase = log.type === "purchase";
-            const isPayment = log.type === "payment";
-            const isAdjustment = log.type === "adjustment";
-            const isOpening = log.type === "opening" || log.isOpening;
-            const logDateStr = log.date ? log.date.toLocaleDateString() : "N/A";
-            const logTimeStr = log.date ? log.date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+      {/* Account Statement Summary KPI Grid (2x2) */}
+      <View style={styles.stmtSummaryGrid}>
+        <View style={styles.stmtSummaryCard}>
+          <Text style={styles.stmtSummaryLabel}>OPENING BALANCE</Text>
+          <Text
+            style={[
+              styles.stmtSummaryValue,
+              {
+                color:
+                  stmtSummary.openingBalance > 0
+                    ? "#dc2626"
+                    : stmtSummary.openingBalance < 0
+                      ? "#059669"
+                      : colors.text.primary,
+              },
+            ]}
+          >
+            {formatStmtMoney(stmtSummary.openingBalance, currencySymbol)}
+          </Text>
+          <Text style={styles.stmtSummarySub}>
+            {formatStmtBalSuffix(stmtSummary.openingBalance)} • {statementPeriodLabel}
+          </Text>
+        </View>
 
-            if (isOpening) {
-              return (
-                <View key={log.id} style={styles.logItem}>
-                  <View style={styles.logItemLeft}>
-                    <View style={[styles.logIndicatorCircle, { backgroundColor: "#e0e7ff" }]}>
-                      <MaterialIcons
-                        name="account-balance-wallet"
-                        size={16}
-                        color="#4f46e5"
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                        <Text style={styles.logItemTitle}>
-                          Opening Outstanding Balance
-                        </Text>
-                        <Text style={[styles.logQtyText, { color: log.balanceType === "advance" ? "#16a34a" : colors.accent.danger }]}>
-                          {log.balanceType === "advance" ? "-" : "+"}{currencySymbol}{Math.abs(Number(log.amount || 0)).toFixed(2)}
-                        </Text>
-                      </View>
-                      <Text style={styles.logItemDate}>{logDateStr} • {logTimeStr}</Text>
-                      {log.notes ? (
-                        <Text style={styles.logItemNotes}>{log.notes}</Text>
-                      ) : null}
-                      {log.runningBalance !== undefined ? (
-                        <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
-                          <Text style={{ fontSize: 11, fontWeight: "700", color: log.runningBalance > 0 ? colors.accent.danger : (log.runningBalance < 0 ? "#16a34a" : colors.text.muted) }}>
-                            Running Balance: {currencySymbol}{Math.abs(log.runningBalance).toFixed(2)} {log.runningBalance > 0 ? "Due" : log.runningBalance < 0 ? "Advance" : "Settled"}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    <Pressable
-                      style={({ pressed }) => [styles.deleteLogBtn, pressed && styles.buttonPressed]}
-                      onPress={handleOpenEditBalance}
-                    >
-                      <MaterialIcons name="edit" size={18} color={colors.border.medium} />
-                    </Pressable>
-                    {!log.isSynthetic ? (
-                      <Pressable
-                        style={({ pressed }) => [styles.deleteLogBtn, pressed && styles.buttonPressed]}
-                        onPress={() => handleOpenDeleteLog(log.id)}
-                      >
-                        <MaterialIcons name="delete" size={18} color={colors.border.medium} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
-              );
-            }
+        <View style={[styles.stmtSummaryCard, { backgroundColor: "#fef2f2", borderColor: "#fecaca" }]}>
+          <Text style={[styles.stmtSummaryLabel, { color: "#b91c1c" }]}>TOTAL BILLED (+DUE)</Text>
+          <Text style={[styles.stmtSummaryValue, { color: "#dc2626" }]}>
+            +{formatStmtMoney(stmtSummary.totalCredit, currencySymbol)}
+          </Text>
+          <Text style={[styles.stmtSummarySub, { color: "#b91c1c" }]}>
+            {stmtSummary.purchaseCount} purchases
+          </Text>
+        </View>
 
-            if (isAdjustment) {
-              return (
-                <View key={log.id} style={styles.logItem}>
-                  <View style={styles.logItemLeft}>
-                    <View style={[styles.logIndicatorCircle, { backgroundColor: "#fef3c7" }]}>
-                      <MaterialIcons
-                        name="tune"
-                        size={16}
-                        color="#d97706"
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                        <Text style={styles.logItemTitle}>
-                          Balance Adjustment
-                        </Text>
-                        <Text style={[styles.logQtyText, { color: log.amount >= 0 ? colors.accent.danger : "#16a34a" }]}>
-                          {log.amount >= 0 ? "+" : "-"}{currencySymbol}{Math.abs(Number(log.amount || 0)).toFixed(2)}
-                        </Text>
-                      </View>
-                      <Text style={styles.logItemDate}>{logDateStr} • {logTimeStr}</Text>
-                      {log.notes ? (
-                        <Text style={styles.logItemNotes}>{log.notes}</Text>
-                      ) : null}
-                      {log.runningBalance !== undefined ? (
-                        <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
-                          <Text style={{ fontSize: 11, fontWeight: "700", color: log.runningBalance > 0 ? colors.accent.danger : (log.runningBalance < 0 ? "#16a34a" : colors.text.muted) }}>
-                            Running Balance: {currencySymbol}{Math.abs(log.runningBalance).toFixed(2)} {log.runningBalance > 0 ? "Due" : log.runningBalance < 0 ? "Advance" : "Settled"}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    <Pressable
-                      style={({ pressed }) => [styles.deleteLogBtn, pressed && styles.buttonPressed]}
-                      onPress={() => handleOpenDeleteLog(log.id)}
-                    >
-                      <MaterialIcons name="delete" size={18} color={colors.border.medium} />
-                    </Pressable>
-                  </View>
-                </View>
-              );
-            }
+        <View style={[styles.stmtSummaryCard, { backgroundColor: "#ecfdf5", borderColor: "#a7f3d0" }]}>
+          <Text style={[styles.stmtSummaryLabel, { color: "#047857" }]}>PAID &amp; ORDERS (-)</Text>
+          <Text style={[styles.stmtSummaryValue, { color: "#059669" }]}>
+            -{formatStmtMoney(stmtSummary.totalDebit, currencySymbol)}
+          </Text>
+          <Text style={[styles.stmtSummarySub, { color: "#047857" }]}>
+            {stmtSummary.paymentCount} payouts • {stmtSummary.orderCount} orders
+          </Text>
+        </View>
 
-            if (isPayment) {
+        <View
+          style={[
+            styles.stmtSummaryCard,
+            {
+              backgroundColor: colors.accent.primary + "10",
+              borderColor: colors.accent.primary + "35",
+            },
+          ]}
+        >
+          <Text style={[styles.stmtSummaryLabel, { color: colors.accent.primary }]}>CLOSING BALANCE</Text>
+          <Text
+            style={[
+              styles.stmtSummaryValue,
+              {
+                color:
+                  stmtSummary.closingBalance > 0
+                    ? "#dc2626"
+                    : stmtSummary.closingBalance < 0
+                      ? "#059669"
+                      : colors.accent.primary,
+              },
+            ]}
+          >
+            {formatStmtMoney(stmtSummary.closingBalance, currencySymbol)}
+          </Text>
+          <Text style={[styles.stmtSummarySub, { color: colors.accent.primary }]}>
+            {formatStmtBalSuffix(stmtSummary.closingBalance)}
+          </Text>
+        </View>
+      </View>
+
+      {/* Breakdown Accounting Strip */}
+      <View style={styles.stmtValueStrip}>
+        <View style={styles.stmtValueStripItem}>
+          <Text style={styles.stmtValueStripLabel}>Purchases</Text>
+          <Text style={styles.stmtValueStripVal}>
+            {formatStmtMoney(stmtSummary.totalPurchasesCost, currencySymbol)}
+          </Text>
+        </View>
+        <View style={styles.stmtValueStripItem}>
+          <Text style={styles.stmtValueStripLabel}>Direct Payouts</Text>
+          <Text style={[styles.stmtValueStripVal, { color: "#059669" }]}>
+            {formatStmtMoney(stmtSummary.totalPaidAtPurchase + stmtSummary.totalDirectPayouts, currencySymbol)}
+          </Text>
+        </View>
+        <View style={styles.stmtValueStripItem}>
+          <Text style={styles.stmtValueStripLabel}>Brick Offsets</Text>
+          <Text style={[styles.stmtValueStripVal, { color: "#2563eb" }]}>
+            {formatStmtMoney(stmtSummary.totalOrderOffsets, currencySymbol)}
+          </Text>
+        </View>
+        <View style={styles.stmtValueStripItem}>
+          <Text style={styles.stmtValueStripLabel}>Net Change</Text>
+          <Text
+            style={[
+              styles.stmtValueStripVal,
+              { color: stmtSummary.netChange > 0 ? "#dc2626" : stmtSummary.netChange < 0 ? "#059669" : colors.text.primary },
+            ]}
+          >
+            {stmtSummary.netChange > 0 ? "+" : stmtSummary.netChange < 0 ? "-" : ""}
+            {formatStmtMoney(stmtSummary.netChange, currencySymbol)}
+          </Text>
+        </View>
+      </View>
+
+      {/* Statement Search and Filter Controls */}
+      <View style={styles.stmtFilterContainer}>
+        <View style={{ marginBottom: 4 }}>
+          <Text style={{ fontSize: 10, fontWeight: "700", color: colors.text.muted, marginBottom: 4, textTransform: "uppercase" }}>
+            Statement Period
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
+            {[
+              { key: "all", label: "All Time" },
+              { key: "today", label: "Today" },
+              { key: "week", label: "This Week" },
+              { key: "month", label: "This Month" },
+              { key: "year", label: "This Year" },
+              { key: "custom", label: "Custom Range" },
+            ].map((preset) => {
+              const isSel = stmtDatePreset === preset.key;
               return (
-                <View key={log.id} style={styles.logItem}>
-                  <View style={styles.logItemLeft}>
-                    <View style={[styles.logIndicatorCircle, { backgroundColor: "#6C5CE720" }]}>
-                      <MaterialIcons
-                        name="payment"
-                        size={16}
-                        color={colors.accent.primary}
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                        <Text style={styles.logItemTitle}>
-                          Payout Payment
-                        </Text>
-                        <Text style={[styles.logQtyText, { color: colors.accent.primary }]}>
-                          -{currencySymbol}{Number(log.amount || 0).toFixed(2)}
-                        </Text>
-                      </View>
-                      <Text style={styles.logItemDate}>{logDateStr} • {logTimeStr}</Text>
-                      {log.notes ? (
-                        <Text style={styles.logItemNotes}>{log.notes}</Text>
-                      ) : null}
-                      {log.runningBalance !== undefined ? (
-                        <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
-                          <Text style={{ fontSize: 11, fontWeight: "700", color: log.runningBalance > 0 ? colors.accent.danger : (log.runningBalance < 0 ? "#16a34a" : colors.text.muted) }}>
-                            Running Balance: {currencySymbol}{Math.abs(log.runningBalance).toFixed(2)} {log.runningBalance > 0 ? "Due" : log.runningBalance < 0 ? "Advance" : "Settled"}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    <Pressable
-                      style={({ pressed }) => [styles.deleteLogBtn, pressed && styles.buttonPressed]}
-                      onPress={() => handleOpenEditLog(log)}
-                    >
-                      <MaterialIcons name="edit" size={18} color={colors.border.medium} />
-                    </Pressable>
-                    <Pressable
-                      style={({ pressed }) => [styles.deleteLogBtn, pressed && styles.buttonPressed]}
-                      onPress={() => handleOpenDeleteLog(log.id)}
-                    >
-                      <MaterialIcons name="delete" size={18} color={colors.border.medium} />
-                    </Pressable>
-                  </View>
-                </View>
+                <Pressable
+                  key={preset.key}
+                  style={[
+                    styles.stmtFilterChip,
+                    isSel && { backgroundColor: "#059669", borderColor: "#059669" },
+                  ]}
+                  onPress={() => {
+                    setStmtDatePreset(preset.key);
+                    if (preset.key === "custom" && !stmtStartDate) {
+                      setStmtStartDate(new Date());
+                    }
+                  }}
+                >
+                  <Text style={[styles.stmtFilterChipText, isSel && { color: "#ffffff", fontWeight: "700" }]}>
+                    {preset.label}
+                  </Text>
+                </Pressable>
               );
-            }
+            })}
+          </ScrollView>
+
+          {stmtDatePreset === "custom" && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8, backgroundColor: colors.bg.primary, padding: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.border.subtle }}>
+              <Pressable
+                style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: colors.bg.card, paddingHorizontal: 10, height: 36, borderRadius: 8, borderWidth: 1, borderColor: colors.border.medium }}
+                onPress={() => {
+                  setStmtCalendarMode("start");
+                  setIsStmtCalendarOpen(true);
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: "600", color: colors.text.primary }}>
+                  {stmtStartDate ? stmtStartDate.toLocaleDateString("en-IN") : "Start Date"}
+                </Text>
+                <MaterialIcons name="event" size={16} color={colors.text.muted} />
+              </Pressable>
+
+              <Text style={{ fontSize: 12, color: colors.text.muted, fontWeight: "600" }}>to</Text>
+
+              <Pressable
+                style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: colors.bg.card, paddingHorizontal: 10, height: 36, borderRadius: 8, borderWidth: 1, borderColor: colors.border.medium }}
+                onPress={() => {
+                  setStmtCalendarMode("end");
+                  setIsStmtCalendarOpen(true);
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: "600", color: colors.text.primary }}>
+                  {stmtEndDate ? stmtEndDate.toLocaleDateString("en-IN") : "End Date"}
+                </Text>
+                <MaterialIcons name="event" size={16} color={colors.text.muted} />
+              </Pressable>
+
+              {(stmtStartDate || stmtEndDate) && (
+                <Pressable
+                  onPress={() => {
+                    setStmtStartDate(null);
+                    setStmtEndDate(null);
+                  }}
+                  style={{ padding: 6 }}
+                >
+                  <MaterialIcons name="cancel" size={18} color={colors.accent.danger} />
+                </Pressable>
+              )}
+            </View>
+          )}
+        </View>
+
+        {/* Search Box */}
+        <View style={styles.stmtSearchBox}>
+          <MaterialIcons name="search" size={16} color={colors.text.muted} />
+          <TextInput
+            style={styles.stmtSearchInput}
+            value={stmtSearchQuery}
+            onChangeText={setStmtSearchQuery}
+            placeholder="Search material, order ID, notes, amount..."
+            placeholderTextColor={colors.text.muted}
+          />
+          {stmtSearchQuery.length > 0 && (
+            <Pressable onPress={() => setStmtSearchQuery("")} style={{ padding: 2 }}>
+              <MaterialIcons name="cancel" size={16} color={colors.text.muted} />
+            </Pressable>
+          )}
+        </View>
+
+        {/* Type Chips */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
+          {[
+            { key: "all", label: "All Types" },
+            { key: "purchase", label: "Purchases" },
+            { key: "payment", label: "Payouts" },
+            { key: "order", label: "Brick Orders" },
+            { key: "adjustment", label: "Adjustments" },
+          ].map((t) => {
+            const isSel = stmtTypeFilter === t.key;
+            return (
+              <Pressable
+                key={t.key}
+                style={[
+                  styles.stmtFilterChip,
+                  isSel && { backgroundColor: colors.accent.primary, borderColor: colors.accent.primary },
+                ]}
+                onPress={() => setStmtTypeFilter(t.key)}
+              >
+                <Text style={[styles.stmtFilterChipText, isSel && { color: "#ffffff", fontWeight: "700" }]}>
+                  {t.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {/* Sub-Filters: View Mode + Direction + Sorting */}
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+          <View style={styles.stmtModeSwitcher}>
+            <Pressable
+              style={[styles.stmtModeBtn, stmtViewMode === "all" && styles.stmtModeBtnActive]}
+              onPress={() => setStmtViewMode("all")}
+            >
+              <Text style={[styles.stmtModeBtnText, stmtViewMode === "all" && styles.stmtModeBtnTextActive]}>
+                All Entries
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[styles.stmtModeBtn, stmtViewMode === "daily" && styles.stmtModeBtnActive]}
+              onPress={() => setStmtViewMode("daily")}
+            >
+              <Text style={[styles.stmtModeBtnText, stmtViewMode === "daily" && styles.stmtModeBtnTextActive]}>
+                Daily Summary
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+            {[
+              { value: "all", label: "All" },
+              { value: "credit", label: "+ Due" },
+              { value: "debit", label: "- Paid" },
+            ].map((d) => {
+              const isSel = stmtDirectionFilter === d.value;
+              return (
+                <Pressable
+                  key={d.value}
+                  style={[
+                    styles.stmtDirChip,
+                    isSel && d.value === "credit" && { backgroundColor: "#fef2f2", borderColor: "#dc2626" },
+                    isSel && d.value === "debit" && { backgroundColor: "#ecfdf5", borderColor: "#059669" },
+                    isSel && d.value === "all" && { backgroundColor: colors.accent.primary + "15", borderColor: colors.accent.primary },
+                  ]}
+                  onPress={() => setStmtDirectionFilter(d.value)}
+                >
+                  <Text
+                    style={[
+                      styles.stmtDirChipText,
+                      isSel && d.value === "credit" && { color: "#dc2626", fontWeight: "700" },
+                      isSel && d.value === "debit" && { color: "#059669", fontWeight: "700" },
+                      isSel && d.value === "all" && { color: colors.accent.primary, fontWeight: "700" },
+                    ]}
+                  >
+                    {d.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            <Pressable
+              style={({ pressed }) => [styles.stmtSortBtn, pressed && styles.buttonPressed]}
+              onPress={() => setStmtSortOrder((prev) => (prev === "newest" ? "oldest" : "newest"))}
+            >
+              <MaterialIcons name="swap-vert" size={14} color={colors.text.secondary} />
+              <Text style={styles.stmtSortBtnText}>
+                {stmtSortOrder === "newest" ? "Newest" : "Oldest"}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+
+      {/* Columnar Account Statement Table */}
+      {(stmtViewMode === "all" ? displayedStatementEntries.length === 0 : displayedDailySummaries.length === 0) ? (
+        <View style={styles.emptyLogsCard}>
+          <MaterialIcons name="receipt-long" size={32} color={colors.border.medium} />
+          <Text style={styles.emptyLogsTitle}>No Statement Entries Found</Text>
+          <Text style={styles.emptyLogsDesc}>
+            {chronologicalStatement.length === 0
+              ? "Purchases, payouts, and brick order offsets for this supplier will appear here."
+              : "No entries match your selected statement filters."}
+          </Text>
+          {(stmtSearchQuery !== "" || stmtTypeFilter !== "all" || stmtDirectionFilter !== "all" || stmtDatePreset !== "all") && (
+            <Pressable
+              style={styles.stmtResetFiltersBtn}
+              onPress={() => {
+                setStmtSearchQuery("");
+                setStmtTypeFilter("all");
+                setStmtDirectionFilter("all");
+                setStmtDatePreset("all");
+                setStmtStartDate(null);
+                setStmtEndDate(null);
+              }}
+            >
+              <Text style={styles.stmtResetFiltersBtnText}>Reset All Filters</Text>
+            </Pressable>
+          )}
+        </View>
+      ) : stmtViewMode === "all" ? (
+        <View style={styles.stmtTableWrapper}>
+          <View style={styles.stmtTableHeader}>
+            <Text style={[styles.stmtTh, styles.stmtColDate]}>Date</Text>
+            <Text style={[styles.stmtTh, styles.stmtColPart]}>Particulars</Text>
+            <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Billed (+)</Text>
+            <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Paid (-)</Text>
+            <Text style={[styles.stmtTh, styles.stmtColBal, styles.stmtThRight]}>Bal</Text>
+          </View>
+
+          {displayedStatementEntries.map((entry, idx) => {
+            const dateDay = entry.date
+              ? entry.date.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+              : "-";
+            const dateTime = entry.date
+              ? entry.date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+              : "";
+            const isOpening = entry.type === "opening";
+            const cfg = STMT_TYPE_CONFIG[entry.type] || STMT_TYPE_CONFIG.adjustment;
+            const balColor =
+              entry.runningBalance > 0
+                ? "#dc2626"
+                : entry.runningBalance < 0
+                  ? "#059669"
+                  : colors.text.muted;
+
+            const showEditBtn = entry.editable || isOpening;
+            const showDeleteBtn = entry.deletable && Boolean(entry.originalLog?.id);
 
             return (
-              <View key={log.id} style={styles.logItem}>
-                <View style={styles.logItemLeft}>
-                  <View style={[styles.logIndicatorCircle, { backgroundColor: isPurchase ? "#ecfdf5" : "#fee2e2" }]}>
-                    <MaterialIcons
-                      name={isPurchase ? "arrow-upward" : "arrow-downward"}
-                      size={16}
-                      color={isPurchase ? "#059669" : "#dc2626"}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      <Text style={styles.logItemTitle}>
-                        {isPurchase ? `Purchase: ${log.materialName || "Material"}` : "Stock Movement"}
-                      </Text>
-                      <Text style={[styles.logQtyText, { color: isPurchase ? "#059669" : "#dc2626" }]}>
-                        {isPurchase ? "+" : "-"}{log.quantity} {log.unit || ""}
+              <View
+                key={entry.id}
+                style={[styles.stmtRow, idx % 2 === 1 && styles.stmtRowEven]}
+              >
+                {/* Date */}
+                <View style={styles.stmtColDate}>
+                  <Text style={styles.stmtDateDay}>{dateDay}</Text>
+                  <Text style={styles.stmtDateTime}>{dateTime}</Text>
+                </View>
+
+                {/* Particulars */}
+                <View style={styles.stmtColPart}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                    <View style={[styles.stmtTypePill, { backgroundColor: cfg.bg }]}>
+                      <View style={[styles.stmtTypePillDot, { backgroundColor: cfg.color }]} />
+                      <Text style={[styles.stmtTypePillText, { color: cfg.color }]} numberOfLines={1}>
+                        {cfg.label}
                       </Text>
                     </View>
-                    <Text style={styles.logItemDate}>{logDateStr} • {logTimeStr}</Text>
-                    {isPurchase && log.costPerUnit ? (
-                      <Text style={styles.logItemCostText}>
-                        Rate: {currencySymbol}{Number(log.costPerUnit).toFixed(2)} • Total: {currencySymbol}{Number(log.totalCost || 0).toFixed(2)}
-                      </Text>
-                    ) : null}
-                    {log.notes ? (
-                      <Text style={styles.logItemNotes}>{log.notes}</Text>
-                    ) : null}
-                    {log.runningBalance !== undefined ? (
-                      <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
-                        <Text style={{ fontSize: 11, fontWeight: "700", color: log.runningBalance > 0 ? colors.accent.danger : (log.runningBalance < 0 ? "#16a34a" : colors.text.muted) }}>
-                          Running Balance: {currencySymbol}{Math.abs(log.runningBalance).toFixed(2)} {log.runningBalance > 0 ? "Due" : log.runningBalance < 0 ? "Advance" : "Settled"}
-                        </Text>
+                    {(showEditBtn || showDeleteBtn) && (
+                      <View style={styles.stmtInlineActions}>
+                        {showEditBtn && (
+                          <Pressable
+                            style={({ pressed }) => [styles.stmtInlineBtn, pressed && styles.buttonPressed]}
+                            onPress={() =>
+                              isOpening
+                                ? handleOpenEditBalance()
+                                : handleOpenEditLog(entry.originalLog)
+                            }
+                            hitSlop={6}
+                          >
+                            <MaterialIcons name="edit" size={12} color={colors.text.secondary} />
+                          </Pressable>
+                        )}
+                        {showDeleteBtn && (
+                          <Pressable
+                            style={({ pressed }) => [styles.stmtInlineBtn, pressed && styles.buttonPressed]}
+                            onPress={() => handleOpenDeleteLog(entry.originalLog.id)}
+                            hitSlop={6}
+                          >
+                            <MaterialIcons name="delete" size={12} color={colors.accent.danger} />
+                          </Pressable>
+                        )}
                       </View>
-                    ) : null}
+                    )}
                   </View>
+
+                  <Text style={styles.stmtPartTitle} numberOfLines={2}>
+                    {entry.title}
+                  </Text>
+                  {entry.subtitle ? (
+                    <Text style={styles.stmtPartMeta} numberOfLines={1}>
+                      {entry.subtitle}
+                    </Text>
+                  ) : null}
+                  {!isOpening && (
+                    <Text style={styles.stmtPartMeta} numberOfLines={1}>
+                      Prev {formatStmtMoney(entry.previousBalance, currencySymbol)} ➔{" "}
+                      {formatStmtMoney(entry.runningBalance, currencySymbol)} {formatStmtBalSuffix(entry.runningBalance)}
+                    </Text>
+                  )}
+                  {entry.notes ? (
+                    <Text style={styles.stmtPartNotes} numberOfLines={2}>
+                      {entry.notes}
+                    </Text>
+                  ) : null}
                 </View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <Pressable
-                    style={({ pressed }) => [styles.deleteLogBtn, pressed && styles.buttonPressed]}
-                    onPress={() => handleOpenEditLog(log)}
+
+                {/* Billed (+Due) */}
+                <View style={styles.stmtColAmt}>
+                  <Text
+                    style={[
+                      styles.stmtAmtText,
+                      {
+                        color:
+                          !isOpening && entry.creditAmount > 0
+                            ? "#dc2626"
+                            : colors.text.muted,
+                      },
+                    ]}
+                    numberOfLines={1}
                   >
-                    <MaterialIcons name="edit" size={18} color={colors.border.medium} />
-                  </Pressable>
-                  <Pressable
-                    style={({ pressed }) => [styles.deleteLogBtn, pressed && styles.buttonPressed]}
-                    onPress={() => handleOpenDeleteLog(log.id)}
+                    {!isOpening && entry.creditAmount > 0
+                      ? `+${formatStmtMoney(entry.creditAmount, currencySymbol)}`
+                      : "-"}
+                  </Text>
+                </View>
+
+                {/* Paid / Offset (-) */}
+                <View style={styles.stmtColAmt}>
+                  <Text
+                    style={[
+                      styles.stmtAmtText,
+                      {
+                        color:
+                          !isOpening && entry.debitAmount > 0
+                            ? "#059669"
+                            : colors.text.muted,
+                      },
+                    ]}
+                    numberOfLines={1}
                   >
-                    <MaterialIcons name="delete" size={18} color={colors.border.medium} />
-                  </Pressable>
+                    {!isOpening && entry.debitAmount > 0
+                      ? `-${formatStmtMoney(entry.debitAmount, currencySymbol)}`
+                      : "-"}
+                  </Text>
+                </View>
+
+                {/* Running Balance */}
+                <View style={styles.stmtColBal}>
+                  <Text style={[styles.stmtBalText, { color: balColor }]} numberOfLines={1}>
+                    {formatStmtMoney(entry.runningBalance, currencySymbol)}
+                  </Text>
+                  <Text style={[styles.stmtBalTag, { color: balColor }]}>
+                    {formatStmtBalSuffix(entry.runningBalance)}
+                  </Text>
                 </View>
               </View>
             );
-          })
-        )}
-      </View>
+          })}
+        </View>
+      ) : (
+        <View style={styles.stmtTableWrapper}>
+          <View style={styles.stmtTableHeader}>
+            <Text style={[styles.stmtTh, styles.stmtColPart]}>Date</Text>
+            <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Billed (+)</Text>
+            <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Paid (-)</Text>
+            <Text style={[styles.stmtTh, styles.stmtColAmt, styles.stmtThRight]}>Net</Text>
+            <Text style={[styles.stmtTh, styles.stmtColBal, styles.stmtThRight]}>Closing</Text>
+          </View>
+
+          {displayedDailySummaries.map((row, idx) => {
+            const balColor =
+              row.closingBalance > 0
+                ? "#dc2626"
+                : row.closingBalance < 0
+                  ? "#059669"
+                  : colors.text.muted;
+            const netColor =
+              row.netEffect > 0
+                ? "#dc2626"
+                : row.netEffect < 0
+                  ? "#059669"
+                  : colors.text.muted;
+
+            return (
+              <View
+                key={row.dateKey}
+                style={[styles.stmtRow, idx % 2 === 1 && styles.stmtRowEven]}
+              >
+                <View style={styles.stmtColPart}>
+                  <Text style={styles.stmtDateDay}>{row.formattedDate}</Text>
+                  <Text style={styles.stmtDateTime}>
+                    {row.entryCount} {row.entryCount === 1 ? "entry" : "entries"}
+                  </Text>
+                </View>
+                <View style={styles.stmtColAmt}>
+                  <Text
+                    style={[
+                      styles.stmtAmtText,
+                      { color: row.creditTotal > 0 ? "#dc2626" : colors.text.muted },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {row.creditTotal > 0 ? `+${formatStmtMoney(row.creditTotal, currencySymbol)}` : "-"}
+                  </Text>
+                </View>
+                <View style={styles.stmtColAmt}>
+                  <Text
+                    style={[
+                      styles.stmtAmtText,
+                      { color: row.debitTotal > 0 ? "#059669" : colors.text.muted },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {row.debitTotal > 0 ? `-${formatStmtMoney(row.debitTotal, currencySymbol)}` : "-"}
+                  </Text>
+                </View>
+                <View style={styles.stmtColAmt}>
+                  <Text style={[styles.stmtAmtText, { color: netColor }]} numberOfLines={1}>
+                    {row.netEffect === 0
+                      ? "-"
+                      : `${row.netEffect > 0 ? "+" : "-"}${formatStmtMoney(row.netEffect, currencySymbol)}`}
+                  </Text>
+                </View>
+                <View style={styles.stmtColBal}>
+                  <Text style={[styles.stmtBalText, { color: balColor }]} numberOfLines={1}>
+                    {formatStmtMoney(row.closingBalance, currencySymbol)}
+                  </Text>
+                  <Text style={[styles.stmtBalTag, { color: balColor }]}>
+                    {formatStmtBalSuffix(row.closingBalance)}
+                  </Text>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      )}
 
       {/* Modal 1: Delete Supplier Confirmation */}
       <Modal
@@ -966,7 +1297,7 @@ function SupplierDetailsScreen() {
         animationType="fade"
         onRequestClose={() => !deletingSupplier && setDeleteSupplierModal(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
             <MaterialIcons name="warning" size={40} color={colors.accent.danger} style={{ marginBottom: 12 }} />
             <Text style={styles.modalTitle}>Delete Supplier?</Text>
@@ -1004,7 +1335,7 @@ function SupplierDetailsScreen() {
         animationType="slide"
         onRequestClose={() => !loggingPayment && handleClosePayment()}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, styles.logModalContent]}>
             <View style={styles.logModalHeader}>
               <Text style={styles.logModalTitle}>{editingLog ? "Edit Payout Payment" : "Record Supplier Payout"}</Text>
@@ -1020,7 +1351,7 @@ function SupplierDetailsScreen() {
               </View>
             ) : null}
 
-            <ScrollView style={{ maxHeight: Math.round(hp(64)) }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <Text style={styles.modalInputLabel}>Amount to Pay ({currencySymbol}) *</Text>
               <TextInput
                 style={styles.modalTextInput}
@@ -1096,7 +1427,7 @@ function SupplierDetailsScreen() {
         animationType="slide"
         onRequestClose={() => !loggingTx && handleClosePurchase()}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, styles.logModalContent]}>
             <View style={styles.logModalHeader}>
               <Text style={styles.logModalTitle}>Edit Purchase (Stock In)</Text>
@@ -1112,7 +1443,7 @@ function SupplierDetailsScreen() {
               </View>
             ) : null}
 
-            <ScrollView style={{ maxHeight: Math.round(hp(64)) }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <Text style={styles.modalInputLabel}>Quantity to Intake *</Text>
               <TextInput
                 style={styles.modalTextInput}
@@ -1191,7 +1522,7 @@ function SupplierDetailsScreen() {
         animationType="fade"
         onRequestClose={() => !deletingLog && setDeleteLogModal(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
             <MaterialIcons name="warning" size={40} color="#e11d48" style={{ marginBottom: 12 }} />
             <Text style={styles.modalTitle}>Delete Ledger Record?</Text>
@@ -1229,7 +1560,7 @@ function SupplierDetailsScreen() {
         animationType="slide"
         onRequestClose={() => !savingBalance && setEditBalanceModal(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, styles.logModalContent]}>
             <View style={styles.logModalHeader}>
               <Text style={styles.logModalTitle}>Edit Outstanding Balance</Text>
@@ -1245,7 +1576,7 @@ function SupplierDetailsScreen() {
               </View>
             ) : null}
 
-            <ScrollView style={{ maxHeight: Math.round(hp(64)) }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <Text style={styles.modalInputLabel}>Balance Type</Text>
               <View style={{ flexDirection: "row", gap: 10, marginBottom: 16 }}>
                 <Pressable
@@ -1313,6 +1644,182 @@ function SupplierDetailsScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* Modal 5: Account Statement Export & Share */}
+      <Modal
+        visible={exportModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !exportingAction && setExportModalVisible(false)}
+      >
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
+          <View style={[styles.modalContent, { maxWidth: 440, alignItems: "stretch" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                <MaterialIcons name="receipt-long" size={22} color={colors.accent.primary} />
+                <Text style={[styles.modalTitle, { marginBottom: 0 }]} numberOfLines={1}>
+                  Supplier Statement
+                </Text>
+              </View>
+              <Pressable onPress={() => !exportingAction && setExportModalVisible(false)} style={{ padding: 4 }}>
+                <MaterialIcons name="close" size={20} color={colors.text.muted} />
+              </Pressable>
+            </View>
+
+            <View style={styles.exportStmtSummaryBox}>
+              <Text style={styles.exportStmtItemTitle}>
+                {supplier.name} • {statementPeriodLabel}
+              </Text>
+              <View style={styles.exportStmtStatsRow}>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Opening</Text>
+                  <Text style={styles.exportStmtStatVal}>
+                    {formatStmtMoney(stmtSummary.openingBalance, currencySymbol)}
+                  </Text>
+                </View>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Billed (+)</Text>
+                  <Text style={[styles.exportStmtStatVal, { color: "#dc2626" }]}>
+                    +{formatStmtMoney(stmtSummary.totalCredit, currencySymbol)}
+                  </Text>
+                </View>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Paid (-)</Text>
+                  <Text style={[styles.exportStmtStatVal, { color: "#059669" }]}>
+                    -{formatStmtMoney(stmtSummary.totalDebit, currencySymbol)}
+                  </Text>
+                </View>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Closing</Text>
+                  <Text style={[styles.exportStmtStatVal, { color: colors.accent.primary }]}>
+                    {formatStmtMoney(stmtSummary.closingBalance, currencySymbol)} {formatStmtBalSuffix(stmtSummary.closingBalance)}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={{ gap: 10, marginTop: 6 }}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: "#eff6ff", borderColor: "#bfdbfe" },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("pdf")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#2563eb" }]}>
+                  {exportingAction === "pdf" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="picture-as-pdf" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: "#1e3a8a" }]}>Export PDF Statement</Text>
+                  <Text style={styles.exportOptionSub}>Formal A4 ledger with running balance</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color="#2563eb" />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: "#ecfdf5", borderColor: "#a7f3d0" },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("csv")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#059669" }]}>
+                  {exportingAction === "csv" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="table-view" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: "#065f46" }]}>Export Excel / CSV</Text>
+                  <Text style={styles.exportOptionSub}>Spreadsheet-ready columns &amp; summary</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color="#059669" />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: "#f0fdfa", borderColor: "#99f6e4" },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("text")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#0d9488" }]}>
+                  {exportingAction === "text" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="share" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: "#134e4a" }]}>Share via WhatsApp / Text</Text>
+                  <Text style={styles.exportOptionSub}>Send statement summary &amp; entries</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color="#0d9488" />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: colors.bg.primary, borderColor: colors.border.medium },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("print")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#475569" }]}>
+                  {exportingAction === "print" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="print" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: colors.text.primary }]}>Print Statement</Text>
+                  <Text style={styles.exportOptionSub}>Send directly to system printer</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color={colors.text.muted} />
+              </Pressable>
+            </View>
+
+            <View style={[styles.modalActions, { marginTop: 16 }]}>
+              <Pressable
+                style={[styles.modalBtn, styles.modalCancelBtn]}
+                onPress={() => !exportingAction && setExportModalVisible(false)}
+                disabled={Boolean(exportingAction)}
+              >
+                <Text style={styles.modalCancelText}>Close</Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Statement Custom Range Calendar Modal */}
+      <EasyCalendarModal
+        visible={isStmtCalendarOpen}
+        date={stmtCalendarMode === "start" ? (stmtStartDate || new Date()) : (stmtEndDate || new Date())}
+        onSelectDate={(selectedDate) => {
+          if (stmtCalendarMode === "start") {
+            setStmtStartDate(selectedDate);
+          } else {
+            setStmtEndDate(selectedDate);
+          }
+          setIsStmtCalendarOpen(false);
+        }}
+        onClose={() => setIsStmtCalendarOpen(false)}
+        title={stmtCalendarMode === "start" ? "Select Start Date" : "Select End Date"}
+      />
     </ScrollView>
   );
 }
@@ -1959,6 +2466,369 @@ const getStyles = (theme) => {
       marginTop: 6,
       lineHeight: 15,
     },
-  })
+    stmtHeaderRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 10,
+      gap: 8,
+    },
+    stmtExportBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: colors.accent.primary + "12",
+      borderWidth: 1,
+      borderColor: colors.accent.primary + "35",
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
+    },
+    stmtExportBtnText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
+    stmtSummaryGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+      marginBottom: 10,
+    },
+    stmtSummaryCard: {
+      flexBasis: "48%",
+      flexGrow: 1,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      padding: 10,
+      gap: 2,
+    },
+    stmtSummaryLabel: {
+      fontSize: 10,
+      fontWeight: "700",
+      color: colors.text.muted,
+      letterSpacing: 0.3,
+    },
+    stmtSummaryValue: {
+      fontSize: 16,
+      fontWeight: "800",
+      color: colors.text.primary,
+    },
+    stmtSummarySub: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtValueStrip: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 10,
+      justifyContent: "space-between",
+      marginBottom: 12,
+    },
+    stmtValueStripItem: {
+      flexDirection: "column",
+      gap: 1,
+    },
+    stmtValueStripLabel: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    stmtValueStripVal: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    stmtFilterContainer: {
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 12,
+      padding: 10,
+      marginBottom: 12,
+      gap: 6,
+    },
+    stmtSearchBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      height: 34,
+      gap: 6,
+    },
+    stmtSearchInput: {
+      flex: 1,
+      fontSize: 12,
+      color: colors.text.primary,
+      paddingVertical: 0,
+    },
+    stmtFilterChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 14,
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    stmtFilterChipText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtModeSwitcher: {
+      flexDirection: "row",
+      backgroundColor: colors.bg.card,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      padding: 2,
+    },
+    stmtModeBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 6,
+    },
+    stmtModeBtnActive: {
+      backgroundColor: colors.accent.primary,
+    },
+    stmtModeBtnText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtModeBtnTextActive: {
+      color: "#ffffff",
+      fontWeight: "700",
+    },
+    stmtDirChip: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6,
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    stmtDirChipText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    stmtSortBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+      paddingHorizontal: 6,
+      paddingVertical: 4,
+    },
+    stmtSortBtnText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtResetFiltersBtn: {
+      marginTop: 10,
+      backgroundColor: colors.accent.primary + "15",
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    stmtResetFiltersBtnText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
+    stmtTableWrapper: {
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 12,
+      overflow: "hidden",
+      marginBottom: 24,
+    },
+    stmtTableHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg.primary,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.medium,
+      paddingVertical: 8,
+      paddingHorizontal: 8,
+    },
+    stmtTh: {
+      fontSize: 10,
+      fontWeight: "800",
+      color: colors.text.secondary,
+      textTransform: "uppercase",
+      letterSpacing: 0.3,
+    },
+    stmtThRight: {
+      textAlign: "right",
+    },
+    stmtRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      paddingVertical: 9,
+      paddingHorizontal: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+    },
+    stmtRowEven: {
+      backgroundColor: colors.bg.primary + "60",
+    },
+    stmtColDate: {
+      width: 46,
+      paddingRight: 4,
+    },
+    stmtColPart: {
+      flex: 1,
+      paddingRight: 6,
+      gap: 2,
+    },
+    stmtColAmt: {
+      width: 54,
+      alignItems: "flex-end",
+      paddingRight: 4,
+    },
+    stmtColBal: {
+      width: 54,
+      alignItems: "flex-end",
+    },
+    stmtDateDay: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    stmtDateTime: {
+      fontSize: 9,
+      color: colors.text.muted,
+      marginTop: 1,
+    },
+    stmtTypePill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 5,
+      alignSelf: "flex-start",
+      maxWidth: "70%",
+    },
+    stmtTypePillDot: {
+      width: 5,
+      height: 5,
+      borderRadius: 3,
+    },
+    stmtTypePillText: {
+      fontSize: 9.5,
+      fontWeight: "700",
+    },
+    stmtInlineActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    stmtInlineBtn: {
+      padding: 3,
+      borderRadius: 4,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    stmtPartTitle: {
+      fontSize: 11.5,
+      fontWeight: "700",
+      color: colors.text.primary,
+      marginTop: 1,
+    },
+    stmtPartMeta: {
+      fontSize: 10,
+      color: colors.text.secondary,
+    },
+    stmtPartNotes: {
+      fontSize: 10,
+      color: colors.text.muted,
+      fontStyle: "italic",
+    },
+    stmtAmtText: {
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    stmtBalText: {
+      fontSize: 11.5,
+      fontWeight: "800",
+    },
+    stmtBalTag: {
+      fontSize: 9,
+      fontWeight: "700",
+    },
+    exportStmtSummaryBox: {
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      padding: 12,
+      marginVertical: 8,
+      gap: 8,
+    },
+    exportStmtItemTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    exportStmtStatsRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      gap: 8,
+    },
+    exportStmtStatCell: {
+      flex: 1,
+    },
+    exportStmtStatLbl: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    exportStmtStatVal: {
+      fontSize: 12,
+      fontWeight: "800",
+      color: colors.text.primary,
+      marginTop: 1,
+    },
+    exportOptionBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      padding: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+    },
+    exportOptionIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    exportOptionTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    exportOptionSub: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 1,
+    },
+  });
 };
-;

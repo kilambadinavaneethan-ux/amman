@@ -657,7 +657,7 @@ export const customerShareService = {
 
       let particulars = '';
       if (isOpening) {
-        particulars = `<span style="color: ${t.highlightColor}; font-weight: 800;">முந்தைய பாக்கி (Old Balance)</span>`;
+        particulars = `<span style="color: ${t.highlightColor}; font-weight: 800;">${item.description || 'முந்தைய பாக்கி (Old Balance)'}</span>`;
       } else if (isPayment) {
         particulars = `<span style="color: #047857; font-weight: 800;">💳 ${item.description || 'ரொக்கம் வரவு'}</span>${item.notes ? ` <span style="font-size: 11px; color: ${t.subTextColor}; font-style: italic;">(notes: ${item.notes})</span>` : ''}`;
       } else {
@@ -682,7 +682,7 @@ export const customerShareService = {
 
       return `
         <tr style="border-bottom: 1px solid ${t.gridLineColor}; font-size: 12px; ${index % 2 === 1 ? `background-color: ${t.headerBg}30;` : ''}">
-          <td style="padding: 7px 4px; text-align: center; border-right: 1px solid ${t.gridLineColor}; font-weight: 700;">${index + 1}</td>
+          <td style="padding: 7px 4px; text-align: center; border-right: 1px solid ${t.gridLineColor}; font-weight: 700;">${isOpening ? '-' : (ledger.slice(0, index).filter(x => x.type !== 'opening').length + 1)}</td>
           <td style="padding: 7px 4px; text-align: center; border-right: 1px solid ${t.gridLineColor}; white-space: nowrap; font-size: 11px;">${isOpening ? '' : dmy}</td>
           <td style="padding: 7px 8px; border-right: 1px solid ${t.gridLineColor};">${particulars}</td>
           <td style="padding: 7px 6px; text-align: right; border-right: 1px solid ${t.gridLineColor}; color: ${debitVal ? '#64748B' : t.subTextColor}; font-weight: ${debitVal ? '700' : '400'}; white-space: nowrap;">${debitVal ? formatCurrency(debitVal) : '-'}</td>

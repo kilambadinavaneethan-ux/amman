@@ -941,7 +941,7 @@ export default function ExpensePaymentManagement() {
         transparent
         onRequestClose={handleCloseRecordModal}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContainer}>
             <View style={styles.modalHeader}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -955,7 +955,7 @@ export default function ExpensePaymentManagement() {
               </Pressable>
             </View>
 
-            <ScrollView style={{ maxHeight: Math.round(hp(60)) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {/* Option A: Select an Expense with Pending Balance */}
               {pendingExpenses.length > 0 && (
                 <View style={{ marginBottom: 16 }}>
@@ -1115,7 +1115,7 @@ export default function ExpensePaymentManagement() {
         transparent
         onRequestClose={() => setIsDetailModalOpen(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContainer, { maxWidth: 440 }]}>
             {selectedPayment && (
               <>
@@ -1213,7 +1213,7 @@ export default function ExpensePaymentManagement() {
         transparent
         onRequestClose={() => setIsFilterModalOpen(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContainer}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Filter Outgoing Payments</Text>
@@ -1222,7 +1222,7 @@ export default function ExpensePaymentManagement() {
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: Math.round(hp(56)) }} keyboardShouldPersistTaps="handled">
+            <ScrollView showsVerticalScrollIndicator={false} style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
               {/* Payment Method */}
               <View style={{ marginBottom: 14 }}>
                 <Text style={styles.fieldLabel}>Payment Method</Text>

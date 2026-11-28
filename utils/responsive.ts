@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Platform, useWindowDimensions, type TextStyle, type ViewStyle } from "react-native";
+import { useWindowDimensions, type TextStyle, type ViewStyle } from "react-native";
 import { useSafeAreaInsets, type EdgeInsets } from "react-native-safe-area-context";
 
 /**
@@ -187,7 +187,7 @@ export function useResponsive(): ResponsiveState {
 
   return useMemo(() => {
     const metrics = getResponsiveMetrics(width, height);
-    const kavBehavior: "padding" | "height" = Platform.OS === "ios" ? "padding" : "height";
+    const kavBehavior: "padding" | "height" = "padding";
 
     const modalCardStyle: ViewStyle = {
       width: "92%",

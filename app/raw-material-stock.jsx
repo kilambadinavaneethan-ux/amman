@@ -30,6 +30,7 @@ import BackButton from "./components/BackButton";
 import EasyCalendarModal from "./components/EasyCalendarModal";
 import { useScrollRestoration } from "./context/ScrollContext";
 import { useResponsive } from "../utils/responsive";
+import LowStockConsumptionWarning from "../src/components/LowStockConsumptionWarning";
 
 const DEFAULT_INTERVAL = {
   formatted: "N/A",
@@ -294,6 +295,7 @@ function RawMaterialStockManager() {
 
   // Helper to dynamically calculate total cost for Stock In
   const calculatedTotal = parseFloat(qty) * (parseFloat(costPrice) || 0);
+  const isNotesRequired = logType === "in" && Boolean(activeMaterial?.isNotesCompulsory);
 
   const handleSaveTransaction = async () => {
     setErrorMsg("");
@@ -340,6 +342,11 @@ function RawMaterialStockManager() {
         setSaving(false);
       }
     } else if (logType === "in") {
+      if (isNotesRequired && !notes.trim()) {
+        setErrorMsg("Notes / Reference is required for this material.");
+        return;
+      }
+
       const unitCost = parseFloat(costPrice) || 0;
       if (unitCost < 0) {
         setErrorMsg("Cost price cannot be negative.");
@@ -480,7 +487,7 @@ function RawMaterialStockManager() {
         onRequestClose={handleCloseModal}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          behavior="padding"
           style={styles.modalOverlay}
         >
           <Pressable style={styles.modalDismiss} onPress={handleCloseModal} />
@@ -581,23 +588,39 @@ function RawMaterialStockManager() {
                 </View>
 
                 {logType === "out" ? (
-                  <View style={styles.formGroup}>
-                    <Text style={styles.inputLabel}>
-                      Quantity to Remove ({activeMaterial.rateType || "unit"})
-                    </Text>
-                    <TextInput
-                      style={styles.input}
-                      keyboardType="numeric"
-                      placeholder={`Available: ${Number(
+                  <>
+                    <View style={styles.formGroup}>
+                      <Text style={styles.inputLabel}>
+                        Quantity to Remove ({activeMaterial.rateType || "unit"})
+                      </Text>
+                      <TextInput
+                        style={styles.input}
+                        keyboardType="numeric"
+                        placeholder={`Available: ${Number(
+                          activeMaterial.openingStock !== undefined
+                            ? activeMaterial.openingStock
+                            : activeMaterial.stock || 0
+                        )}`}
+                        value={qty}
+                        onChangeText={setQty}
+                        editable={!saving}
+                      />
+                    </View>
+                    <LowStockConsumptionWarning
+                      currentStock={Number(
                         activeMaterial.openingStock !== undefined
                           ? activeMaterial.openingStock
                           : activeMaterial.stock || 0
-                      )}`}
-                      value={qty}
-                      onChangeText={setQty}
-                      editable={!saving}
+                      )}
+                      reorderThreshold={Number(
+                        activeMaterial.reorderLevel !== undefined
+                          ? activeMaterial.reorderLevel
+                          : 5
+                      )}
+                      qtyInput={qty}
+                      unit={activeMaterial.rateType || "unit"}
                     />
-                  </View>
+                  </>
                 ) : (
                   <>
                     <View style={styles.formGroup}>
@@ -763,10 +786,39 @@ function RawMaterialStockManager() {
                 )}
 
                 <View style={styles.formGroup}>
-                  <Text style={styles.inputLabel}>Notes / Reference</Text>
+                  <View style={styles.notesLabelRow}>
+                    <Text style={[styles.inputLabel, { marginBottom: 0 }]}>
+                      {isNotesRequired ? "Notes / Reference *" : "Notes / Reference"}
+                    </Text>
+                    {logType === "in" && (
+                      <View
+                        style={[
+                          styles.notesStatusBadge,
+                          isNotesRequired && styles.notesImportantBadge,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.notesStatusBadgeText,
+                            isNotesRequired && styles.notesImportantBadgeText,
+                          ]}
+                        >
+                          {isNotesRequired ? "Important • Required" : "Optional"}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                   <TextInput
-                    style={[styles.input, styles.textArea]}
-                    placeholder="Reference logs, purchase bill numbers, etc."
+                    style={[
+                      styles.input,
+                      styles.textArea,
+                      isNotesRequired && !notes.trim() && styles.inputRequiredHighlight,
+                    ]}
+                    placeholder={
+                      isNotesRequired
+                        ? "Important: Enter bill number, supplier note, or reference (required)"
+                        : "Reference logs, purchase bill numbers, etc."
+                    }
                     placeholderTextColor={colors.text.muted}
                     multiline
                     numberOfLines={3}
@@ -1115,6 +1167,36 @@ const getStyles = (theme) => {
     fontWeight: "600",
     color: colors.text.secondary,
     marginBottom: 6,
+  },
+  notesLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 6,
+  },
+  notesStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: colors.bg.primary,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+  },
+  notesImportantBadge: {
+    backgroundColor: `${colors.accent.primary}15`,
+    borderColor: colors.accent.primary,
+  },
+  notesStatusBadgeText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: colors.text.muted,
+  },
+  notesImportantBadgeText: {
+    color: colors.accent.primary,
+  },
+  inputRequiredHighlight: {
+    borderColor: colors.accent.primary,
   },
   input: {
     borderWidth: 1,

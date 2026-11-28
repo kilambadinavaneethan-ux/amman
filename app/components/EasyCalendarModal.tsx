@@ -7,7 +7,6 @@ import {
   Modal,
   ScrollView,
   KeyboardAvoidingView,
-  Platform,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -234,7 +233,7 @@ export default function EasyCalendarModal({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior="padding"
         style={{ flex: 1 }}
       >
         <Pressable style={styles.backdrop} onPress={onClose}>

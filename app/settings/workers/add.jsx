@@ -139,6 +139,15 @@ function AddWorker() {
         notes: notes.trim(),
         status,
         joinDate: new Date(),
+        rateHistory: [
+          {
+            rate: billingSystem === "Piece-Rate" ? pieceRateNum : wageNum,
+            billingSystem,
+            effectiveFrom: new Date().toISOString(),
+            notes: "Initial registration rate",
+            createdAt: new Date(),
+          },
+        ],
         hasShifting,
         loadingCost: hasShifting ? loadingCostNum : 0,
         unloadingCost: hasShifting ? unloadingCostNum : 0,

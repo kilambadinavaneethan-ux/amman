@@ -1,7 +1,18 @@
 import { db } from "../../config/firebase";
 import { collection, getCountFromServer } from "firebase/firestore";
+import { BACKUP_COLLECTIONS, CollectionCategory } from "../backupService";
+
+export interface CollectionStatItem {
+  key: string;
+  name: string;
+  label: string;
+  category: CollectionCategory;
+  count: number;
+  icon: string;
+}
 
 export interface DatabaseStats {
+  // Legacy individual count fields for backwards compatibility
   customers: number;
   orders: number;
   items: number;
@@ -16,108 +27,78 @@ export interface DatabaseStats {
   contractWorkers: number;
   profitTransactions: number;
   visitingCards: number;
+
+  // Modernized comprehensive telemetry fields
+  allCollectionCounts: Record<string, number>;
+  collectionsList: CollectionStatItem[];
   totalDocuments: number;
   collectionsCount: number;
-  categoryBreakdown: {
-    coreBusiness: number;
-    workforce: number;
-    expenses: number;
-    delivery: number;
-    operations: number;
-    automations: number;
-    mediaSystem: number;
-  };
+  activeCollectionsCount: number;
+  emptyCollectionsCount: number;
+  largestCollections: CollectionStatItem[];
+  categoryBreakdown: Record<string, number>;
 }
 
-const ALL_COLLECTIONS = [
-  { key: "customers", name: "customers", category: "coreBusiness" },
-  { key: "orders", name: "orders", category: "coreBusiness" },
-  { key: "items", name: "items", category: "coreBusiness" },
-  { key: "payments", name: "payments", category: "coreBusiness" },
-  { key: "profitTransactions", name: "profitTransactions", category: "coreBusiness" },
-  { key: "profitSummary", name: "profitSummary", category: "coreBusiness" },
-  { key: "users", name: "users", category: "coreBusiness" },
-
-  { key: "workers", name: "workers", category: "workforce" },
-  { key: "workerAttendance", name: "workerAttendance", category: "workforce" },
-  { key: "workerPayments", name: "workerPayments", category: "workforce" },
-  { key: "workerBonuses", name: "workerBonuses", category: "workforce" },
-  { key: "contractWorkers", name: "contractWorkers", category: "workforce" },
-  { key: "contractPayments", name: "contractPayments", category: "workforce" },
-
-  { key: "expenses", name: "expenses", category: "expenses" },
-  { key: "expensePayments", name: "expense_payments", category: "expenses" },
-  { key: "expenseBudgets", name: "expense_budgets", category: "expenses" },
-  { key: "recurringExpenses", name: "recurring_expenses", category: "expenses" },
-
-  { key: "deliveryPartners", name: "deliveryPartners", category: "delivery" },
-  { key: "deliveryTrips", name: "deliveryTrips", category: "delivery" },
-  { key: "deliveryPayments", name: "deliveryPayments", category: "delivery" },
-  { key: "deliveryPartnerBonuses", name: "deliveryPartnerBonuses", category: "delivery" },
-  { key: "moneyCollectors", name: "moneyCollectors", category: "delivery" },
-
-  { key: "rawMaterialSuppliers", name: "raw_material_suppliers", category: "operations" },
-  { key: "rawMaterialLogs", name: "raw_material_logs", category: "operations" },
-  { key: "crusherContacts", name: "crusherContacts", category: "operations" },
-  { key: "itemStockLogs", name: "item_stock_logs", category: "operations" },
-
-  { key: "automations", name: "automations", category: "automations" },
-  { key: "automationAttendanceLogs", name: "automation_attendance_logs", category: "automations" },
-  { key: "alarms", name: "alarms", category: "automations" },
-
-  { key: "visitingCards", name: "visiting_cards", category: "mediaSystem" },
-  { key: "supportTickets", name: "supportTickets", category: "mediaSystem" },
-  { key: "notifications", name: "notifications", category: "mediaSystem" },
-];
-
 export async function fetchDatabaseStats(): Promise<DatabaseStats> {
-  const counts: Record<string, number> = {
-    customers: 0,
-    orders: 0,
-    items: 0,
-    payments: 0,
-    expenses: 0,
-    workers: 0,
-    deliveryPartners: 0,
-    rawMaterialSuppliers: 0,
-    rawMaterialLogs: 0,
-    deliveryTrips: 0,
-    deliveryPayments: 0,
-    contractWorkers: 0,
-    profitTransactions: 0,
-    visitingCards: 0,
-  };
+  const counts: Record<string, number> = {};
+  const collectionsList: CollectionStatItem[] = [];
 
-  const categoryBreakdown = {
-    coreBusiness: 0,
-    workforce: 0,
-    expenses: 0,
-    delivery: 0,
-    operations: 0,
-    automations: 0,
-    mediaSystem: 0,
+  const categoryBreakdown: Record<string, number> = {
+    "Core Business": 0,
+    "Expenses & Ledger": 0,
+    "Workforce & Payroll": 0,
+    "Delivery & Logistics": 0,
+    "Operations & Stock": 0,
+    "Automations & Reminders": 0,
+    "Media & System": 0,
   };
 
   let totalDocs = 0;
 
   await Promise.all(
-    ALL_COLLECTIONS.map(async (col) => {
+    BACKUP_COLLECTIONS.map(async (col) => {
+      let count = 0;
       try {
-        const colRef = collection(db, col.name);
+        const colRef = collection(db, col.collectionName);
         const snapshot = await getCountFromServer(colRef);
-        const c = snapshot.data().count;
-        counts[col.key] = c;
-        totalDocs += c;
-        if (col.category in categoryBreakdown) {
-          (categoryBreakdown as any)[col.category] += c;
-        }
-      } catch (e) {
-        counts[col.key] = 0;
+        count = snapshot.data().count;
+      } catch (_e) {
+        count = 0;
       }
+
+      counts[col.key] = count;
+      totalDocs += count;
+
+      if (col.category in categoryBreakdown) {
+        categoryBreakdown[col.category] += count;
+      }
+
+      collectionsList.push({
+        key: col.key,
+        name: col.collectionName,
+        label: col.label,
+        category: col.category,
+        count,
+        icon: col.icon,
+      });
     })
   );
 
+  // Sort collections alphabetically by label for display
+  collectionsList.sort((a, b) => a.label.localeCompare(b.label));
+
+  // Determine active and empty tables
+  const activeCollectionsCount = collectionsList.filter((c) => c.count > 0).length;
+  const emptyCollectionsCount = collectionsList.filter((c) => c.count === 0).length;
+
+  // Determine top 5 largest collections
+  const largestCollections = [...collectionsList]
+    .sort((a, b) => b.count - a.count)
+    .filter((c) => c.count > 0)
+    .slice(0, 5);
+
   return {
+    // Backwards-compatible legacy fields
     customers: counts.customers || 0,
     orders: counts.orders || 0,
     items: counts.items || 0,
@@ -132,8 +113,15 @@ export async function fetchDatabaseStats(): Promise<DatabaseStats> {
     contractWorkers: counts.contractWorkers || 0,
     profitTransactions: counts.profitTransactions || 0,
     visitingCards: counts.visitingCards || 0,
+
+    // Comprehensive telemetry fields
+    allCollectionCounts: counts,
+    collectionsList,
     totalDocuments: totalDocs,
-    collectionsCount: ALL_COLLECTIONS.length,
+    collectionsCount: BACKUP_COLLECTIONS.length,
+    activeCollectionsCount,
+    emptyCollectionsCount,
+    largestCollections,
     categoryBreakdown,
   };
 }

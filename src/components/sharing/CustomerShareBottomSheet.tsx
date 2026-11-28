@@ -10,7 +10,6 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
-  Platform,
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,6 +24,7 @@ import { shareSettingsService } from '../../services/sharing/shareSettingsServic
 import { invoiceTemplateService } from '../../services/sharing/invoiceTemplateService';
 import { ShareSettingsModal } from './ShareSettingsModal';
 import { normalizeDateValue } from '../../config/firebase';
+import { roundCurrency } from '../../../utils/currency';
 
 interface CustomerShareBottomSheetProps {
   visible: boolean;
@@ -140,10 +140,48 @@ export function CustomerShareBottomSheet({
   };
 
   const processedData: CustomerShareData = useMemo(() => {
-    let filteredLedger = customerData.ledger || [];
+    const rawLedger = customerData?.ledger || [];
+    const existingOpening = rawLedger.find((e: any) => e.type === 'opening');
+    const allNonOpening = rawLedger
+      .filter((e: any) => e.type !== 'opening')
+      .map((item: any, index: number) => ({ ...item, _origIdx: index }));
+
+    // Always sort all non-opening transactions chronologically (oldest first)
+    allNonOpening.sort((a: any, b: any) => {
+      const da = normalizeDateValue(a.date);
+      const db = normalizeDateValue(b.date);
+      const diff = da.getTime() - db.getTime();
+      if (diff !== 0) return diff;
+
+      // On same date: orders/purchases before payments
+      if (a.type === 'order' && b.type === 'payment') return -1;
+      if (a.type === 'payment' && b.type === 'order') return 1;
+      return a._origIdx - b._origIdx;
+    });
+
+    // Determine initial opening balance before any non-opening transactions
+    const initialOpeningBalance = (() => {
+      if (existingOpening) {
+        if (existingOpening.balance !== undefined && !isNaN(Number(existingOpening.balance))) {
+          return Number(existingOpening.balance);
+        }
+        if (existingOpening.amount !== undefined && existingOpening.amount !== 0) {
+          return Number(existingOpening.amount);
+        }
+        if (existingOpening.paymentReceived !== undefined && existingOpening.paymentReceived !== 0) {
+          return -Number(existingOpening.paymentReceived);
+        }
+      }
+      return Number(customerData?.summary?.oldBalanceDue || customerData?.customer?.openingBalance || 0);
+    })();
+
+    const isFiltered = dateFilter !== 'all' || orderCountFilter !== 'all';
+
+    // 1. Apply Date Filter
+    let dateFiltered = allNonOpening;
     if (dateFilter !== 'all') {
       const now = new Date();
-      filteredLedger = filteredLedger.filter((item) => {
+      dateFiltered = allNonOpening.filter((item) => {
         const d = normalizeDateValue(item.date);
         if (isNaN(d.getTime())) return true;
 
@@ -188,11 +226,12 @@ export function CustomerShareBottomSheet({
       });
     }
 
-    // Apply Order Count Filter
+    // 2. Apply Order Count Filter
+    let filteredTransactions = dateFiltered;
     if (orderCountFilter !== 'all') {
       const countLimit = orderCountFilter === 'custom' ? (customOrderCount || 5) : parseInt(orderCountFilter, 10);
       if (countLimit > 0) {
-        const orderEntries = filteredLedger.filter((item) => item.type === 'order');
+        const orderEntries = dateFiltered.filter((item) => item.type === 'order');
         const sortedOrderEntries = [...orderEntries].sort((a, b) => {
           const da = normalizeDateValue(a.date);
           const db = normalizeDateValue(b.date);
@@ -204,8 +243,7 @@ export function CustomerShareBottomSheet({
           ? Math.min(...topOrders.map((o) => normalizeDateValue(o.date).getTime()))
           : 0;
 
-        filteredLedger = filteredLedger.filter((item) => {
-          if (item.type === 'opening') return true;
+        filteredTransactions = dateFiltered.filter((item) => {
           if (item.type === 'order') return topOrderIds.has(item.id);
           if (item.type === 'payment') {
             const d = normalizeDateValue(item.date);
@@ -216,29 +254,61 @@ export function CustomerShareBottomSheet({
       }
     }
 
-    // Apply Sort Order to Ledger & Calculate True Running Balance
-    const opening = filteredLedger.find((e: any) => e.type === 'opening');
-    const nonOpening = filteredLedger
-      .filter((e: any) => e.type !== 'opening')
-      .map((item: any, index: number) => ({ ...item, _origIdx: index }));
+    // 3. Compute Accumulated Prior Balance (Old Balance) for filtered view
+    let effectiveOldBalance = initialOpeningBalance;
+    if (isFiltered) {
+      if (filteredTransactions.length === 0) {
+        effectiveOldBalance = roundCurrency(
+          customerData?.summary?.netBalanceDue ?? customerData?.customer?.totalBalance ?? 0
+        );
+      } else {
+        const firstIncludedIdx = allNonOpening.findIndex((t) => t.id === filteredTransactions[0].id);
+        if (firstIncludedIdx > 0) {
+          let prior = initialOpeningBalance;
+          for (let i = 0; i < firstIncludedIdx; i++) {
+            const item = allNonOpening[i];
+            const isOrder = item.type === 'order';
+            const isPayment = item.type === 'payment';
+            const debitVal = isOrder ? Number(item.amount || 0) : 0;
+            const rawPaid = Number(item.paid || 0);
+            const disc = isPayment ? Number(item.discountAmount || 0) : 0;
+            const creditVal = (rawPaid >= (item.paymentReceived || 0) + disc && disc > 0)
+              ? rawPaid
+              : (rawPaid + disc);
+            prior = roundCurrency(prior + (debitVal - creditVal));
+          }
+          effectiveOldBalance = prior;
+        } else {
+          effectiveOldBalance = initialOpeningBalance;
+        }
+      }
+    }
 
-    // Always sort nonOpening chronologically (oldest first) to establish the correct running balance sequence
-    nonOpening.sort((a: any, b: any) => {
-      const da = normalizeDateValue(a.date);
-      const db = normalizeDateValue(b.date);
-      const diff = da.getTime() - db.getTime();
-      if (diff !== 0) return diff;
+    // 4. Construct Opening / Old Balance ledger item if balance is non-zero
+    const shouldShowOpening = Math.abs(effectiveOldBalance) > 0.001;
+    const openingEntry = shouldShowOpening
+      ? {
+          id: 'opening-bal',
+          date: filteredTransactions.length > 0 ? filteredTransactions[0].date : (existingOpening?.date || new Date()),
+          orderDate: filteredTransactions.length > 0 ? filteredTransactions[0].date : (existingOpening?.date || new Date()),
+          deliveryDate: null,
+          type: 'opening' as const,
+          description: effectiveOldBalance < 0
+            ? 'முந்தைய முன்பணம் (Old Advance Balance)'
+            : 'முந்தைய பாக்கி (Old Balance Due)',
+          amount: effectiveOldBalance > 0 ? effectiveOldBalance : 0,
+          paid: effectiveOldBalance < 0 ? Math.abs(effectiveOldBalance) : 0,
+          paymentReceived: effectiveOldBalance < 0 ? Math.abs(effectiveOldBalance) : 0,
+          discountAmount: 0,
+          balance: effectiveOldBalance,
+        }
+      : null;
 
-      // On same date: orders/purchases before payments
-      if (a.type === 'order' && b.type === 'payment') return -1;
-      if (a.type === 'payment' && b.type === 'order') return 1;
-      return a._origIdx - b._origIdx;
-    });
+    const chronologicalLedger = openingEntry
+      ? [openingEntry, ...filteredTransactions]
+      : filteredTransactions;
 
-    // Chronological full ledger: opening is always the initial state
-    const chronologicalLedger = opening ? [opening, ...nonOpening] : nonOpening;
-
-    // Recalculate true running balance chronologically
+    // 5. Recalculate true running balance chronologically
     let running = 0;
     const ledgerWithRunning = chronologicalLedger.map((item: any) => {
       const isOrder = item.type === 'order';
@@ -251,7 +321,7 @@ export function CustomerShareBottomSheet({
       const creditVal = (rawPaid >= (item.paymentReceived || 0) + disc && disc > 0)
         ? rawPaid
         : (rawPaid + disc);
-      running += (debitVal - creditVal);
+      running = roundCurrency(running + (debitVal - creditVal));
       return {
         ...item,
         paid: isPayment ? creditVal : rawPaid,
@@ -261,16 +331,20 @@ export function CustomerShareBottomSheet({
 
     let sortedLedger: any[];
     if (sortOrder === 'desc') {
-      const openingItem = ledgerWithRunning.find((e: any) => e.type === 'opening');
-      const nonOpeningItems = ledgerWithRunning.filter((e: any) => e.type !== 'opening').reverse();
-      sortedLedger = openingItem ? [...nonOpeningItems, openingItem] : nonOpeningItems;
+      const opItem = ledgerWithRunning.find((e: any) => e.type === 'opening');
+      const nonOpItems = ledgerWithRunning.filter((e: any) => e.type !== 'opening').reverse();
+      sortedLedger = opItem ? [...nonOpItems, opItem] : nonOpItems;
     } else {
       sortedLedger = ledgerWithRunning;
     }
 
     const totalOrders = sortedLedger.filter((l) => l.type === 'order').length;
-    const totalSales = sortedLedger.filter((l) => l.type === 'order').reduce((sum, l) => sum + (l.amount || 0), 0);
-    const totalPaid = sortedLedger.reduce((sum, l) => sum + (l.paid || 0), 0);
+    const totalSales = roundCurrency(
+      sortedLedger.filter((l) => l.type === 'order').reduce((sum, l) => sum + Number(l.amount || 0), 0)
+    );
+    const totalPaid = roundCurrency(
+      sortedLedger.filter((l) => l.type !== 'opening').reduce((sum, l) => sum + Number(l.paid || 0), 0)
+    );
 
     const origName = customerData.customer?.name || '';
     const origClean = origName.replace(/^(Mr\.|Mrs\.|Ms\.|M\/s|Dr\.|திரு\.|திரு|திருமதி)\s+/i, '').replace(/\s+அவர்கள்$/i, '').trim();
@@ -295,9 +369,11 @@ export function CustomerShareBottomSheet({
       },
       summary: {
         ...customerData.summary,
-        totalOrdersCount: (dateFilter === 'all' && orderCountFilter === 'all') ? customerData.summary.totalOrdersCount : totalOrders,
-        totalSalesAmount: (dateFilter === 'all' && orderCountFilter === 'all') ? customerData.summary.totalSalesAmount : totalSales,
-        totalPaidAmount: (dateFilter === 'all' && orderCountFilter === 'all') ? customerData.summary.totalPaidAmount : totalPaid,
+        totalOrdersCount: isFiltered ? totalOrders : customerData.summary.totalOrdersCount,
+        totalSalesAmount: isFiltered ? totalSales : customerData.summary.totalSalesAmount,
+        totalPaidAmount: isFiltered ? totalPaid : customerData.summary.totalPaidAmount,
+        oldBalanceDue: effectiveOldBalance,
+        netBalanceDue: customerData.summary.netBalanceDue,
       },
       ledger: sortedLedger,
       options: {
@@ -396,7 +472,7 @@ export function CustomerShareBottomSheet({
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
         style={styles.modalOverlay}
       >
         {/* Dedicated off-screen fixed-width capture container (keeps exports consistent across all devices) */}
@@ -1171,7 +1247,7 @@ export function CustomerShareBottomSheet({
         onRequestClose={() => setAppaEditModalVisible(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior="padding"
           style={styles.modalOverlay}
         >
           <View style={[styles.editModalContainer, { backgroundColor: cardBg, borderColor, width: '92%', maxWidth: 480, maxHeight: '88%' }]}>

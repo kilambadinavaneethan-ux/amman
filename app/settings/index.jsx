@@ -75,7 +75,7 @@ function SettingsHome() {
         { label: "Received Payments", icon: "account-balance-wallet", route: "/received-payments" },
         { label: "Expense Payment Management", icon: "payments", route: "/settings/expense-payments" },
         { label: "Expenses Tracker", icon: "receipt-long", route: "/expense-balances" },
-        { label: "Expense History", icon: "history", route: "/expenses" },
+        { label: "Other Expense", icon: "history", route: "/expenses" },
         { label: "Raw Material Stock", icon: "layers", route: "/raw-material-stock" },
         { label: "GST Due Date Alerts", icon: "gavel", route: "/settings/gst-management" },
       ],
@@ -112,8 +112,8 @@ function SettingsHome() {
   }
 
   const userProfile = profile || {
-    fullName: "Business Owner",
-    businessName: "My Business",
+    fullName: "SEKAR D",
+    businessName: "AMMAN HOLLOW BRICKS",
     email: "no-email@example.com",
     mobile: "",
     phone: "",

@@ -1,21 +1,14 @@
-import React, { useContext, useState, useEffect, useMemo } from "react";
-import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator, Switch } from "react-native";
-import { useRouter, useLocalSearchParams } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import { ItemContext } from "../../context/ItemContext";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import BackButton from "../../components/BackButton";
-import { useTheme } from "../../context/ThemeContext";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import RawMaterialUnitSelector from "../../../src/components/RawMaterialUnitSelector";
+import CompulsoryNotesToggleCard from "../../../src/components/CompulsoryNotesToggleCard";
 import { createOrUpdateWastageProduct } from "../../../src/services/wastageService";
-
-const UNITS = [
-  { label: "Bag", value: "bag" },
-  { label: "Ton", value: "ton" },
-  { label: "CFT", value: "cft" },
-  { label: "Kg", value: "kg" },
-  { label: "Liter", value: "liter" },
-  { label: "Piece", value: "piece" },
-];
+import BackButton from "../../components/BackButton";
+import ProtectedRoute from "../../components/ProtectedRoute";
+import { ItemContext } from "../../context/ItemContext";
+import { useTheme } from "../../context/ThemeContext";
 
 function EditRawMaterialScreen() {
   const { theme } = useTheme();
@@ -33,6 +26,7 @@ function EditRawMaterialScreen() {
   const [reorderLevel, setReorderLevel] = useState("5");
   const [openingStock, setOpeningStock] = useState("");
   const [description, setDescription] = useState("");
+  const [isNotesCompulsory, setIsNotesCompulsory] = useState(false);
 
   // Wastage Tracking State
   const [isWastageEnabled, setIsWastageEnabled] = useState(false);
@@ -52,6 +46,7 @@ function EditRawMaterialScreen() {
       setReorderLevel(String(item.reorderLevel !== undefined ? item.reorderLevel : "5"));
       setOpeningStock(String(item.openingStock !== undefined ? item.openingStock : (item.stock || "0")));
       setDescription(item.description || "");
+      setIsNotesCompulsory(Boolean(item.isNotesCompulsory));
 
       setIsWastageEnabled(Boolean(item.trackWastage));
       setWastageName(item.wastageName || (item.itemName ? `${item.itemName} Wastage` : ""));
@@ -151,6 +146,7 @@ function EditRawMaterialScreen() {
         openingStock: openStockVal,
         reorderLevel: reorderVal,
         description: description.trim(),
+        isNotesCompulsory,
         trackWastage: isWastageEnabled,
         wastageName: finalWastageName,
         wastageSellingRate: finalWastageRate,
@@ -209,23 +205,11 @@ function EditRawMaterialScreen() {
 
         {/* Unit Selector */}
         <Text style={styles.label}>Unit of Measurement *</Text>
-        <View style={styles.unitsGrid}>
-          {UNITS.map((u) => {
-            const isSelected = selectedUnit === u.value;
-            return (
-              <Pressable
-                key={u.value}
-                style={[styles.unitPill, isSelected && styles.unitPillActive]}
-                onPress={() => setSelectedUnit(u.value)}
-                disabled={saving}
-              >
-                <Text style={[styles.unitPillText, isSelected && styles.unitPillTextActive]}>
-                  {u.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <RawMaterialUnitSelector
+          selectedUnit={selectedUnit}
+          onSelectUnit={setSelectedUnit}
+          disabled={saving}
+        />
 
         {/* Cost Price */}
         <Text style={styles.label}>Cost Price per Unit</Text>
@@ -280,6 +264,13 @@ function EditRawMaterialScreen() {
           numberOfLines={3}
           textAlignVertical="top"
           editable={!saving}
+        />
+
+        {/* Compulsory Notes Toggle Card */}
+        <CompulsoryNotesToggleCard
+          value={isNotesCompulsory}
+          onValueChange={setIsNotesCompulsory}
+          disabled={saving}
         />
 
         {/* Wastage Tracking Card */}
@@ -365,223 +356,197 @@ export default function EditRoute() {
 const getStyles = (theme) => {
   const { colors, spacing, radius, shadows } = theme;
   return StyleSheet.create({
-  container: {
-    padding: 16,
-    backgroundColor: colors.bg.card,
-    flexGrow: 1,
-  },
-  errorContainer: {
-    flex: 1,
-    backgroundColor: colors.bg.card,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 24,
-  },
-  errorTitle: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: colors.text.primary,
-    marginTop: 12,
-    marginBottom: 6,
-  },
-  errorDesc: {
-    fontSize: 14,
-    color: colors.text.muted,
-    textAlign: "center",
-    marginBottom: 20,
-  },
-  backLink: {
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    backgroundColor: colors.accent.primary,
-    borderRadius: 10,
-  },
-  backLinkText: {
-    color: colors.bg.card,
-    fontWeight: "700",
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 20,
-    gap: 12,
-  },
-  backButton: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  backText: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: colors.text.muted,
-    marginLeft: 6,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: colors.text.primary,
-  },
-  formCard: {
-    backgroundColor: colors.bg.card,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    borderRadius: 16,
-    padding: 20,
-    gap: 16,
-    shadowColor: colors.text.primary,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 10,
-    elevation: 2,
-    marginBottom: 30,
-  },
-  errorAlert: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#fef2f2",
-    borderWidth: 1,
-    borderColor: "#fca5a5",
-    borderRadius: 10,
-    padding: 12,
-    gap: 8,
-  },
-  errorAlertText: {
-    color: "#b91c1c",
-    fontSize: 13,
-    fontWeight: "600",
-    flex: 1,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.text.primary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  input: {
-    backgroundColor: colors.bg.card,
-    borderWidth: 1.5,
-    borderColor: colors.border.medium,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    height: 46,
-    fontSize: 15,
-    color: colors.text.primary,
-  },
-  inputWrapper: {
-    position: "relative",
-    justifyContent: "center",
-  },
-  inputPrefix: {
-    position: "absolute",
-    left: 14,
-    zIndex: 10,
-  },
-  inputPrefixText: {
-    color: colors.text.muted,
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  unitsGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  unitPill: {
-    borderWidth: 1.5,
-    borderColor: colors.border.subtle,
-    borderRadius: 20,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    backgroundColor: colors.bg.primary,
-  },
-  unitPillActive: {
-    borderColor: colors.accent.primary,
-    backgroundColor: "#6C5CE720",
-  },
-  unitPillText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: colors.text.muted,
-  },
-  unitPillTextActive: {
-    color: colors.accent.primary,
-    fontWeight: "700",
-  },
-  textArea: {
-    height: 100,
-    paddingVertical: 10,
-  },
-  saveBtn: {
-    backgroundColor: colors.accent.primary,
-    height: 48,
-    borderRadius: 12,
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 8,
-    marginTop: 10,
-  },
-  saveBtnDisabled: {
-    backgroundColor: "#93c5fd",
-  },
-  saveBtnText: {
-    color: colors.bg.card,
-    fontWeight: "700",
-    fontSize: 15,
-  },
-  buttonPressed: {
-    opacity: 0.85,
-  },
-  wastageCard: {
-    backgroundColor: colors.bg.primary,
-    borderWidth: 1.5,
-    borderColor: colors.border.subtle,
-    borderRadius: 14,
-    padding: 14,
-    gap: 12,
-  },
-  wastageHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  wastageIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.bg.card,
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  wastageIconWrapActive: {
-    backgroundColor: "#fffbeb",
-    borderColor: "#fde68a",
-  },
-  wastageTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  wastageDesc: {
-    fontSize: 11.5,
-    color: colors.text.muted,
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  wastageExpanded: {
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border.subtle,
-    gap: 8,
-  },
-  helperText: {
-    fontSize: 11,
-    color: colors.text.muted,
-    lineHeight: 15,
-  },
-})
+    container: {
+      padding: 16,
+      backgroundColor: colors.bg.card,
+      flexGrow: 1,
+    },
+    errorContainer: {
+      flex: 1,
+      backgroundColor: colors.bg.card,
+      justifyContent: "center",
+      alignItems: "center",
+      padding: 24,
+    },
+    errorTitle: {
+      fontSize: 20,
+      fontWeight: "700",
+      color: colors.text.primary,
+      marginTop: 12,
+      marginBottom: 6,
+    },
+    errorDesc: {
+      fontSize: 14,
+      color: colors.text.muted,
+      textAlign: "center",
+      marginBottom: 20,
+    },
+    backLink: {
+      paddingVertical: 10,
+      paddingHorizontal: 20,
+      backgroundColor: colors.accent.primary,
+      borderRadius: 10,
+    },
+    backLinkText: {
+      color: colors.bg.card,
+      fontWeight: "700",
+    },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      marginBottom: 20,
+      gap: 12,
+    },
+    backButton: {
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    backText: {
+      fontSize: 15,
+      fontWeight: "600",
+      color: colors.text.muted,
+      marginLeft: 6,
+    },
+    title: {
+      fontSize: 20,
+      fontWeight: "800",
+      color: colors.text.primary,
+    },
+    formCard: {
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 16,
+      padding: 20,
+      gap: 16,
+      shadowColor: colors.text.primary,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.04,
+      shadowRadius: 10,
+      elevation: 2,
+      marginBottom: 30,
+    },
+    errorAlert: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: "#fef2f2",
+      borderWidth: 1,
+      borderColor: "#fca5a5",
+      borderRadius: 10,
+      padding: 12,
+      gap: 8,
+    },
+    errorAlertText: {
+      color: "#b91c1c",
+      fontSize: 13,
+      fontWeight: "600",
+      flex: 1,
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.primary,
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+    },
+    input: {
+      backgroundColor: colors.bg.card,
+      borderWidth: 1.5,
+      borderColor: colors.border.medium,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      height: 46,
+      fontSize: 15,
+      color: colors.text.primary,
+    },
+    inputWrapper: {
+      position: "relative",
+      justifyContent: "center",
+    },
+    inputPrefix: {
+      position: "absolute",
+      left: 14,
+      zIndex: 10,
+    },
+    inputPrefixText: {
+      color: colors.text.muted,
+      fontSize: 15,
+      fontWeight: "600",
+    },
+    textArea: {
+      height: 100,
+      paddingVertical: 10,
+    },
+    saveBtn: {
+      backgroundColor: colors.accent.primary,
+      height: 48,
+      borderRadius: 12,
+      flexDirection: "row",
+      justifyContent: "center",
+      alignItems: "center",
+      gap: 8,
+      marginTop: 10,
+    },
+    saveBtnDisabled: {
+      backgroundColor: "#93c5fd",
+    },
+    saveBtnText: {
+      color: colors.bg.card,
+      fontWeight: "700",
+      fontSize: 15,
+    },
+    buttonPressed: {
+      opacity: 0.85,
+    },
+    wastageCard: {
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1.5,
+      borderColor: colors.border.subtle,
+      borderRadius: 14,
+      padding: 14,
+      gap: 12,
+    },
+    wastageHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+    },
+    wastageIconWrap: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.bg.card,
+      justifyContent: "center",
+      alignItems: "center",
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    wastageIconWrapActive: {
+      backgroundColor: "#fffbeb",
+      borderColor: "#fde68a",
+    },
+    wastageTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    wastageDesc: {
+      fontSize: 11.5,
+      color: colors.text.muted,
+      marginTop: 2,
+      lineHeight: 16,
+    },
+    wastageExpanded: {
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: colors.border.subtle,
+      gap: 8,
+    },
+    helperText: {
+      fontSize: 11,
+      color: colors.text.muted,
+      lineHeight: 15,
+    },
+  })
 };
 ;

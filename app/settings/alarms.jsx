@@ -567,7 +567,7 @@ function AlarmManagerScreen() {
         transparent={true}
         onRequestClose={() => setModalVisible(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, theme.spacing.lg) }]}>
             {/* Modal Header */}
             <View style={styles.modalHeader}>

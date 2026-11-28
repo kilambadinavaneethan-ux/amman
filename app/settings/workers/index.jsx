@@ -698,7 +698,7 @@ function UnifiedWorkerManagement() {
         transparent={true}
         onRequestClose={handleClosePaymentModal}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable
             style={styles.modalFlexSpacer}
             onPress={handleClosePaymentModal}

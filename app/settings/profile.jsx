@@ -28,7 +28,7 @@ function ProfileSettings() {
   const { insets, kavBehavior, scrollBottomPadding } = useResponsive();
   const styles = useMemo(() => getStyles(theme), [theme]);
   const router = useRouter();
-  const { profile, loading, updateProfile, uploadProfileImage } = useContext(UserContext);
+  const { profile, loading, updateProfile, resetProfileDetails, uploadProfileImage } = useContext(UserContext);
 
   // Form State
   const [fullName, setFullName] = useState(profile?.fullName || "");
@@ -44,6 +44,8 @@ function ProfileSettings() {
 
   const [newImageUri, setNewImageUri] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [showResetConfirmModal, setShowResetConfirmModal] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [showImagePickerModal, setShowImagePickerModal] = useState(false);
@@ -200,6 +202,36 @@ function ProfileSettings() {
       setError(err?.message || "An unexpected error occurred while saving profile.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResetProfile = async () => {
+    setShowResetConfirmModal(false);
+    setResetting(true);
+    setError("");
+    try {
+      const ok = await resetProfileDetails();
+      if (ok) {
+        setFullName("SEKAR D");
+        setDesignation("Business Owner");
+        setBusinessName("AMMAN HOLLOW BRICKS");
+        setTagline("");
+        setEmail(profile?.email || "");
+        setMobile("");
+        setWhatsapp("");
+        setAddress("");
+        setGstin("");
+        setPhotoURL("");
+        setNewImageUri(null);
+        setSuccess(true);
+        setTimeout(() => setSuccess(false), 3500);
+      } else {
+        setError("Failed to reset profile details in Firebase.");
+      }
+    } catch (err) {
+      setError(err?.message || "Failed to reset profile details.");
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -455,11 +487,11 @@ function ProfileSettings() {
         <Pressable
           style={({ pressed }) => [
             styles.saveButton,
-            saving && styles.saveButtonDisabled,
-            pressed && !saving && styles.pressed,
+            (saving || resetting) && styles.saveButtonDisabled,
+            pressed && !saving && !resetting && styles.pressed,
           ]}
           onPress={handleSave}
-          disabled={saving}
+          disabled={saving || resetting}
         >
           {saving ? (
             <ActivityIndicator size="small" color="#FFFFFF" />
@@ -467,6 +499,26 @@ function ProfileSettings() {
             <>
               <MaterialIcons name="save" size={20} color="#FFFFFF" />
               <Text style={styles.saveButtonText}>Save Profile Updates</Text>
+            </>
+          )}
+        </Pressable>
+
+        {/* Reset Profile Details Button */}
+        <Pressable
+          style={({ pressed }) => [
+            styles.resetButton,
+            (saving || resetting) && styles.resetButtonDisabled,
+            pressed && !saving && !resetting && styles.pressed,
+          ]}
+          onPress={() => setShowResetConfirmModal(true)}
+          disabled={saving || resetting}
+        >
+          {resetting ? (
+            <ActivityIndicator size="small" color={colors.accent.danger} />
+          ) : (
+            <>
+              <MaterialIcons name="restore" size={18} color={colors.accent.danger} />
+              <Text style={styles.resetButtonText}>Reset Profile Details in Firebase</Text>
             </>
           )}
         </Pressable>
@@ -512,6 +564,58 @@ function ProfileSettings() {
             >
               <Text style={styles.modalCancelText}>Cancel</Text>
             </Pressable>
+            </View>
+          </Pressable>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Reset Profile Details Confirmation Modal */}
+      <Modal
+        visible={showResetConfirmModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowResetConfirmModal(false)}
+      >
+        <KeyboardAvoidingView behavior={kavBehavior} style={{ flex: 1 }}>
+          <Pressable style={styles.modalOverlay} onPress={() => setShowResetConfirmModal(false)}>
+            <View style={styles.modalCard}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                <MaterialIcons name="warning" size={24} color={colors.accent.danger} />
+                <Text style={[styles.modalTitle, { color: colors.accent.danger, marginBottom: 0 }]}>
+                  Reset Profile in Firebase
+                </Text>
+              </View>
+              <Text style={styles.modalSub}>
+                Are you sure you want to reset your business profile details in Firebase Firestore?
+              </Text>
+              <View style={{ backgroundColor: colors.bg.primary, padding: 12, borderRadius: 8, marginBottom: 16 }}>
+                <Text style={{ fontSize: 13, color: colors.text.secondary, marginBottom: 4 }}>
+                  • Owner Name: <Text style={{ fontWeight: "700", color: colors.text.primary }}>SEKAR D</Text>
+                </Text>
+                <Text style={{ fontSize: 13, color: colors.text.secondary, marginBottom: 4 }}>
+                  • Business Name: <Text style={{ fontWeight: "700", color: colors.text.primary }}>AMMAN HOLLOW BRICKS</Text>
+                </Text>
+                <Text style={{ fontSize: 13, color: colors.text.secondary, marginBottom: 4 }}>
+                  • Contacts & GSTIN: <Text style={{ fontWeight: "700", color: colors.text.primary }}>Reset to Blank</Text>
+                </Text>
+                <Text style={{ fontSize: 13, color: colors.text.secondary }}>
+                  • Profile Avatar / Logo: <Text style={{ fontWeight: "700", color: colors.text.primary }}>Removed</Text>
+                </Text>
+              </View>
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <Pressable
+                  style={[styles.modalCancelBtn, { flex: 1, paddingVertical: 12 }]}
+                  onPress={() => setShowResetConfirmModal(false)}
+                >
+                  <Text style={[styles.modalCancelText, { textAlign: "center" }]}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.modalOptionDanger, { flex: 1, justifyContent: "center", alignItems: "center", borderRadius: 8, paddingVertical: 12, marginBottom: 0 }]}
+                  onPress={handleResetProfile}
+                >
+                  <Text style={styles.modalOptionDangerText}>Confirm Reset</Text>
+                </Pressable>
+              </View>
             </View>
           </Pressable>
         </KeyboardAvoidingView>
@@ -795,6 +899,26 @@ const getStyles = (theme) => {
       color: "#FFFFFF",
       fontWeight: "700",
       fontSize: 15,
+    },
+    resetButton: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "transparent",
+      borderRadius: radius.lg,
+      borderWidth: 1.5,
+      borderColor: colors.accent.danger,
+      paddingVertical: 13,
+      gap: 8,
+      marginTop: 12,
+    },
+    resetButtonDisabled: {
+      opacity: 0.5,
+    },
+    resetButtonText: {
+      color: colors.accent.danger,
+      fontWeight: "700",
+      fontSize: 14,
     },
     // Modal
     modalOverlay: {

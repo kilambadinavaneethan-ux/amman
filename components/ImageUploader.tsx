@@ -8,7 +8,6 @@ import {
   Modal,
   Alert,
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleProp,
   ViewStyle,
@@ -194,7 +193,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
         onRequestClose={() => setPickerModalVisible(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          behavior="padding"
           style={{ flex: 1 }}
         >
           <Pressable style={styles.modalBackdrop} onPress={() => setPickerModalVisible(false)}>

@@ -33,6 +33,7 @@ import { useResponsive } from "../../utils/responsive";
 import { TransactionShareBottomSheet } from "../../src/components/sharing/TransactionShareBottomSheet";
 import { adaptToTransactionData } from "../../src/utils/transactionAdapter";
 import { TransactionData } from "../../src/types/sharing";
+import { getMarkingConfig, normalizeMarkings, useCustomMarkings } from "../../src/utils/markingUtils";
 
 export default function CreateInvoice() {
   const { theme } = useTheme();
@@ -62,8 +63,9 @@ export default function CreateInvoice() {
 
 
 
-  const { addOrder } = useContext(OrderContext) as any;
-  const { customers } = useContext(CustomerContext) as any;
+  const { addOrder, addUnavailableOrder } = useContext(OrderContext) as any;
+  const { customers, updateCustomerDetails } = useContext(CustomerContext) as any;
+  const { allPresets: allMarkingPresets, addCustomMarking, removeCustomMarking } = useCustomMarkings(customers);
   const { items } = useContext(ItemContext) as any;
   const { partners } = useContext(DeliveryPartnerContext) as any;
   const { collectors } = useContext(CollectorContext) as any;
@@ -90,6 +92,18 @@ export default function CreateInvoice() {
   const [collectorId, setCollectorId] = useState("");
   const [customerSearch, setCustomerSearch] = useState("");
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
+
+  // Mark Profile Category modal states
+  const [isMarkingModalOpen, setIsMarkingModalOpen] = useState(false);
+  const [selectedMarkings, setSelectedMarkings] = useState<string[]>([]);
+  const [customMarkingInput, setCustomMarkingInput] = useState("");
+  const [isSavingMarkings, setIsSavingMarkings] = useState(false);
+
+  // Unavailable to Deliver Order states
+  const [isUnavailableToDeliver, setIsUnavailableToDeliver] = useState(false);
+  const [unavailableReason, setUnavailableReason] = useState("");
+  const [isUnavailableReasonModalOpen, setIsUnavailableReasonModalOpen] = useState(false);
+  const [unavailableReasonDraft, setUnavailableReasonDraft] = useState("");
 
   // Selected shifting worker states
   const [loadingWorkerId, setLoadingWorkerId] = useState("");
@@ -249,6 +263,8 @@ export default function CreateInvoice() {
         subText: `Worker • ${phone || w.role || "Staff"}${pending !== 0 ? ` • Due: ₹${pending}` : ""}`,
         totalPending: pending,
         balance: pending,
+        profileMarkings: w.profileMarkings,
+        markingProfile: w.markingProfile,
       });
     });
 
@@ -268,6 +284,8 @@ export default function CreateInvoice() {
         subText: `Supplier • ${phone || s.materialType || "Raw Material"}${bal !== 0 ? ` • Due: ₹${bal}` : ""}`,
         totalPending: bal,
         balance: bal,
+        profileMarkings: s.profileMarkings,
+        markingProfile: s.markingProfile,
       });
     });
 
@@ -287,6 +305,8 @@ export default function CreateInvoice() {
         subText: `Delivery Partner • ${phone || p.vehicleType || "Partner"}${pending !== 0 ? ` • Due: ₹${pending}` : ""}`,
         totalPending: pending,
         balance: pending,
+        profileMarkings: p.profileMarkings,
+        markingProfile: p.markingProfile,
       });
     });
 
@@ -315,6 +335,92 @@ export default function CreateInvoice() {
     (c.displayName || c.name || "").toLowerCase().includes(customerSearch.toLowerCase()) ||
     (c.phone || "").toLowerCase().includes(customerSearch.toLowerCase())
   );
+
+  const selectedCustomerEntity = useMemo(
+    () => allUnifiedCustomers.find((c: any) => c.id === selectedCustomerId),
+    [allUnifiedCustomers, selectedCustomerId]
+  );
+
+  const selectedCustomerMarkings = useMemo(
+    () => (selectedCustomerEntity ? normalizeMarkings(selectedCustomerEntity) : []),
+    [selectedCustomerEntity]
+  );
+
+  const handleOpenMarkingModal = () => {
+    if (!selectedCustomerId || !selectedCustomerEntity) {
+      Alert.alert("Select a Customer", "Please select a customer from the search bar first.");
+      return;
+    }
+    setSelectedMarkings(normalizeMarkings(selectedCustomerEntity));
+    setCustomMarkingInput("");
+    setIsMarkingModalOpen(true);
+  };
+
+  const handleToggleMarking = (tag: string) => {
+    setSelectedMarkings((prev) => {
+      const exists = prev.some((t) => t.toLowerCase() === tag.toLowerCase());
+      if (exists) {
+        return prev.filter((t) => t.toLowerCase() !== tag.toLowerCase());
+      }
+      return [...prev, tag];
+    });
+  };
+
+  const handleAddCustomMarking = async () => {
+    const trimmed = customMarkingInput.trim();
+    if (!trimmed) return;
+    await addCustomMarking(trimmed);
+    setSelectedMarkings((prev) => {
+      const exists = prev.some((t) => t.toLowerCase() === trimmed.toLowerCase());
+      if (exists) return prev;
+      return [...prev, trimmed];
+    });
+    setCustomMarkingInput("");
+  };
+
+  const handleSaveMarkings = async () => {
+    if (!selectedCustomerId) return;
+    setIsSavingMarkings(true);
+    try {
+      const success = await updateCustomerDetails(selectedCustomerId, {
+        profileMarkings: selectedMarkings,
+        markingProfile: selectedMarkings[0] || "",
+      });
+      if (success) {
+        setIsMarkingModalOpen(false);
+      } else {
+        Alert.alert("Error", "Failed to update customer markings.");
+      }
+    } catch (err) {
+      console.error(err);
+      Alert.alert("Error", "Could not save markings.");
+    } finally {
+      setIsSavingMarkings(false);
+    }
+  };
+
+  const handleOpenUnavailableModal = () => {
+    setUnavailableReasonDraft(unavailableReason);
+    setIsUnavailableReasonModalOpen(true);
+  };
+
+  const handleConfirmUnavailableReason = () => {
+    const trimmed = unavailableReasonDraft.trim();
+    if (!trimmed) {
+      Alert.alert("Reason Required", "Please write a reason why this order is unavailable to deliver.");
+      return;
+    }
+    setUnavailableReason(trimmed);
+    setIsUnavailableToDeliver(true);
+    setIsUnavailableReasonModalOpen(false);
+  };
+
+  const handleClearUnavailableReason = () => {
+    setIsUnavailableToDeliver(false);
+    setUnavailableReason("");
+    setUnavailableReasonDraft("");
+    setIsUnavailableReasonModalOpen(false);
+  };
 
   // Sort items to show Finished Products first (itemType !== "raw_material"), sorted alphabetically within categories
   const sortedItems = [...(items || [])]
@@ -607,7 +713,7 @@ export default function CreateInvoice() {
 
       if (selectedItem && qtyNum > 0 && rateNum >= 0) {
         const availableStock = selectedItem.openingStock !== undefined ? selectedItem.openingStock : (selectedItem.stock || 0);
-        if (qtyNum <= Number(availableStock)) {
+        if (isUnavailableToDeliver || qtyNum <= Number(availableStock)) {
           finalItems.push({
             itemId: selectedItemId,
             itemName: selectedItemName,
@@ -624,7 +730,13 @@ export default function CreateInvoice() {
     }
 
     // 1. Validation
-    if (finalItems.length === 0) {
+    if (isUnavailableToDeliver && !unavailableReason.trim()) {
+      Alert.alert("Reason Required", "Please enter the reason why this order is unavailable to deliver.");
+      handleOpenUnavailableModal();
+      return;
+    }
+
+    if (!isUnavailableToDeliver && finalItems.length === 0) {
       Alert.alert("Error", "Please add at least one product to the bill.");
       return;
     }
@@ -666,6 +778,70 @@ export default function CreateInvoice() {
     try {
       let finalCustomerId = selectedCustomerId;
       let finalCustomerName = "";
+
+      // Handle Unavailable to Deliver Order separately (no stock deduction, no ledger/balance impact)
+      if (isUnavailableToDeliver) {
+        if (isNewCustomer) {
+          const customerPayload = {
+            name: newCustomerName.trim(),
+            phone: newCustomerPhone.trim(),
+            address: newCustomerAddress.trim(),
+            notes: newCustomerNotes.trim(),
+            balance: 0,
+            totalPending: 0,
+            advanceAmount: 0,
+            totalPaid: 0,
+            createdAt: orderDate.toLocaleString(),
+          };
+          const customerDoc = await addDoc(collection(db, "customers"), customerPayload);
+          finalCustomerId = customerDoc.id;
+          finalCustomerName = customerPayload.name;
+        } else {
+          const targetEntity = allUnifiedCustomers.find((c: any) => c.id === selectedCustomerId);
+          finalCustomerName = targetEntity ? (targetEntity.displayName || targetEntity.name || "") : "";
+        }
+
+        const targetEntity = allUnifiedCustomers.find((c: any) => c.id === finalCustomerId);
+        const finalCustomerType = targetEntity ? targetEntity.customerType : "customer";
+        const resolvedPhone = isNewCustomer
+          ? newCustomerPhone.trim()
+          : (targetEntity?.phone || targetEntity?.mobile || "");
+        const resolvedPhoneNumbers = isNewCustomer
+          ? (newCustomerPhone.trim() ? [newCustomerPhone.trim()] : [])
+          : (targetEntity?.phoneNumbers && targetEntity.phoneNumbers.length > 0
+              ? targetEntity.phoneNumbers
+              : (resolvedPhone ? [resolvedPhone] : []));
+        const resolvedAddress = isNewCustomer ? newCustomerAddress.trim() : (targetEntity?.address || "");
+
+        const unavailableId = await addUnavailableOrder({
+          customerId: finalCustomerId,
+          customerName: finalCustomerName,
+          customerType: finalCustomerType,
+          customerPhone: resolvedPhone,
+          customerPhoneNumbers: resolvedPhoneNumbers,
+          customerAddress: resolvedAddress,
+          reason: unavailableReason.trim(),
+          items: finalItems,
+          total: finalItems.length > 0 ? calculatedTotal : 0,
+          notes: billDescription.trim(),
+          orderedDate: orderDate,
+          createdAt: orderDate,
+        });
+
+        if (unavailableId) {
+          Alert.alert(
+            "Unavailable Order Saved",
+            "Recorded only in the Customer Profile separate box and Sales Report Management."
+          );
+          setIsUnavailableToDeliver(false);
+          setUnavailableReason("");
+          setUnavailableReasonDraft("");
+          router.push(`/customer-profile?id=${finalCustomerId}` as any);
+          return;
+        } else {
+          throw new Error("Failed to save unavailable order.");
+        }
+      }
 
       // 2. Add customer to database if new
       let initExcessAdv = 0;
@@ -998,6 +1174,46 @@ export default function CreateInvoice() {
                     </ScrollView>
                   </View>
                 )}
+
+                {/* Mark Profile Category Checkbox */}
+                <Pressable
+                  style={styles.markingCheckboxRow}
+                  onPress={handleOpenMarkingModal}
+                >
+                  <MaterialIcons
+                    name={selectedCustomerMarkings.length > 0 ? "check-box" : "check-box-outline-blank"}
+                    size={22}
+                    color={selectedCustomerMarkings.length > 0 ? colors.accent.primary : colors.text.muted}
+                  />
+                  <Text style={styles.markingCheckboxLabel}>Mark Profile Category</Text>
+                </Pressable>
+
+                {selectedCustomerMarkings.length > 0 && (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                    {selectedCustomerMarkings.map((tag: string) => {
+                      const cfg = getMarkingConfig(tag, theme.isDark);
+                      return (
+                        <View
+                          key={tag}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 4,
+                            paddingVertical: 4,
+                            paddingHorizontal: 8,
+                            borderRadius: 14,
+                            backgroundColor: cfg.bg,
+                            borderWidth: 1,
+                            borderColor: cfg.border,
+                          }}
+                        >
+                          <MaterialIcons name={cfg.icon} size={13} color={cfg.color} />
+                          <Text style={{ fontSize: 11.5, fontWeight: "700", color: cfg.color }}>{tag}</Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
               </View>
             ) : (
               <View style={styles.formContainer}>
@@ -1045,6 +1261,43 @@ export default function CreateInvoice() {
                   placeholderTextColor={colors.text.muted}
                   style={styles.input}
                 />
+              </View>
+            )}
+
+            {/* Unavailable to Deliver Checkbox */}
+            <Pressable
+              style={styles.markingCheckboxRow}
+              onPress={handleOpenUnavailableModal}
+            >
+              <MaterialIcons
+                name={isUnavailableToDeliver ? "check-box" : "check-box-outline-blank"}
+                size={22}
+                color={isUnavailableToDeliver ? "#D97706" : colors.text.muted}
+              />
+              <Text
+                style={[
+                  styles.markingCheckboxLabel,
+                  isUnavailableToDeliver && { color: "#B45309", fontWeight: "700" },
+                ]}
+              >
+                Unavailable to Deliver Order
+              </Text>
+            </Pressable>
+
+            {isUnavailableToDeliver && unavailableReason.trim().length > 0 && (
+              <View style={styles.unavailableReasonPreview}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                  <Text style={styles.unavailableReasonTag}>UNAVAILABLE REASON</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                    <Pressable onPress={handleOpenUnavailableModal} hitSlop={8}>
+                      <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.accent.primary }}>Edit</Text>
+                    </Pressable>
+                    <Pressable onPress={handleClearUnavailableReason} hitSlop={8}>
+                      <MaterialIcons name="close" size={16} color={colors.accent.danger} />
+                    </Pressable>
+                  </View>
+                </View>
+                <Text style={styles.unavailableReasonText}>{unavailableReason}</Text>
               </View>
             )}
 
@@ -2185,37 +2438,59 @@ export default function CreateInvoice() {
         </View>
 
         {/* Save Actions */}
-        <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
-          <Pressable
-            disabled={saving}
-            style={[styles.saveBtn, { flex: 1 }, saving && styles.saveBtnDisabled]}
-            onPress={() => handleSaveInvoice(false)}
-          >
-            {saving ? (
-              <ActivityIndicator size="small" color={colors.bg.card} />
-            ) : (
-              <>
-                <MaterialIcons name="save" size={20} color={colors.bg.card} />
-                <Text style={styles.saveBtnText}>Save Bill</Text>
-              </>
-            )}
-          </Pressable>
+        {isUnavailableToDeliver ? (
+          <View style={{ marginTop: 10, gap: 8 }}>
+            <Text style={{ fontSize: 11.5, color: "#B45309", textAlign: "center", fontWeight: "600" }}>
+              Marked Unavailable to Deliver: saved only in Customer Profile & Sales Report Management (no stock or balance change).
+            </Text>
+            <Pressable
+              disabled={saving}
+              style={[styles.saveBtn, { backgroundColor: "#D97706" }, saving && styles.saveBtnDisabled]}
+              onPress={() => handleSaveInvoice(false)}
+            >
+              {saving ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <MaterialIcons name="event-busy" size={20} color="#FFFFFF" />
+                  <Text style={[styles.saveBtnText, { color: "#FFFFFF" }]}>Save Unavailable Order</Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+        ) : (
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
+            <Pressable
+              disabled={saving}
+              style={[styles.saveBtn, { flex: 1 }, saving && styles.saveBtnDisabled]}
+              onPress={() => handleSaveInvoice(false)}
+            >
+              {saving ? (
+                <ActivityIndicator size="small" color={colors.bg.card} />
+              ) : (
+                <>
+                  <MaterialIcons name="save" size={20} color={colors.bg.card} />
+                  <Text style={styles.saveBtnText}>Save Bill</Text>
+                </>
+              )}
+            </Pressable>
 
-          <Pressable
-            disabled={saving}
-            style={[styles.saveBtn, { flex: 1.3, backgroundColor: "#2563EB" }, saving && styles.saveBtnDisabled]}
-            onPress={() => handleSaveInvoice(true)}
-          >
-            {saving ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <>
-                <MaterialIcons name="share" size={20} color="#FFFFFF" />
-                <Text style={[styles.saveBtnText, { color: "#FFFFFF" }]}>Save & Share</Text>
-              </>
-            )}
-          </Pressable>
-        </View>
+            <Pressable
+              disabled={saving}
+              style={[styles.saveBtn, { flex: 1.3, backgroundColor: "#2563EB" }, saving && styles.saveBtnDisabled]}
+              onPress={() => handleSaveInvoice(true)}
+            >
+              {saving ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <MaterialIcons name="share" size={20} color="#FFFFFF" />
+                  <Text style={[styles.saveBtnText, { color: "#FFFFFF" }]}>Save & Share</Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+        )}
       </ScrollView>
       </KeyboardAvoidingView>
 
@@ -2232,6 +2507,320 @@ export default function CreateInvoice() {
         isDark={theme.isDark}
         onClose={() => setShareBottomSheetVisible(false)}
       />
+
+      {/* Mark Profile Category Modal */}
+      <Modal
+        visible={isMarkingModalOpen}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setIsMarkingModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={kavBehavior}
+          style={styles.modalBackdrop}
+        >
+          <Pressable style={styles.markingModalOverlay} onPress={() => setIsMarkingModalOpen(false)} />
+          <View style={styles.markingModalContent}>
+            <View style={styles.markingModalHeader}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.accent.primary + "20", alignItems: "center", justifyContent: "center" }}>
+                  <MaterialIcons name="label" size={20} color={colors.accent.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.markingModalTitle}>Mark Profile Category</Text>
+                  <Text style={{ fontSize: 11, color: colors.text.muted }}>Tag client as Engineer, Ministry, Contractor, etc.</Text>
+                </View>
+              </View>
+              <Pressable style={styles.markingModalCloseBtn} onPress={() => setIsMarkingModalOpen(false)}>
+                <MaterialIcons name="close" size={24} color={colors.text.muted} />
+              </Pressable>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {/* Active Selected Markings */}
+              <Text style={[styles.label, { marginBottom: 8 }]}>Active Markings ({selectedMarkings.length})</Text>
+              {selectedMarkings.length === 0 ? (
+                <View style={{ padding: 12, borderRadius: 8, backgroundColor: theme.isDark ? "#1E293B40" : "#F8FAFC", borderWidth: 1, borderColor: colors.border.subtle, marginBottom: 16 }}>
+                  <Text style={{ fontSize: 12, color: colors.text.muted, textAlign: "center" }}>
+                    No profile markings currently selected. Tap any preset below or add a custom tag.
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+                  {selectedMarkings.map((tag) => {
+                    const cfg = getMarkingConfig(tag, theme.isDark);
+                    return (
+                      <View
+                        key={tag}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          paddingVertical: 6,
+                          paddingHorizontal: 10,
+                          borderRadius: 20,
+                          backgroundColor: cfg.bg,
+                          borderWidth: 1.5,
+                          borderColor: cfg.border,
+                        }}
+                      >
+                        <MaterialIcons name={cfg.icon} size={15} color={cfg.color} />
+                        <Text style={{ fontSize: 12.5, fontWeight: "700", color: cfg.color }}>{tag}</Text>
+                        <Pressable
+                          onPress={() => handleToggleMarking(tag)}
+                          hitSlop={8}
+                          style={{ padding: 2, marginLeft: 2 }}
+                        >
+                          <MaterialIcons name="cancel" size={16} color={cfg.color} />
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+
+              {/* Preset Quick Options */}
+              <Text style={[styles.label, { marginBottom: 8 }]}>Choose Profile Marking</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 18 }}>
+                {allMarkingPresets.map((preset) => {
+                  const isSelected = selectedMarkings.some((m) => m.toLowerCase() === preset.label.toLowerCase());
+                  const cfg = getMarkingConfig(preset.label, theme.isDark);
+
+                  return (
+                    <Pressable
+                      key={preset.id}
+                      onPress={() => handleToggleMarking(preset.label)}
+                      onLongPress={() => {
+                        if (preset.isCustom) {
+                          Alert.alert(
+                            "Delete Custom Marking",
+                            `Remove "${preset.label}" from available profile markings?`,
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: "Delete",
+                                style: "destructive",
+                                onPress: () => {
+                                  removeCustomMarking(preset.label);
+                                  setSelectedMarkings((prev) => prev.filter((t) => t.toLowerCase() !== preset.label.toLowerCase()));
+                                },
+                              },
+                            ]
+                          );
+                        }
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        paddingVertical: 8,
+                        paddingHorizontal: 12,
+                        borderRadius: 20,
+                        backgroundColor: isSelected ? cfg.bg : (theme.isDark ? colors.bg.primary : "#F3F4F6"),
+                        borderWidth: 1.5,
+                        borderColor: isSelected ? cfg.border : colors.border.medium,
+                      }}
+                    >
+                      <MaterialIcons
+                        name={preset.icon}
+                        size={16}
+                        color={isSelected ? cfg.color : colors.text.muted}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: isSelected ? "800" : "600",
+                          color: isSelected ? cfg.color : colors.text.secondary,
+                        }}
+                      >
+                        {preset.label}
+                      </Text>
+                      {preset.isCustom ? (
+                        <Pressable
+                          hitSlop={8}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            Alert.alert(
+                              "Delete Custom Marking",
+                              `Remove "${preset.label}" from available profile markings?`,
+                              [
+                                { text: "Cancel", style: "cancel" },
+                                {
+                                  text: "Delete",
+                                  style: "destructive",
+                                  onPress: () => {
+                                    removeCustomMarking(preset.label);
+                                    setSelectedMarkings((prev) => prev.filter((t) => t.toLowerCase() !== preset.label.toLowerCase()));
+                                  },
+                                },
+                              ]
+                            );
+                          }}
+                        >
+                          <MaterialIcons name="close" size={14} color={colors.text.muted} style={{ marginLeft: 2 }} />
+                        </Pressable>
+                      ) : isSelected ? (
+                        <MaterialIcons name="check" size={16} color={cfg.color} />
+                      ) : (
+                        <MaterialIcons name="add" size={15} color={colors.text.muted} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {/* Custom Marking Input */}
+              <Text style={styles.label}>Add Custom Marking (+)</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 20 }}>
+                <TextInput
+                  value={customMarkingInput}
+                  onChangeText={setCustomMarkingInput}
+                  style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                  placeholder="e.g. Sub-Contractor, Architect, VIP..."
+                  placeholderTextColor={colors.text.muted}
+                  onSubmitEditing={handleAddCustomMarking}
+                  returnKeyType="done"
+                />
+                <Pressable
+                  onPress={handleAddCustomMarking}
+                  disabled={!customMarkingInput.trim()}
+                  style={{
+                    backgroundColor: customMarkingInput.trim() ? colors.accent.primary : colors.border.medium,
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    borderRadius: 10,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                >
+                  <MaterialIcons name="add" size={18} color="#FFFFFF" />
+                  <Text style={{ fontSize: 13, fontWeight: "700", color: "#FFFFFF" }}>Add</Text>
+                </Pressable>
+              </View>
+
+              {/* Save & Cancel Actions */}
+              <View style={styles.markingActionsRow}>
+                <Pressable
+                  disabled={isSavingMarkings}
+                  style={styles.markingCancelBtn}
+                  onPress={() => setIsMarkingModalOpen(false)}
+                >
+                  <Text style={styles.markingCancelBtnText}>Cancel</Text>
+                </Pressable>
+
+                <Pressable
+                  disabled={isSavingMarkings}
+                  style={styles.markingSaveBtn}
+                  onPress={handleSaveMarkings}
+                >
+                  {isSavingMarkings ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <MaterialIcons name="check-circle" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                      <Text style={styles.markingSaveBtnText}>Save Markings</Text>
+                    </>
+                  )}
+                </Pressable>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Unavailable to Deliver Reason Modal */}
+      <Modal
+        visible={isUnavailableReasonModalOpen}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setIsUnavailableReasonModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={kavBehavior}
+          style={styles.modalBackdrop}
+        >
+          <Pressable style={styles.markingModalOverlay} onPress={() => setIsUnavailableReasonModalOpen(false)} />
+          <View style={styles.markingModalContent}>
+            <View style={styles.markingModalHeader}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: "#FEF3C7", alignItems: "center", justifyContent: "center" }}>
+                  <MaterialIcons name="event-busy" size={20} color="#D97706" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.markingModalTitle}>Unavailable to Deliver</Text>
+                  <Text style={{ fontSize: 11, color: colors.text.muted }}>
+                    Write the reason why this order cannot be delivered.
+                  </Text>
+                </View>
+              </View>
+              <Pressable style={styles.markingModalCloseBtn} onPress={() => setIsUnavailableReasonModalOpen(false)}>
+                <MaterialIcons name="close" size={24} color={colors.text.muted} />
+              </Pressable>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={[styles.label, { marginBottom: 6 }]}>Quick Reasons</Text>
+              <View style={[styles.presetChipsRow, { marginBottom: 12 }]}>
+                {[
+                  "Vehicle Unavailable",
+                  "Out of Stock",
+                  "Customer Postponed",
+                  "Site / Weather Issue",
+                  "Driver Unavailable",
+                ].map((preset) => (
+                  <Pressable
+                    key={preset}
+                    style={styles.presetChip}
+                    onPress={() => setUnavailableReasonDraft(preset)}
+                  >
+                    <MaterialIcons name="add" size={12} color={colors.accent.primary} />
+                    <Text style={styles.presetChipText}>{preset}</Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <Text style={styles.label}>Reason *</Text>
+              <TextInput
+                value={unavailableReasonDraft}
+                onChangeText={setUnavailableReasonDraft}
+                placeholder="Write why this order is unavailable to deliver..."
+                placeholderTextColor={colors.text.muted}
+                multiline
+                numberOfLines={3}
+                textAlignVertical="top"
+                style={[styles.input, styles.textArea, { minHeight: 88, marginBottom: 14 }]}
+              />
+
+              <View style={styles.markingActionsRow}>
+                {isUnavailableToDeliver ? (
+                  <Pressable
+                    style={[styles.markingCancelBtn, { backgroundColor: colors.accent.danger }]}
+                    onPress={handleClearUnavailableReason}
+                  >
+                    <Text style={styles.markingCancelBtnText}>Uncheck</Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    style={styles.markingCancelBtn}
+                    onPress={() => setIsUnavailableReasonModalOpen(false)}
+                  >
+                    <Text style={styles.markingCancelBtnText}>Cancel</Text>
+                  </Pressable>
+                )}
+
+                <Pressable
+                  style={[styles.markingSaveBtn, { backgroundColor: "#D97706" }]}
+                  onPress={handleConfirmUnavailableReason}
+                >
+                  <MaterialIcons name="check-circle" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                  <Text style={styles.markingSaveBtnText}>Confirm Reason</Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </AnimatedPage>
   );
 }
@@ -2812,6 +3401,105 @@ const getStyles = (theme: any) => {
     fontSize: 11,
     fontWeight: "600",
     color: colors.accent.primary,
+  },
+  markingCheckboxRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 10,
+    paddingVertical: 4,
+  },
+  markingCheckboxLabel: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: colors.text.primary,
+  },
+  markingModalOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  markingModalContent: {
+    backgroundColor: colors.bg.card,
+    borderRadius: 20,
+    padding: 18,
+    width: "92%",
+    maxWidth: 440,
+    maxHeight: "85%",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  markingModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
+  },
+  markingModalTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: colors.text.primary,
+  },
+  markingModalCloseBtn: {
+    padding: 4,
+  },
+  markingActionsRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 10,
+  },
+  markingCancelBtn: {
+    flex: 1,
+    backgroundColor: colors.text.muted,
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  markingCancelBtnText: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+    fontSize: 14,
+  },
+  markingSaveBtn: {
+    flex: 1.5,
+    backgroundColor: colors.accent.primary,
+    paddingVertical: 12,
+    borderRadius: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  markingSaveBtnText: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+    fontSize: 14,
+  },
+  unavailableReasonPreview: {
+    marginTop: 6,
+    backgroundColor: theme.isDark ? "#78350F25" : "#FFFBEB",
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: "#F59E0B45",
+    borderLeftWidth: 3,
+    borderLeftColor: "#D97706",
+  },
+  unavailableReasonTag: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: "#B45309",
+    letterSpacing: 0.4,
+  },
+  unavailableReasonText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.text.primary,
   },
 })
 };

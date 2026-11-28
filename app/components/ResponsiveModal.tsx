@@ -2,7 +2,6 @@ import React from "react";
 import {
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -61,7 +60,7 @@ export function ResponsiveModal({
       {...rest}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior="padding"
         style={[
           styles.overlay,
           isSheet ? styles.sheetOverlay : styles.dialogOverlay,

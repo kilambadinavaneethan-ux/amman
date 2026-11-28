@@ -110,22 +110,9 @@ export function RawMaterialProvider({ children }: { children: ReactNode }) {
         const txQty = Number(txData.quantity);
 
         if (txData.type === "consumption") {
-          const reorderThreshold = Number(
-            itemData.reorderLevel !== undefined ? itemData.reorderLevel : 5,
-          );
-          if (currentStock <= reorderThreshold) {
-            throw new Error(
-              `Material "${itemData.itemName || "Raw Material"}" is in Low Stock (${currentStock} <= threshold ${reorderThreshold}). Consumption not allowed.`,
-            );
-          }
           if (txQty > currentStock) {
             throw new Error(
               `Insufficient stock for "${itemData.itemName || "Raw Material"}". Available: ${currentStock}, Requested: ${txQty}`,
-            );
-          }
-          if (currentStock - txQty < reorderThreshold) {
-            throw new Error(
-              `Consumption would drop stock of "${itemData.itemName || "Raw Material"}" to ${currentStock - txQty}, which is below the reorder threshold (${reorderThreshold}). Transaction blocked.`,
             );
           }
         }

@@ -1,4 +1,3 @@
-/* eslint-disable import/namespace */
 import { MaterialIcons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as DocumentPicker from "expo-document-picker";
@@ -12,6 +11,7 @@ import {
   limit,
   query,
   writeBatch,
+  Timestamp,
 } from "firebase/firestore";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -30,7 +30,7 @@ import { db } from "../../src/config/firebase";
 import { getDocsOfflineSafe } from "../../src/utils/offlineHelpers";
 import { useResponsive } from "../../utils/responsive";
 import AnimatedPage from "../components/AnimatedPage";
-import BackButton from "../components/BackButton";
+import { BackButton } from "../components/BackButton";
 import ProtectedRoute from "../components/ProtectedRoute";
 import { useTheme } from "../context/ThemeContext";
 
@@ -70,7 +70,26 @@ export interface LocalBackupFile {
   modificationTime: number;
 }
 
-const CATEGORIES: Array<"All" | CollectionCategory> = [
+export interface HealthIssue {
+  id: string;
+  type: "orphan" | "negative_stock" | "missing_id";
+  severity: "high" | "medium" | "low";
+  title: string;
+  description: string;
+  count: number;
+  collectionName: string;
+  canAutoFix?: boolean;
+}
+
+export interface HealthReport {
+  score: number;
+  totalChecks: number;
+  passedChecks: number;
+  scannedAt: string;
+  issues: HealthIssue[];
+}
+
+const CATEGORIES: ("All" | CollectionCategory)[] = [
   "All",
   "Core Business",
   "Workforce & Payroll",
@@ -223,6 +242,22 @@ const COLLECTIONS: CollectionConfig[] = [
     category: "Expenses & Ledger",
     icon: "autorenew",
   },
+  {
+    key: "fundAccounts",
+    label: "Fund Accounts (Cash/Bank/UPI)",
+    collectionName: "fund_accounts",
+    description: "Cash drawer, bank accounts, and UPI digital wallets managed in Fund Flow.",
+    category: "Expenses & Ledger",
+    icon: "account-balance",
+  },
+  {
+    key: "fundTransactions",
+    label: "Fund Transactions & Movements",
+    collectionName: "fund_transactions",
+    description: "Money movements, transfers between accounts, and cash adjustments.",
+    category: "Expenses & Ledger",
+    icon: "swap-horiz",
+  },
 
   // Delivery & Logistics
   {
@@ -367,12 +402,28 @@ const COLLECTIONS: CollectionConfig[] = [
     category: "Media & System",
     icon: "notifications",
   },
+  {
+    key: "appSettings",
+    label: "App Settings & GST Parameters",
+    collectionName: "app_settings",
+    description: "System preferences, GST tax dates, and sales report configurations.",
+    category: "Media & System",
+    icon: "tune",
+  },
+  {
+    key: "notificationSettings",
+    label: "Notification Preferences",
+    collectionName: "notification_settings",
+    description: "User alert configurations, reminders, and sound rules.",
+    category: "Media & System",
+    icon: "notifications-active",
+  },
 ];
 
 const BACKUP_SUBDIR = "HollowBlockBusiness/Backups/";
 const ACTIVITY_LOGS_STORAGE_KEY = "data_mgmt_activity_logs_v2";
 
-// ─── CSV Converter Helper ─────────────────────────────────────────────────────
+// ─── CSV Converter & Date Helper ──────────────────────────────────────────────
 
 function convertToCSV(data: any[]): string {
   if (!data || data.length === 0) return "";
@@ -403,6 +454,104 @@ function convertToCSV(data: any[]): string {
 
   return csvRows.join("\n");
 }
+
+function parseCSV(csvText: string): Record<string, any>[] {
+  const lines = csvText.trim().split(/\r\n|\n|\r/);
+  if (lines.length < 2) return [];
+
+  const splitCSVLine = (line: string): string[] => {
+    const result: string[] = [];
+    let current = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const char = line[i];
+      if (char === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (char === "," && !inQuotes) {
+        result.push(current.trim());
+        current = "";
+      } else {
+        current += char;
+      }
+    }
+    result.push(current.trim());
+    return result;
+  };
+
+  const rawHeaders = splitCSVLine(lines[0]);
+  const headers = rawHeaders.map((h) => h.replace(/^"|"$/g, "").trim());
+  const records: Record<string, any>[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const values = splitCSVLine(line).map((v) => v.replace(/^"|"$/g, "").trim());
+    const record: Record<string, any> = {};
+    headers.forEach((header, index) => {
+      let val: any = values[index] ?? "";
+      if (val !== "") {
+        if (!isNaN(Number(val)) && val !== "") {
+          val = Number(val);
+        } else if (val.toLowerCase() === "true") {
+          val = true;
+        } else if (val.toLowerCase() === "false") {
+          val = false;
+        }
+      }
+      record[header] = val;
+    });
+    records.push(record);
+  }
+  return records;
+}
+
+const convertDates = (obj: any): any => {
+  if (obj === null || obj === undefined) return obj;
+
+  if (typeof obj === "string") {
+    const isoDateReg = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
+    if (isoDateReg.test(obj)) {
+      const d = new Date(obj);
+      if (!isNaN(d.getTime())) {
+        return Timestamp.fromDate(d);
+      }
+    }
+    return obj;
+  }
+
+  if (Array.isArray(obj)) {
+    return obj.map((item) => convertDates(item));
+  }
+
+  if (typeof obj === "object") {
+    if (
+      typeof obj.seconds === "number" &&
+      typeof obj.nanoseconds === "number" &&
+      Object.keys(obj).length === 2
+    ) {
+      return new Timestamp(obj.seconds, obj.nanoseconds);
+    }
+    if (
+      typeof obj._seconds === "number" &&
+      typeof obj._nanoseconds === "number"
+    ) {
+      return new Timestamp(obj._seconds, obj._nanoseconds);
+    }
+
+    const newObj: any = {};
+    for (const key of Object.keys(obj)) {
+      newObj[key] = convertDates(obj[key]);
+    }
+    return newObj;
+  }
+
+  return obj;
+};
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes === 0) return "0 B";
@@ -470,7 +619,48 @@ function DataManagement() {
   const [localBackups, setLocalBackups] = useState<LocalBackupFile[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogItem[]>([]);
 
-  // ─── Activity Log Helpers ───────────────────────────────────────────────────
+  // Auto-backup status from AsyncStorage
+  const [autoBackupStatus, setAutoBackupStatus] = useState<{
+    enabled: boolean;
+    frequency: string;
+    pinEnabled: boolean;
+  }>({ enabled: false, frequency: "weekly", pinEnabled: false });
+
+  // Database Health Diagnostics State
+  const [isScanningHealth, setIsScanningHealth] = useState(false);
+  const [healthReport, setHealthReport] = useState<HealthReport | null>(null);
+  const [healthModalVisible, setHealthModalVisible] = useState(false);
+
+  // CSV Import State
+  const [csvModalVisible, setCsvModalVisible] = useState(false);
+  const [csvFileName, setCsvFileName] = useState("");
+  const [csvParsedRows, setCsvParsedRows] = useState<Record<string, any>[]>([]);
+  const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
+  const [csvTargetKey, setCsvTargetKey] = useState("customers");
+
+  // Inspector View Mode & Limit
+  const [inspectViewMode, setInspectViewMode] = useState<"fields" | "json">("fields");
+  const [inspectLimit, setInspectLimit] = useState<10 | 25>(10);
+  const [copiedToast, setCopiedToast] = useState<string | null>(null);
+
+  // ─── Auto-Backup & Activity Log Helpers ─────────────────────────────────────
+
+  const loadAutoBackupStatus = useCallback(async () => {
+    try {
+      const [enabledVal, freqVal, pinVal] = await Promise.all([
+        AsyncStorage.getItem("backup_auto_enabled"),
+        AsyncStorage.getItem("backup_auto_frequency"),
+        AsyncStorage.getItem("backup_pin_enabled"),
+      ]);
+      setAutoBackupStatus({
+        enabled: enabledVal === "true",
+        frequency: freqVal || "weekly",
+        pinEnabled: pinVal === "true",
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const logActivity = useCallback(async (action: ActivityLogItem["action"], title: string, details: string, count?: number) => {
     try {
@@ -487,7 +677,7 @@ function DataManagement() {
         AsyncStorage.setItem(ACTIVITY_LOGS_STORAGE_KEY, JSON.stringify(updated)).catch(() => { });
         return updated;
       });
-    } catch (_e) {
+    } catch {
       // ignore
     }
   }, []);
@@ -498,7 +688,7 @@ function DataManagement() {
       if (stored) {
         setActivityLogs(JSON.parse(stored));
       }
-    } catch (_e) {
+    } catch {
       // ignore
     }
   }, []);
@@ -517,13 +707,13 @@ function DataManagement() {
             // Try fast getCountFromServer first
             const countSnap = await getCountFromServer(colRef);
             newCounts[config.key] = countSnap.data().count;
-          } catch (_serverErr) {
+          } catch {
             try {
               // Fallback to offline safe retrieval
               const colRef = collection(db, config.collectionName);
               const snapshot = await getDocsOfflineSafe(colRef);
               newCounts[config.key] = snapshot.size;
-            } catch (_fallbackErr) {
+            } catch {
               newCounts[config.key] = 0;
             }
           }
@@ -595,7 +785,8 @@ function DataManagement() {
     fetchDocumentCounts();
     loadActivityLogs();
     refreshLocalBackups();
-  }, [fetchDocumentCounts, loadActivityLogs, refreshLocalBackups]);
+    loadAutoBackupStatus();
+  }, [fetchDocumentCounts, loadActivityLogs, refreshLocalBackups, loadAutoBackupStatus]);
 
   // ─── Filtering & Stats ──────────────────────────────────────────────────────
 
@@ -680,7 +871,7 @@ function DataManagement() {
         `Successfully deleted ${deletedCount} records from the ${activeReset.label} collection.`
       );
       fetchDocumentCounts();
-    } catch (_error) {
+    } catch {
       setIsProcessing(false);
       Alert.alert("Reset Failed", `An error occurred while wiping ${activeReset.label}.`);
     } finally {
@@ -724,13 +915,13 @@ function DataManagement() {
       setSelectedCollectionKeys([]);
       setMultiSelectMode(false);
       fetchDocumentCounts();
-    } catch (_error) {
+    } catch {
       setIsProcessing(false);
       Alert.alert("Bulk Wipe Error", "An error occurred during the bulk clear operation.");
     }
   };
 
-  // Factory reset (All 32 collections)
+  // Factory reset (All 36 collections)
   const handleFactoryReset = async () => {
     if (factoryInput !== "RESET") return;
     setFactoryVisible(false);
@@ -750,7 +941,7 @@ function DataManagement() {
       logActivity(
         "factory_reset",
         "Factory Reset Executed",
-        `Purged all 32 collections. Total deleted records: ${totalDeleted}`,
+        `Purged all ${COLLECTIONS.length} collections. Total deleted records: ${totalDeleted}`,
         totalDeleted
       );
       Alert.alert(
@@ -758,7 +949,7 @@ function DataManagement() {
         `All system collections have been reset. Total documents deleted: ${totalDeleted}`
       );
       fetchDocumentCounts();
-    } catch (_error) {
+    } catch {
       setIsProcessing(false);
       Alert.alert("Factory Reset Failed", "An error occurred while executing the factory purge.");
     } finally {
@@ -771,7 +962,7 @@ function DataManagement() {
   // Full Database JSON Export
   const handleExportFullBackup = async () => {
     setProcessTitle("Generating Full Database Backup");
-    setProcessSubtitle("Reading records from all 32 collections...");
+    setProcessSubtitle(`Reading records from all ${COLLECTIONS.length} collections...`);
     setProcessProgress(0);
     setIsProcessing(true);
 
@@ -793,7 +984,7 @@ function DataManagement() {
           }));
           backupData[config.collectionName] = docs;
           totalDocsCount += docs.length;
-        } catch (_colErr) {
+        } catch {
           backupData[config.collectionName] = [];
         }
       }
@@ -847,7 +1038,7 @@ function DataManagement() {
       logActivity(
         "export",
         "Full Database Backup",
-        `Exported ${totalDocsCount} documents across 32 collections to ${filename}`,
+        `Exported ${totalDocsCount} documents across ${COLLECTIONS.length} collections to ${filename}`,
         totalDocsCount
       );
       refreshLocalBackups();
@@ -1034,7 +1225,8 @@ function DataManagement() {
 
   // ─── Live Inspection & Sample Data Browser ──────────────────────────────────
 
-  const openInspector = async (config: CollectionConfig) => {
+  const openInspector = async (config: CollectionConfig, targetLimit?: 10 | 25) => {
+    const lim = targetLimit || inspectLimit;
     setInspectConfig(config);
     setInspectTab("details");
     setSampleSearch("");
@@ -1042,18 +1234,38 @@ function DataManagement() {
     setLoadingSampleDocs(true);
 
     try {
-      const q = query(collection(db, config.collectionName), limit(10));
+      const q = query(collection(db, config.collectionName), limit(lim));
       const snap = await getDocsOfflineSafe(q);
       const list = snap.docs.map((d: any) => ({
         _docId: d.id,
         ...d.data(),
       }));
       setSampleDocs(list);
-    } catch (e) {
+    } catch {
       setSampleDocs([]);
     } finally {
       setLoadingSampleDocs(false);
     }
+  };
+
+  const handleCopyDocJson = (item: any) => {
+    try {
+      const text = JSON.stringify(item, null, 2);
+      Alert.alert(
+        "Document Data",
+        `ID: ${item._docId || "N/A"}\n\n${text.slice(0, 500)}${text.length > 500 ? "\n..." : ""}`
+      );
+      setCopiedToast(`Viewed ID: ${item._docId || "Document"}`);
+      setTimeout(() => setCopiedToast(null), 2500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopyDocId = (docId: string) => {
+    Alert.alert("Document ID", docId);
+    setCopiedToast(`Document ID: ${docId}`);
+    setTimeout(() => setCopiedToast(null), 2500);
   };
 
   const filteredSampleDocs = useMemo(() => {
@@ -1092,7 +1304,7 @@ function DataManagement() {
       let parsedData: Record<string, any>;
       try {
         parsedData = JSON.parse(fileContent);
-      } catch (_parseErr) {
+      } catch {
         Alert.alert("Invalid File", "The selected file is not a valid JSON database backup.");
         return;
       }
@@ -1117,11 +1329,11 @@ function DataManagement() {
     }
   };
 
-  // Execute restore for selected collections (Merge vs Replace)
+  // Execute restore for selected collections (Merge vs Replace) with date restoration
   const executeRestoreSelected = async () => {
     setImportPreviewVisible(false);
     setProcessTitle(restoreMode === "replace" ? "Replacing Database Tables" : "Merging Backup Data");
-    setProcessSubtitle("Restoring selected records into Firestore...");
+    setProcessSubtitle("Restoring selected records into Firestore with timestamp verification...");
     setProcessProgress(0);
     setIsProcessing(true);
 
@@ -1151,7 +1363,8 @@ function DataManagement() {
               const docIdentifier = id || _docId;
               if (docIdentifier) {
                 const docRef = doc(collection(db, config.collectionName), String(docIdentifier));
-                batch.set(docRef, data, { merge: restoreMode === "merge" });
+                const cleanData = convertDates(data);
+                batch.set(docRef, cleanData, { merge: restoreMode === "merge" });
                 totalRestored++;
               }
             });
@@ -1181,7 +1394,7 @@ function DataManagement() {
       logActivity(
         "import",
         `Restored Backup (${restoreMode === "replace" ? "Clean Replace" : "Smart Merge"})`,
-        `Restored ${totalRestored} documents across ${targetConfigs.length} collections`,
+        `Restored ${totalRestored} documents across ${targetConfigs.length} collections with authentic timestamps`,
         totalRestored
       );
       Alert.alert(
@@ -1193,6 +1406,336 @@ function DataManagement() {
       setIsProcessing(false);
       Alert.alert("Restore Failed", err?.message || "Failed to restore database from backup.");
     }
+  };
+
+  // ─── CSV Import Handlers ───────────────────────────────────────────────────
+
+  const handlePickCSV = async () => {
+    try {
+      const pickerResult = await DocumentPicker.getDocumentAsync({
+        type: ["text/csv", "text/comma-separated-values", "application/csv", "*/*"],
+        copyToCacheDirectory: true,
+      });
+
+      if (pickerResult.canceled || !pickerResult.assets || pickerResult.assets.length === 0) {
+        return;
+      }
+
+      const file = pickerResult.assets[0];
+      if (!file.name.toLowerCase().endsWith(".csv")) {
+        Alert.alert("Invalid File", "Please select a valid CSV spreadsheet file (.csv).");
+        return;
+      }
+
+      const content = await FileSystem.readAsStringAsync(file.uri, {
+        encoding: FileSystem.EncodingType.UTF8,
+      });
+
+      const parsed = parseCSV(content);
+      if (parsed.length === 0) {
+        Alert.alert("Empty or Invalid CSV", "No valid data rows found in the selected CSV file.");
+        return;
+      }
+
+      setCsvFileName(file.name);
+      setCsvParsedRows(parsed);
+      setCsvHeaders(Object.keys(parsed[0]));
+      setCsvTargetKey("customers");
+      setCsvModalVisible(true);
+    } catch (err: any) {
+      Alert.alert("CSV Pick Error", err?.message || "Failed to load CSV file.");
+    }
+  };
+
+  const handleExecuteCSVImport = async () => {
+    if (csvParsedRows.length === 0) return;
+    const targetConfig = COLLECTIONS.find((c) => c.key === csvTargetKey) || COLLECTIONS[0];
+
+    setCsvModalVisible(false);
+    setProcessTitle(`Importing CSV to ${targetConfig.label}`);
+    setProcessSubtitle(`Writing ${csvParsedRows.length} rows to ${targetConfig.collectionName}...`);
+    setProcessProgress(0);
+    setIsProcessing(true);
+
+    try {
+      let totalImported = 0;
+      const batchLimit = 500;
+      const now = new Date().toISOString();
+
+      for (let i = 0; i < csvParsedRows.length; i += batchLimit) {
+        const batch = writeBatch(db);
+        const chunk = csvParsedRows.slice(i, i + batchLimit);
+
+        chunk.forEach((row, idx) => {
+          const docId = row.id ? String(row.id) : `csv_${Date.now()}_${i + idx}`;
+          const { id: _ignoreId, ...rowData } = row;
+          const docRef = doc(collection(db, targetConfig.collectionName), docId);
+          batch.set(
+            docRef,
+            {
+              ...rowData,
+              createdAt: rowData.createdAt || now,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+          totalImported++;
+        });
+
+        await batch.commit();
+        setProcessProgress(Math.round(((i + chunk.length) / csvParsedRows.length) * 100));
+      }
+
+      setIsProcessing(false);
+      logActivity(
+        "import",
+        `Imported CSV to ${targetConfig.label}`,
+        `Inserted ${totalImported} records from ${csvFileName} into ${targetConfig.collectionName}`,
+        totalImported
+      );
+      Alert.alert(
+        "CSV Import Successful",
+        `Successfully imported ${totalImported} records into ${targetConfig.label}.`
+      );
+      setCsvParsedRows([]);
+      setCsvHeaders([]);
+      fetchDocumentCounts();
+    } catch (err: any) {
+      setIsProcessing(false);
+      Alert.alert("Import Failed", err?.message || "Failed to insert CSV records into Firestore.");
+    }
+  };
+
+  // ─── Database Health & Consistency Diagnostic Engine ───────────────────────
+
+  const runDatabaseHealthAudit = async () => {
+    setIsScanningHealth(true);
+    setProcessTitle("Running Database Diagnostics");
+    setProcessSubtitle("Auditing records and relational references across tables...");
+    setIsProcessing(true);
+
+    try {
+      const issues: HealthIssue[] = [];
+      const totalChecks = 6;
+      let passedChecks = 0;
+
+      // 1. Fetch Customers IDs
+      setProcessSubtitle("Checking Customer & Payment relational integrity...");
+      const custSnap = await getDocsOfflineSafe(collection(db, "customers"));
+      const custIds = new Set(custSnap.docs.map((d: any) => d.id));
+
+      // Check Payments
+      const paySnap = await getDocsOfflineSafe(collection(db, "payments"));
+      const orphanPayments = paySnap.docs.filter((d: any) => {
+        const cId = d.data()?.customerId;
+        return cId && !custIds.has(cId);
+      });
+      if (orphanPayments.length > 0) {
+        issues.push({
+          id: "iss_orphan_payments",
+          type: "orphan",
+          severity: "medium",
+          title: "Orphaned Customer Payments",
+          description: `${orphanPayments.length} payment receipts reference customer accounts that have been deleted.`,
+          count: orphanPayments.length,
+          collectionName: "payments",
+        });
+      } else {
+        passedChecks++;
+      }
+
+      // Check Orders
+      setProcessSubtitle("Checking Order customer references...");
+      const orderSnap = await getDocsOfflineSafe(collection(db, "orders"));
+      const orphanOrders = orderSnap.docs.filter((d: any) => {
+        const cId = d.data()?.customerId;
+        return cId && !custIds.has(cId);
+      });
+      if (orphanOrders.length > 0) {
+        issues.push({
+          id: "iss_orphan_orders",
+          type: "orphan",
+          severity: "high",
+          title: "Orphaned Customer Orders",
+          description: `${orphanOrders.length} sales orders point to deleted customer IDs.`,
+          count: orphanOrders.length,
+          collectionName: "orders",
+        });
+      } else {
+        passedChecks++;
+      }
+
+      // 2. Fetch Items IDs & Stock Logs
+      setProcessSubtitle("Auditing Inventory items and stock logs...");
+      const itemSnap = await getDocsOfflineSafe(collection(db, "items"));
+      const itemIds = new Set(itemSnap.docs.map((d: any) => d.id));
+
+      const stockSnap = await getDocsOfflineSafe(collection(db, "item_stock_logs"));
+      const orphanStockLogs = stockSnap.docs.filter((d: any) => {
+        const iId = d.data()?.itemId;
+        return iId && !itemIds.has(iId);
+      });
+      if (orphanStockLogs.length > 0) {
+        issues.push({
+          id: "iss_orphan_stock_logs",
+          type: "orphan",
+          severity: "medium",
+          title: "Orphaned Stock Audit Logs",
+          description: `${orphanStockLogs.length} stock adjustment entries reference product items that no longer exist.`,
+          count: orphanStockLogs.length,
+          collectionName: "item_stock_logs",
+          canAutoFix: true,
+        });
+      } else {
+        passedChecks++;
+      }
+
+      // 3. Check for Negative Inventory Stock
+      const negativeStockItems = itemSnap.docs.filter((d: any) => {
+        const data = d.data();
+        const stock = data.stockQuantity ?? data.currentStock ?? data.stock ?? 0;
+        return typeof stock === "number" && stock < 0;
+      });
+      if (negativeStockItems.length > 0) {
+        issues.push({
+          id: "iss_negative_stock",
+          type: "negative_stock",
+          severity: "high",
+          title: "Negative Inventory Quantities",
+          description: `${negativeStockItems.length} products show a negative balance in stock levels.`,
+          count: negativeStockItems.length,
+          collectionName: "items",
+        });
+      } else {
+        passedChecks++;
+      }
+
+      // 4. Fetch Workers & Attendance Logs
+      setProcessSubtitle("Auditing Workforce and shift attendance records...");
+      const workerSnap = await getDocsOfflineSafe(collection(db, "workers"));
+      const workerIds = new Set(workerSnap.docs.map((d: any) => d.id));
+
+      const attSnap = await getDocsOfflineSafe(collection(db, "workerAttendance"));
+      const orphanAttendance = attSnap.docs.filter((d: any) => {
+        const wId = d.data()?.workerId;
+        return wId && !workerIds.has(wId);
+      });
+      if (orphanAttendance.length > 0) {
+        issues.push({
+          id: "iss_orphan_attendance",
+          type: "orphan",
+          severity: "low",
+          title: "Orphaned Worker Attendance Logs",
+          description: `${orphanAttendance.length} shift logs reference staff records that were deleted.`,
+          count: orphanAttendance.length,
+          collectionName: "workerAttendance",
+        });
+      } else {
+        passedChecks++;
+      }
+
+      // 5. Fetch Delivery Partners & Trips
+      setProcessSubtitle("Checking Logistics and delivery partner dispatches...");
+      const partnerSnap = await getDocsOfflineSafe(collection(db, "deliveryPartners"));
+      const partnerIds = new Set(partnerSnap.docs.map((d: any) => d.id));
+
+      const tripSnap = await getDocsOfflineSafe(collection(db, "deliveryTrips"));
+      const orphanTrips = tripSnap.docs.filter((d: any) => {
+        const pId = d.data()?.deliveryPartnerId || d.data()?.partnerId;
+        return pId && !partnerIds.has(pId);
+      });
+      if (orphanTrips.length > 0) {
+        issues.push({
+          id: "iss_orphan_trips",
+          type: "orphan",
+          severity: "medium",
+          title: "Orphaned Delivery Dispatches",
+          description: `${orphanTrips.length} delivery trips reference deleted transporter profiles.`,
+          count: orphanTrips.length,
+          collectionName: "deliveryTrips",
+        });
+      } else {
+        passedChecks++;
+      }
+
+      // Calculate score (0 - 100)
+      const penalty = issues.reduce((acc, curr) => {
+        const multiplier = curr.severity === "high" ? 15 : curr.severity === "medium" ? 8 : 4;
+        return acc + Math.min(curr.count * 2, multiplier);
+      }, 0);
+      const score = Math.max(0, Math.min(100, 100 - penalty));
+
+      const report: HealthReport = {
+        score,
+        totalChecks,
+        passedChecks,
+        scannedAt: new Date().toISOString(),
+        issues,
+      };
+
+      setHealthReport(report);
+      setIsProcessing(false);
+      logActivity(
+        "cleanup",
+        "Database Diagnostic Audit",
+        `Health score: ${score}%. ${issues.length} issue(s) identified across ${totalChecks} tests.`
+      );
+      setHealthModalVisible(true);
+    } catch (err: any) {
+      setIsProcessing(false);
+      Alert.alert("Audit Error", err?.message || "Failed to complete database diagnostics.");
+    } finally {
+      setIsScanningHealth(false);
+    }
+  };
+
+  // Safe Auto-Clean for Orphaned Stock Logs
+  const handleAutoCleanOrphanStockLogs = async () => {
+    Alert.alert(
+      "Clean Orphaned Stock Logs",
+      "This will remove stock adjustment history entries that point to deleted inventory products. Active item records remain completely untouched.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Clean Records",
+          style: "destructive",
+          onPress: async () => {
+            setProcessTitle("Pruning Orphaned Logs");
+            setProcessSubtitle("Removing invalid stock adjustments...");
+            setIsProcessing(true);
+
+            try {
+              const itemSnap = await getDocsOfflineSafe(collection(db, "items"));
+              const itemIds = new Set(itemSnap.docs.map((d: any) => d.id));
+              const stockSnap = await getDocsOfflineSafe(collection(db, "item_stock_logs"));
+              const orphanLogs = stockSnap.docs.filter((d: any) => {
+                const iId = d.data()?.itemId;
+                return iId && !itemIds.has(iId);
+              });
+
+              let deletedCount = 0;
+              const batchLimit = 500;
+              for (let i = 0; i < orphanLogs.length; i += batchLimit) {
+                const batch = writeBatch(db);
+                const chunk = orphanLogs.slice(i, i + batchLimit);
+                chunk.forEach((d: any) => batch.delete(d.ref));
+                await batch.commit();
+                deletedCount += chunk.length;
+              }
+
+              setIsProcessing(false);
+              logActivity("cleanup", "Pruned Orphan Stock Logs", `Removed ${deletedCount} records.`);
+              Alert.alert("Cleanup Complete", `Successfully purged ${deletedCount} orphaned log entries.`);
+              fetchDocumentCounts();
+              setHealthModalVisible(false);
+            } catch (err: any) {
+              setIsProcessing(false);
+              Alert.alert("Clean Failed", err?.message || "Failed to purge orphaned records.");
+            }
+          },
+        },
+      ]
+    );
   };
 
   // ─── Maintenance Utilities ──────────────────────────────────────────────────
@@ -1356,8 +1899,9 @@ function DataManagement() {
 
       {/* ── Bulk Wipe Confirmation Modal ───────────────────────────────────── */}
       <Modal visible={bulkWipeVisible} transparent animationType="slide" onRequestClose={() => setBulkWipeVisible(false)}>
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
+            <ScrollView style={{ width: "100%" }} contentContainerStyle={{ alignItems: "center" }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View style={[styles.warningIconWrapper, { backgroundColor: "#fee2e2" }]}>
               <MaterialIcons name="delete-sweep" size={32} color={colors.accent.danger} />
             </View>
@@ -1382,6 +1926,7 @@ function DataManagement() {
                 <Text style={styles.deleteBtnText}>Execute Bulk Wipe</Text>
               </Pressable>
             </View>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -1516,6 +2061,103 @@ function DataManagement() {
                   ) : null}
                 </View>
 
+                {/* Browser Controls: Limit & View Mode */}
+                <View style={styles.browserControlsRow}>
+                  <View style={styles.viewModeToggleWrap}>
+                    <Pressable
+                      style={[
+                        styles.viewModeBtn,
+                        inspectViewMode === "fields" && { backgroundColor: colors.accent.primary },
+                      ]}
+                      onPress={() => setInspectViewMode("fields")}
+                    >
+                      <MaterialIcons
+                        name="view-list"
+                        size={14}
+                        color={inspectViewMode === "fields" ? "#fff" : colors.text.muted}
+                      />
+                      <Text
+                        style={[
+                          styles.viewModeBtnText,
+                          inspectViewMode === "fields" && { color: "#fff", fontWeight: "700" },
+                        ]}
+                      >
+                        Fields
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={[
+                        styles.viewModeBtn,
+                        inspectViewMode === "json" && { backgroundColor: colors.accent.primary },
+                      ]}
+                      onPress={() => setInspectViewMode("json")}
+                    >
+                      <MaterialIcons
+                        name="code"
+                        size={14}
+                        color={inspectViewMode === "json" ? "#fff" : colors.text.muted}
+                      />
+                      <Text
+                        style={[
+                          styles.viewModeBtnText,
+                          inspectViewMode === "json" && { color: "#fff", fontWeight: "700" },
+                        ]}
+                      >
+                        JSON
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.limitToggleWrap}>
+                    <Text style={styles.limitLabel}>Fetch:</Text>
+                    <Pressable
+                      style={[
+                        styles.limitBtn,
+                        inspectLimit === 10 && { backgroundColor: colors.accent.primary },
+                      ]}
+                      onPress={() => {
+                        setInspectLimit(10);
+                        if (inspectConfig) openInspector(inspectConfig, 10);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.limitBtnText,
+                          inspectLimit === 10 && { color: "#fff", fontWeight: "700" },
+                        ]}
+                      >
+                        10
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={[
+                        styles.limitBtn,
+                        inspectLimit === 25 && { backgroundColor: colors.accent.primary },
+                      ]}
+                      onPress={() => {
+                        setInspectLimit(25);
+                        if (inspectConfig) openInspector(inspectConfig, 25);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.limitBtnText,
+                          inspectLimit === 25 && { color: "#fff", fontWeight: "700" },
+                        ]}
+                      >
+                        25
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                {copiedToast && (
+                  <View style={styles.toastBanner}>
+                    <MaterialIcons name="check-circle" size={14} color={colors.accent.success} />
+                    <Text style={styles.toastBannerText}>{copiedToast}</Text>
+                  </View>
+                )}
+
                 {loadingSampleDocs ? (
                   <View style={{ padding: 24, alignItems: "center" }}>
                     <ActivityIndicator size="small" color={colors.accent.primary} />
@@ -1531,16 +2173,51 @@ function DataManagement() {
                     </Text>
                   </View>
                 ) : (
-                  <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={true}>
+                  <ScrollView style={{ maxHeight: 290 }} showsVerticalScrollIndicator={true}>
                     {filteredSampleDocs.map((item, idx) => (
                       <View key={item._docId || idx} style={styles.sampleDocCard}>
                         <View style={styles.sampleDocHeader}>
-                          <Text style={styles.sampleDocId}>ID: {item._docId}</Text>
-                          <Text style={styles.sampleDocIndex}>#{idx + 1}</Text>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                            <Text style={styles.sampleDocIndex}>#{idx + 1}</Text>
+                            <Text style={styles.sampleDocId} numberOfLines={1}>
+                              {item._docId}
+                            </Text>
+                          </View>
+                          <View style={{ flexDirection: "row", gap: 4 }}>
+                            <Pressable
+                              style={styles.docActionMiniBtn}
+                              onPress={() => handleCopyDocId(item._docId)}
+                            >
+                              <MaterialIcons name="content-copy" size={12} color={colors.text.secondary} />
+                            </Pressable>
+                            <Pressable
+                              style={styles.docActionMiniBtn}
+                              onPress={() => handleCopyDocJson(item)}
+                            >
+                              <MaterialIcons name="data-object" size={12} color={colors.accent.primary} />
+                            </Pressable>
+                          </View>
                         </View>
-                        <Text style={styles.sampleDocJson} numberOfLines={6}>
-                          {JSON.stringify(item, null, 2)}
-                        </Text>
+
+                        {inspectViewMode === "fields" ? (
+                          <View style={styles.sampleFieldsList}>
+                            {Object.entries(item)
+                              .filter(([k]) => k !== "_docId")
+                              .slice(0, 10)
+                              .map(([k, v]) => (
+                                <View key={k} style={styles.sampleFieldRow}>
+                                  <Text style={styles.sampleFieldKey}>{k}:</Text>
+                                  <Text style={styles.sampleFieldVal} numberOfLines={2}>
+                                    {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                                  </Text>
+                                </View>
+                              ))}
+                          </View>
+                        ) : (
+                          <Text style={styles.sampleDocJson} numberOfLines={8} selectable>
+                            {JSON.stringify(item, null, 2)}
+                          </Text>
+                        )}
                       </View>
                     ))}
                   </ScrollView>
@@ -1554,6 +2231,183 @@ function DataManagement() {
             >
               <Text style={styles.cancelBtnText}>Close</Text>
             </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── CSV Import Preview & Execution Modal ────────────────────────────── */}
+      <Modal visible={csvModalVisible} transparent animationType="slide" onRequestClose={() => setCsvModalVisible(false)}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+          <View style={[styles.modalContent, { maxHeight: "90%" }]}>
+            <View style={[styles.warningIconWrapper, { backgroundColor: `${colors.accent.primary}18` }]}>
+              <MaterialIcons name="grid-on" size={32} color={colors.accent.primary} />
+            </View>
+            <Text style={styles.modalTitle}>Import Spreadsheet (CSV)</Text>
+            <Text style={styles.modalDesc}>
+              File: <Text style={{ fontWeight: "700", color: colors.text.primary }}>{csvFileName}</Text> ({csvParsedRows.length} rows detected)
+            </Text>
+
+            <Text style={[styles.inspectSectionHeading, { alignSelf: "flex-start", marginBottom: 6 }]}>
+              Select Target Collection
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 44, marginBottom: 12 }}>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                {COLLECTIONS.map((c) => {
+                  const isSelected = csvTargetKey === c.key;
+                  return (
+                    <Pressable
+                      key={c.key}
+                      style={[
+                        styles.pillItem,
+                        isSelected && { backgroundColor: colors.accent.primary, borderColor: colors.accent.primary },
+                      ]}
+                      onPress={() => setCsvTargetKey(c.key)}
+                    >
+                      <Text style={[styles.pillText, isSelected && { color: "#fff", fontWeight: "700" }]}>
+                        {c.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+
+            <Text style={[styles.inspectSectionHeading, { alignSelf: "flex-start", marginBottom: 4 }]}>
+              Detected Columns ({csvHeaders.length})
+            </Text>
+            <View style={styles.csvHeadersContainer}>
+              {csvHeaders.slice(0, 8).map((h) => (
+                <View key={h} style={styles.csvHeaderBadge}>
+                  <Text style={styles.csvHeaderBadgeText}>{h}</Text>
+                </View>
+              ))}
+              {csvHeaders.length > 8 && (
+                <View style={styles.csvHeaderBadge}>
+                  <Text style={styles.csvHeaderBadgeText}>+{csvHeaders.length - 8} more</Text>
+                </View>
+              )}
+            </View>
+
+            <Text style={[styles.inspectSectionHeading, { alignSelf: "flex-start", marginTop: 8, marginBottom: 4 }]}>
+              Data Preview (First 3 Rows)
+            </Text>
+            <ScrollView style={{ width: "100%", maxHeight: 150 }} showsVerticalScrollIndicator={true}>
+              {csvParsedRows.slice(0, 3).map((row, idx) => (
+                <View key={idx} style={styles.sampleDocCard}>
+                  <Text style={styles.sampleDocId}>Row #{idx + 1}</Text>
+                  {Object.entries(row).slice(0, 4).map(([k, v]) => (
+                    <Text key={k} style={styles.csvPreviewRowText} numberOfLines={1}>
+                      <Text style={{ fontWeight: "700", color: colors.text.primary }}>{k}:</Text> {String(v)}
+                    </Text>
+                  ))}
+                </View>
+              ))}
+            </ScrollView>
+
+            <View style={[styles.modalActions, { marginTop: 14 }]}>
+              <Pressable
+                style={[styles.modalBtn, styles.cancelBtn]}
+                onPress={() => setCsvModalVisible(false)}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: colors.accent.primary }]}
+                onPress={handleExecuteCSVImport}
+              >
+                <Text style={styles.deleteBtnText}>Import {csvParsedRows.length} Records</Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── Database Health Diagnostics Report Modal ────────────────────────── */}
+      <Modal visible={healthModalVisible} transparent animationType="slide" onRequestClose={() => setHealthModalVisible(false)}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+          <View style={[styles.modalContent, { maxHeight: "90%" }]}>
+            <View style={[styles.warningIconWrapper, { backgroundColor: healthReport && healthReport.score >= 90 ? `${colors.accent.success}18` : "#fee2e2" }]}>
+              <MaterialIcons
+                name={healthReport && healthReport.score >= 90 ? "verified" : "warning"}
+                size={32}
+                color={healthReport && healthReport.score >= 90 ? colors.accent.success : colors.accent.danger}
+              />
+            </View>
+            <Text style={styles.modalTitle}>Database Health Audit Report</Text>
+            <Text style={styles.modalDesc}>
+              Scanned {healthReport?.totalChecks || 6} relational and consistency rules across Firestore collections.
+            </Text>
+
+            {/* Health Score Banner */}
+            <View style={[styles.healthScoreBanner, { backgroundColor: healthReport && healthReport.score >= 90 ? `${colors.accent.success}12` : "#fee2e220", borderColor: healthReport && healthReport.score >= 90 ? colors.accent.success : colors.accent.danger }]}>
+              <Text style={[styles.healthScoreLargeText, { color: healthReport && healthReport.score >= 90 ? colors.accent.success : colors.accent.danger }]}>
+                {healthReport?.score ?? 100}%
+              </Text>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={[styles.healthScoreStatusTitle, { color: healthReport && healthReport.score >= 90 ? colors.accent.success : colors.accent.danger }]}>
+                  {healthReport && healthReport.score >= 90 ? "Excellent Integrity" : healthReport && healthReport.score >= 70 ? "Minor Inconsistencies" : "Action Needed"}
+                </Text>
+                <Text style={styles.healthScoreStatusSub}>
+                  {healthReport?.issues.length === 0
+                    ? "Zero broken relations or negative stock detected."
+                    : `${healthReport?.issues.length} anomaly types identified.`}
+                </Text>
+              </View>
+            </View>
+
+            {/* Issues List */}
+            <ScrollView style={{ width: "100%", maxHeight: 220 }} showsVerticalScrollIndicator={true}>
+              {healthReport && healthReport.issues.length === 0 ? (
+                <View style={{ padding: 20, alignItems: "center" }}>
+                  <MaterialIcons name="check-circle" size={36} color={colors.accent.success} />
+                  <Text style={{ marginTop: 8, fontSize: 13, fontWeight: "700", color: colors.text.primary }}>
+                    All Relational Integrity Checks Passed!
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.text.muted, textAlign: "center", marginTop: 4 }}>
+                    Your customers, orders, inventory stocks, and attendance records are fully synchronized.
+                  </Text>
+                </View>
+              ) : (
+                healthReport?.issues.map((issue) => (
+                  <View key={issue.id} style={styles.healthIssueCard}>
+                    <View style={styles.healthIssueHeader}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                        <MaterialIcons
+                          name="error-outline"
+                          size={16}
+                          color={issue.severity === "high" ? colors.accent.danger : colors.accent.warning}
+                        />
+                        <Text style={styles.healthIssueTitle}>{issue.title}</Text>
+                      </View>
+                      <View style={[styles.countBadge, { backgroundColor: issue.severity === "high" ? "#fee2e2" : "#fef3c7" }]}>
+                        <Text style={[styles.countBadgeText, { color: issue.severity === "high" ? colors.accent.danger : "#b45309" }]}>
+                          {issue.count} items
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.healthIssueDesc}>{issue.description}</Text>
+                    {issue.canAutoFix && (
+                      <Pressable
+                        style={styles.autoCleanBtn}
+                        onPress={handleAutoCleanOrphanStockLogs}
+                      >
+                        <MaterialIcons name="auto-fix-high" size={14} color="#fff" />
+                        <Text style={styles.autoCleanBtnText}>Auto-Prune Invalid Stock Logs</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                ))
+              )}
+            </ScrollView>
+
+            <View style={[styles.modalActions, { marginTop: 14 }]}>
+              <Pressable
+                style={[styles.modalBtn, styles.cancelBtn]}
+                onPress={() => setHealthModalVisible(false)}
+              >
+                <Text style={styles.cancelBtnText}>Close Report</Text>
+              </Pressable>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -1690,8 +2544,9 @@ function DataManagement() {
           setFactoryInput("");
         }}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={styles.modalContent}>
+            <ScrollView style={{ width: "100%" }} contentContainerStyle={{ alignItems: "center" }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View style={[styles.warningIconWrapper, { backgroundColor: "#fee2e2" }]}>
               <MaterialIcons name="delete-forever" size={36} color={colors.accent.danger} />
             </View>
@@ -1734,6 +2589,7 @@ function DataManagement() {
                 <Text style={styles.deleteBtnText}>Execute Purge</Text>
               </Pressable>
             </View>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -2121,7 +2977,7 @@ function DataManagement() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.actionPanelTitle}>Full Database Backup Suite</Text>
                   <Text style={styles.actionPanelDesc}>
-                    Create complete snapshots of all 32 collections, or import JSON backup packages with smart merge.
+                    Create complete snapshots of all {COLLECTIONS.length} collections, or import JSON/CSV backups with smart merge.
                   </Text>
                 </View>
               </View>
@@ -2131,15 +2987,59 @@ function DataManagement() {
                   style={({ pressed }) => [styles.actionButton, styles.exportBtn, pressed && styles.actionBtnPressed]}
                   onPress={handleExportFullBackup}
                 >
-                  <MaterialIcons name="cloud-download" size={18} color="#fff" />
-                  <Text style={styles.actionBtnText}>Export All Tables</Text>
+                  <MaterialIcons name="cloud-download" size={16} color="#fff" />
+                  <Text style={styles.actionBtnText}>Export JSON</Text>
                 </Pressable>
                 <Pressable
                   style={({ pressed }) => [styles.actionButton, styles.importBtn, pressed && styles.actionBtnPressed]}
                   onPress={handleImportBackup}
                 >
-                  <MaterialIcons name="cloud-upload" size={18} color="#fff" />
-                  <Text style={styles.actionBtnText}>Import Backup File</Text>
+                  <MaterialIcons name="cloud-upload" size={16} color="#fff" />
+                  <Text style={styles.actionBtnText}>Import JSON</Text>
+                </Pressable>
+                <Pressable
+                  style={({ pressed }) => [styles.actionButton, { backgroundColor: colors.accent.info }, pressed && styles.actionBtnPressed]}
+                  onPress={handlePickCSV}
+                >
+                  <MaterialIcons name="grid-on" size={16} color="#fff" />
+                  <Text style={styles.actionBtnText}>Import CSV</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {/* Auto-Backup & Security Status Card */}
+            <View style={styles.autoBackupStatusCard}>
+              <View style={styles.autoBackupStatusRow}>
+                <View
+                  style={[
+                    styles.autoBackupStatusIcon,
+                    {
+                      backgroundColor: autoBackupStatus.enabled
+                        ? `${colors.accent.success}18`
+                        : `${colors.accent.warning}18`,
+                    },
+                  ]}
+                >
+                  <MaterialIcons
+                    name={autoBackupStatus.enabled ? "schedule" : "schedule-send"}
+                    size={20}
+                    color={autoBackupStatus.enabled ? colors.accent.success : colors.accent.warning}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.autoBackupStatusTitle}>
+                    Auto-Backup: {autoBackupStatus.enabled ? `Active (${autoBackupStatus.frequency})` : "Disabled"}
+                  </Text>
+                  <Text style={styles.autoBackupStatusDesc}>
+                    PIN Protection: {autoBackupStatus.pinEnabled ? "Enabled" : "Off"} • Automated scheduling
+                  </Text>
+                </View>
+                <Pressable
+                  style={styles.autoBackupConfigBtn}
+                  onPress={() => router.push("/settings/backup-restore")}
+                >
+                  <Text style={styles.autoBackupConfigText}>Configure</Text>
+                  <MaterialIcons name="chevron-right" size={16} color={colors.accent.primary} />
                 </Pressable>
               </View>
             </View>
@@ -2245,6 +3145,82 @@ function DataManagement() {
         {/* ════════════ TAB 3: MAINTENANCE & AUDIT TRAIL ════════════ */}
         {activeTab === "maintenance" && (
           <View>
+            {/* Database Health & Diagnostics Card */}
+            <View style={styles.healthCard}>
+              <View style={styles.healthHeaderRow}>
+                <View
+                  style={[
+                    styles.healthIconWrap,
+                    {
+                      backgroundColor:
+                        healthReport && healthReport.score < 80
+                          ? "#fee2e2"
+                          : `${colors.accent.success}18`,
+                    },
+                  ]}
+                >
+                  <MaterialIcons
+                    name={healthReport && healthReport.score < 80 ? "healing" : "verified-user"}
+                    size={22}
+                    color={
+                      healthReport && healthReport.score < 80
+                        ? colors.accent.danger
+                        : colors.accent.success
+                    }
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.healthTitle}>Database Health & Diagnostics</Text>
+                  <Text style={styles.healthSubtitle}>
+                    {healthReport
+                      ? `Integrity Score: ${healthReport.score}% (${healthReport.issues.length} issues detected)`
+                      : "Audit relational consistency, negative stocks & orphaned references."}
+                  </Text>
+                </View>
+                {healthReport && (
+                  <View
+                    style={[
+                      styles.healthScoreBadge,
+                      {
+                        backgroundColor:
+                          healthReport.score >= 90
+                            ? colors.accent.success
+                            : healthReport.score >= 70
+                            ? colors.accent.warning
+                            : colors.accent.danger,
+                      },
+                    ]}
+                  >
+                    <Text style={styles.healthScoreBadgeText}>{healthReport.score}%</Text>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.healthActionsRow}>
+                <Pressable
+                  style={({ pressed }) => [styles.healthAuditBtn, pressed && styles.actionBtnPressed]}
+                  onPress={runDatabaseHealthAudit}
+                  disabled={isScanningHealth}
+                >
+                  <MaterialIcons name="fact-check" size={16} color="#fff" />
+                  <Text style={styles.healthAuditBtnText}>
+                    {isScanningHealth ? "Scanning..." : "Run Health Audit"}
+                  </Text>
+                </Pressable>
+                {healthReport && (
+                  <Pressable
+                    style={styles.healthDetailsBtn}
+                    onPress={() => setHealthModalVisible(true)}
+                  >
+                    <MaterialIcons name="visibility" size={16} color={colors.accent.primary} />
+                    <Text style={styles.healthDetailsBtnText}>
+                      View Report ({healthReport.issues.length})
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
+
             {/* Quick Maintenance Hub */}
             <View style={styles.actionPanelCard}>
               <Text style={styles.actionPanelTitle}>Database Maintenance Utilities</Text>
@@ -3261,6 +4237,326 @@ const getStyles = (theme: any) => {
     factoryConfirmBtnDisabled: {
       backgroundColor: "#fca5a5",
       opacity: 0.6,
+    },
+
+    // Auto-Backup Status Card
+    autoBackupStatusCard: {
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 14,
+      padding: 12,
+      marginBottom: 16,
+    },
+    autoBackupStatusRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+    },
+    autoBackupStatusIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    autoBackupStatusTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    autoBackupStatusDesc: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 2,
+    },
+    autoBackupConfigBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingVertical: 6,
+      paddingHorizontal: 8,
+      borderRadius: 8,
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    autoBackupConfigText: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
+
+    // Health Card & Modal
+    healthCard: {
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 16,
+      padding: 16,
+      marginBottom: 16,
+      ...shadows.card,
+    },
+    healthHeaderRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginBottom: 14,
+    },
+    healthIconWrap: {
+      width: 44,
+      height: 44,
+      borderRadius: 12,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    healthTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: colors.text.primary,
+      marginBottom: 2,
+    },
+    healthSubtitle: {
+      fontSize: 12,
+      color: colors.text.muted,
+      lineHeight: 16,
+    },
+    healthScoreBadge: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+    healthScoreBadgeText: {
+      color: "#fff",
+      fontSize: 12,
+      fontWeight: "800",
+    },
+    healthActionsRow: {
+      flexDirection: "row",
+      gap: 10,
+    },
+    healthAuditBtn: {
+      flex: 1,
+      height: 40,
+      backgroundColor: colors.accent.primary,
+      borderRadius: 10,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+    },
+    healthAuditBtnText: {
+      color: "#fff",
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    healthDetailsBtn: {
+      height: 40,
+      paddingHorizontal: 12,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+    },
+    healthDetailsBtnText: {
+      color: colors.accent.primary,
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    healthScoreBanner: {
+      flexDirection: "row",
+      alignItems: "center",
+      padding: 12,
+      borderWidth: 1.5,
+      borderRadius: 12,
+      width: "100%",
+      marginBottom: 14,
+    },
+    healthScoreLargeText: {
+      fontSize: 28,
+      fontWeight: "900",
+    },
+    healthScoreStatusTitle: {
+      fontSize: 14,
+      fontWeight: "800",
+    },
+    healthScoreStatusSub: {
+      fontSize: 11,
+      color: colors.text.secondary,
+      marginTop: 2,
+    },
+    healthIssueCard: {
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 12,
+      padding: 10,
+      marginBottom: 8,
+    },
+    healthIssueHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 4,
+    },
+    healthIssueTitle: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    healthIssueDesc: {
+      fontSize: 11,
+      color: colors.text.secondary,
+      lineHeight: 15,
+      marginBottom: 6,
+    },
+    autoCleanBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      alignSelf: "flex-start",
+      backgroundColor: colors.accent.warning,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 6,
+      gap: 4,
+      marginTop: 2,
+    },
+    autoCleanBtnText: {
+      color: "#fff",
+      fontSize: 11,
+      fontWeight: "700",
+    },
+
+    // Browser Controls (Limit & View Mode)
+    browserControlsRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 8,
+    },
+    viewModeToggleWrap: {
+      flexDirection: "row",
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 8,
+      padding: 2,
+      gap: 2,
+    },
+    viewModeBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6,
+    },
+    viewModeBtnText: {
+      fontSize: 11,
+      color: colors.text.muted,
+      fontWeight: "600",
+    },
+    limitToggleWrap: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    limitLabel: {
+      fontSize: 11,
+      color: colors.text.muted,
+      fontWeight: "600",
+    },
+    limitBtn: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    limitBtnText: {
+      fontSize: 11,
+      color: colors.text.secondary,
+      fontWeight: "700",
+    },
+    toastBanner: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.accent.success,
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      marginBottom: 8,
+    },
+    toastBannerText: {
+      fontSize: 11,
+      color: colors.accent.success,
+      fontWeight: "700",
+    },
+    docActionMiniBtn: {
+      width: 22,
+      height: 22,
+      borderRadius: 4,
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    sampleFieldsList: {
+      gap: 4,
+      marginTop: 2,
+    },
+    sampleFieldRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "flex-start",
+      gap: 8,
+    },
+    sampleFieldKey: {
+      fontSize: 10,
+      fontWeight: "700",
+      color: colors.text.muted,
+      flexShrink: 0,
+      maxWidth: "40%",
+    },
+    sampleFieldVal: {
+      fontSize: 10,
+      color: colors.text.primary,
+      flex: 1,
+      textAlign: "right",
+    },
+
+    // CSV Modal Styles
+    csvHeadersContainer: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 6,
+      marginBottom: 8,
+    },
+    csvHeaderBadge: {
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 6,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+    },
+    csvHeaderBadgeText: {
+      fontSize: 10,
+      fontWeight: "700",
+      color: colors.text.secondary,
+    },
+    csvPreviewRowText: {
+      fontSize: 10,
+      color: colors.text.secondary,
+      lineHeight: 14,
     },
   });
 };

@@ -9,7 +9,6 @@ import {
   Pressable,
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import * as Contacts from "expo-contacts/legacy";
@@ -178,7 +177,7 @@ export default function ContactsModal({
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior="padding"
         style={styles.modalBg}
       >
         <View style={styles.container}>

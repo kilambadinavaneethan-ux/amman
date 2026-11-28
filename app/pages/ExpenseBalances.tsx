@@ -1,58 +1,59 @@
 import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter, useLocalSearchParams } from "expo-router";
-import React, { useContext, useState, useMemo, useEffect, useCallback } from "react";
-import { useTheme } from "../context/ThemeContext";
-import { useScrollRestoration } from "../context/ScrollContext";
-import { useResponsive } from "../../utils/responsive";
+import { Image } from "expo-image";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  View,
+  View
 } from "react-native";
-import { Image } from "expo-image";
 import Animated, {
   FadeInDown,
 } from "react-native-reanimated";
+import { useResponsive } from "../../utils/responsive";
 import AnimatedPage from "../components/AnimatedPage";
 import BackButton from "../components/BackButton";
+import { useScrollRestoration } from "../context/ScrollContext";
+import { useTheme } from "../context/ThemeContext";
 
 // Contexts
-import { UserContext } from "../context/UserContext";
-import { ExpenseContext } from "../context/ExpenseContext";
-import { RawMaterialSupplierContext } from "../context/RawMaterialSupplierContext";
-import { WorkerContext } from "../context/WorkerContext";
-import { OrderContext } from "../context/OrderContext";
-import { RawMaterialContext } from "../context/RawMaterialContext";
-import { DeliveryPartnerContext } from "../context/DeliveryPartnerContext";
+import { addDoc, collection, deleteDoc, doc, increment, onSnapshot, query, updateDoc, where } from "firebase/firestore";
 import { db, normalizeDateValue } from "../../src/config/firebase";
-import { collection, doc, addDoc, updateDoc, increment, query, where, onSnapshot, deleteDoc } from "firebase/firestore";
 import { getDocsOfflineSafe } from "../../src/utils/offlineHelpers";
 import { roundCurrency } from "../../utils/currency";
 import {
-  computeWorkerFinancialsMap,
+  computeDeliveryBalanceMetrics,
   computeDeliveryFinancialsMap,
   computeExpenseMetrics,
   computeSupplierMetrics,
   computeWorkerBalanceMetrics,
-  computeDeliveryBalanceMetrics,
-  WorkerFinancialSummary,
+  computeWorkerFinancialsMap,
   DeliveryFinancialSummary,
+  getAttendanceUnitRate,
+  getAttendanceWage,
+  WorkerFinancialSummary,
 } from "../../utils/ledgerCalculations";
+import { DeliveryPartnerContext } from "../context/DeliveryPartnerContext";
+import { ExpenseContext } from "../context/ExpenseContext";
+import { OrderContext } from "../context/OrderContext";
+import { RawMaterialContext } from "../context/RawMaterialContext";
+import { RawMaterialSupplierContext } from "../context/RawMaterialSupplierContext";
+import { UserContext } from "../context/UserContext";
+import { WorkerContext } from "../context/WorkerContext";
 
 // Components
-import AnimatedCounter from "../components/AnimatedCounter";
 import { CustomerShareBottomSheet } from "../../src/components/sharing/CustomerShareBottomSheet";
 import { CustomerShareData } from "../../src/types/sharing";
+import AnimatedCounter from "../components/AnimatedCounter";
 import EasyCalendarModal from "../components/EasyCalendarModal";
 
 const CATEGORY_CONFIG: Record<string, { icon: string; color: string; label: string }> = {
@@ -121,129 +122,129 @@ const PendingExpenseCard = React.memo(function PendingExpenseCard({
   styles,
   colors,
 }: PendingExpenseCardProps) {
-    const catInfo = CATEGORY_CONFIG[expense.category] || CATEGORY_CONFIG["Miscellaneous"];
-    const expDate = expense.expenseDate instanceof Date ? expense.expenseDate : new Date(expense.expenseDate);
-    const remainingAmt = roundCurrency(
-      expense.remainingAmount !== undefined
-        ? Number(expense.remainingAmount)
-        : expense.paymentMethod === "Balance"
+  const catInfo = CATEGORY_CONFIG[expense.category] || CATEGORY_CONFIG["Miscellaneous"];
+  const expDate = expense.expenseDate instanceof Date ? expense.expenseDate : new Date(expense.expenseDate);
+  const remainingAmt = roundCurrency(
+    expense.remainingAmount !== undefined
+      ? Number(expense.remainingAmount)
+      : expense.paymentMethod === "Balance"
         ? Number(expense.amount || 0)
         : 0
-    );
-    const paidAmt = roundCurrency(
-      expense.paidAmount !== undefined
-        ? Number(expense.paidAmount)
-        : expense.paymentMethod === "Balance"
+  );
+  const paidAmt = roundCurrency(
+    expense.paidAmount !== undefined
+      ? Number(expense.paidAmount)
+      : expense.paymentMethod === "Balance"
         ? 0
         : Number(expense.amount || 0)
-    );
+  );
 
-    return (
-      <Animated.View
-        entering={FadeInDown.delay(Math.min(index, 5) * 30).duration(200)}
-        style={styles.expenseCard}
+  return (
+    <Animated.View
+      entering={FadeInDown.delay(Math.min(index, 5) * 30).duration(200)}
+      style={styles.expenseCard}
+    >
+      <Pressable
+        onPress={() => onToggleExpand(expense.id)}
+        style={({ pressed }) => pressed && styles.pressedCardFade}
       >
-        <Pressable
-          onPress={() => onToggleExpand(expense.id)}
-          style={({ pressed }) => pressed && styles.pressedCardFade}
-        >
-          <View style={styles.cardHeader}>
-            <View style={[styles.categoryBadge, { backgroundColor: `${catInfo.color}15` }]}>
-              <MaterialIcons name={catInfo.icon as any} size={20} color={catInfo.color} />
+        <View style={styles.cardHeader}>
+          <View style={[styles.categoryBadge, { backgroundColor: `${catInfo.color}15` }]}>
+            <MaterialIcons name={catInfo.icon as any} size={20} color={catInfo.color} />
+          </View>
+          <View style={styles.cardHeaderInfo}>
+            <Text style={styles.expenseTitle} numberOfLines={1}>
+              {expense.title}
+            </Text>
+            <Text style={styles.categoryLabel}>{expense.category}</Text>
+          </View>
+          <View style={styles.cardDateChevronRow}>
+            <Text style={styles.expenseDateText}>
+              {expDate.toLocaleDateString("en-IN", {
+                day: "2-digit",
+                month: "short",
+              })}
+            </Text>
+            <MaterialIcons
+              name={isExpanded ? "expand-less" : "expand-more"}
+              size={20}
+              color={colors.text.muted}
+            />
+          </View>
+        </View>
+
+        <View style={styles.divider} />
+
+        <View style={styles.cardDetailsRow}>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>Total Amount</Text>
+            <Text style={styles.detailValue}>
+              ₹{Number(expense.amount || expense.totalAmount).toLocaleString("en-IN")}
+            </Text>
+          </View>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>Paid</Text>
+            <Text style={[styles.detailValue, { color: colors.accent.success }]}>
+              ₹{paidAmt.toLocaleString("en-IN")}
+            </Text>
+          </View>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>Balance Due</Text>
+            <Text style={[styles.detailValue, { color: colors.accent.danger }]}>
+              ₹{remainingAmt.toLocaleString("en-IN")}
+            </Text>
+          </View>
+        </View>
+      </Pressable>
+
+      {isExpanded && (
+        <Animated.View entering={FadeInDown.duration(200)} style={styles.expenseExpandedBox}>
+          <Text style={styles.expenseExpandedLabel}>Expense Profile / Details</Text>
+          {expense.description ? (
+            <Text style={styles.expenseExpandedDesc}>{expense.description}</Text>
+          ) : (
+            <Text style={styles.expenseExpandedNoDesc}>No description provided for this expense.</Text>
+          )}
+
+          <View style={styles.expenseMetaRow}>
+            <View style={styles.expenseMetaCol}>
+              <Text style={styles.expenseMetaLabel}>Payment Method</Text>
+              <Text style={styles.expenseMetaValue}>{expense.paymentMethod || "Balance / Unpaid"}</Text>
             </View>
-            <View style={styles.cardHeaderInfo}>
-              <Text style={styles.expenseTitle} numberOfLines={1}>
-                {expense.title}
-              </Text>
-              <Text style={styles.categoryLabel}>{expense.category}</Text>
-            </View>
-            <View style={styles.cardDateChevronRow}>
-              <Text style={styles.expenseDateText}>
+            <View style={styles.expenseMetaCol}>
+              <Text style={styles.expenseMetaLabel}>Logged Date</Text>
+              <Text style={styles.expenseMetaValue}>
                 {expDate.toLocaleDateString("en-IN", {
                   day: "2-digit",
                   month: "short",
+                  year: "numeric",
                 })}
               </Text>
-              <MaterialIcons
-                name={isExpanded ? "expand-less" : "expand-more"}
-                size={20}
-                color={colors.text.muted}
+            </View>
+          </View>
+
+          {expense.billImageUrl ? (
+            <View style={styles.expenseInvoiceWrap}>
+              <Text style={styles.expenseInvoiceLabel}>Attached Invoice / Receipt</Text>
+              <Image
+                source={{ uri: expense.billImageUrl }}
+                style={styles.expenseInvoiceImg}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={150}
               />
             </View>
-          </View>
+          ) : null}
+        </Animated.View>
+      )}
 
-          <View style={styles.divider} />
-
-          <View style={styles.cardDetailsRow}>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>Total Amount</Text>
-              <Text style={styles.detailValue}>
-                ₹{Number(expense.amount || expense.totalAmount).toLocaleString("en-IN")}
-              </Text>
-            </View>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>Paid</Text>
-              <Text style={[styles.detailValue, { color: colors.accent.success }]}>
-                ₹{paidAmt.toLocaleString("en-IN")}
-              </Text>
-            </View>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>Balance Due</Text>
-              <Text style={[styles.detailValue, { color: colors.accent.danger }]}>
-                ₹{remainingAmt.toLocaleString("en-IN")}
-              </Text>
-            </View>
-          </View>
-        </Pressable>
-
-        {isExpanded && (
-          <Animated.View entering={FadeInDown.duration(200)} style={styles.expenseExpandedBox}>
-            <Text style={styles.expenseExpandedLabel}>Expense Profile / Details</Text>
-            {expense.description ? (
-              <Text style={styles.expenseExpandedDesc}>{expense.description}</Text>
-            ) : (
-              <Text style={styles.expenseExpandedNoDesc}>No description provided for this expense.</Text>
-            )}
-
-            <View style={styles.expenseMetaRow}>
-              <View style={styles.expenseMetaCol}>
-                <Text style={styles.expenseMetaLabel}>Payment Method</Text>
-                <Text style={styles.expenseMetaValue}>{expense.paymentMethod || "Balance / Unpaid"}</Text>
-              </View>
-              <View style={styles.expenseMetaCol}>
-                <Text style={styles.expenseMetaLabel}>Logged Date</Text>
-                <Text style={styles.expenseMetaValue}>
-                  {expDate.toLocaleDateString("en-IN", {
-                    day: "2-digit",
-                    month: "short",
-                    year: "numeric",
-                  })}
-                </Text>
-              </View>
-            </View>
-
-            {expense.billImageUrl ? (
-              <View style={styles.expenseInvoiceWrap}>
-                <Text style={styles.expenseInvoiceLabel}>Attached Invoice / Receipt</Text>
-                <Image
-                  source={{ uri: expense.billImageUrl }}
-                  style={styles.expenseInvoiceImg}
-                  contentFit="cover"
-                  cachePolicy="memory-disk"
-                  transition={150}
-                />
-              </View>
-            ) : null}
-          </Animated.View>
-        )}
-
-        <Pressable style={styles.payBtn} onPress={() => onPay(expense, "expense")}>
-          <MaterialIcons name="payment" size={16} color="#1A1D27" />
-          <Text style={styles.payBtnText}>Pay Balance</Text>
-        </Pressable>
-      </Animated.View>
-    );
-  }
+      <Pressable style={styles.payBtn} onPress={() => onPay(expense, "expense")}>
+        <MaterialIcons name="payment" size={16} color="#1A1D27" />
+        <Text style={styles.payBtnText}>Pay Balance</Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
 );
 
 interface PendingSupplierCardProps {
@@ -271,112 +272,112 @@ const PendingSupplierCard = React.memo(function PendingSupplierCard({
   styles,
   colors,
 }: PendingSupplierCardProps) {
-    const balance = roundCurrency(supplier.balance || 0);
+  const balance = roundCurrency(supplier.balance || 0);
 
-    return (
-      <Animated.View
-        entering={FadeInDown.delay(Math.min(index, 5) * 30).duration(200)}
-        style={[styles.expenseCard, { borderColor: colors.border.accent, borderWidth: 1 }]}
+  return (
+    <Animated.View
+      entering={FadeInDown.delay(Math.min(index, 5) * 30).duration(200)}
+      style={[styles.expenseCard, { borderColor: colors.border.accent, borderWidth: 1 }]}
+    >
+      <Pressable
+        onPress={() => onOpenDetails(supplier.id)}
+        onLongPress={() => onOpenCalcModal(supplier, "supplier")}
+        delayLongPress={350}
       >
-        <Pressable
-          onPress={() => onOpenDetails(supplier.id)}
-          onLongPress={() => onOpenCalcModal(supplier, "supplier")}
-          delayLongPress={350}
-        >
-          <View style={styles.cardHeader}>
-            <View style={[styles.categoryBadge, { backgroundColor: colors.accent.primaryMuted }]}>
-              <MaterialIcons name="local-shipping" size={20} color={colors.accent.warning} />
-            </View>
-            <View style={styles.cardHeaderInfo}>
-              <View style={styles.cardTitleChipRow}>
-                <Text style={styles.expenseTitle} numberOfLines={1}>
-                  {supplier.name}
-                </Text>
-                <View style={styles.longPressHintChip}>
-                  <MaterialIcons name="calculate" size={11} color={colors.accent.warning} />
-                  <Text style={[styles.longPressHintText, { color: colors.accent.warning }]}>Hold: Accounts</Text>
-                </View>
+        <View style={styles.cardHeader}>
+          <View style={[styles.categoryBadge, { backgroundColor: colors.accent.primaryMuted }]}>
+            <MaterialIcons name="local-shipping" size={20} color={colors.accent.warning} />
+          </View>
+          <View style={styles.cardHeaderInfo}>
+            <View style={styles.cardTitleChipRow}>
+              <Text style={styles.expenseTitle} numberOfLines={1}>
+                {supplier.name}
+              </Text>
+              <View style={styles.longPressHintChip}>
+                <MaterialIcons name="calculate" size={11} color={colors.accent.warning} />
+                <Text style={[styles.longPressHintText, { color: colors.accent.warning }]}>Hold: Accounts</Text>
               </View>
-              <Text style={styles.categoryLabel} numberOfLines={1}>
-                Agent: {supplier.contactPerson || "N/A"}
-              </Text>
             </View>
-            <MaterialIcons name="chevron-right" size={20} color={colors.border.medium} />
+            <Text style={styles.categoryLabel} numberOfLines={1}>
+              Agent: {supplier.contactPerson || "N/A"}
+            </Text>
           </View>
+          <MaterialIcons name="chevron-right" size={20} color={colors.border.medium} />
+        </View>
 
-          <View style={styles.divider} />
+        <View style={styles.divider} />
 
-          <View style={styles.cardDetailsRow}>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>Total Purchased</Text>
-              <Text style={styles.detailValue}>₹{totalPurchased.toLocaleString("en-IN")}</Text>
-            </View>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>Total Paid</Text>
-              <Text style={styles.detailValue}>₹{totalPaid.toLocaleString("en-IN")}</Text>
-            </View>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>{balance < 0 ? "Advance Paid" : "Balance Due"}</Text>
-              <Text style={[styles.detailValue, { color: balance < 0 ? "#10b981" : "#b45309" }]}>
-                ₹{Math.abs(balance).toLocaleString("en-IN")}
-              </Text>
-            </View>
+        <View style={styles.cardDetailsRow}>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>Total Purchased</Text>
+            <Text style={styles.detailValue}>₹{totalPurchased.toLocaleString("en-IN")}</Text>
           </View>
-        </Pressable>
-
-        {balance < 0 ? (
-          <View style={styles.cardBtnRow}>
-            <Pressable
-              style={[styles.payBtnFlex, { backgroundColor: colors.accent.danger }]}
-              onPress={() => onPay(supplier, "supplier", false)}
-            >
-              <MaterialIcons name="add-circle-outline" size={16} color="#ffffff" />
-              <Text style={[styles.payBtnText, { color: "#ffffff" }]}>Pay Advance</Text>
-            </Pressable>
-
-            <Pressable
-              style={[styles.repayBtnFlex, styles.repayBtnSurface]}
-              onPress={() => onPay(supplier, "supplier", true)}
-            >
-              <MaterialIcons name="remove-circle-outline" size={16} color="#10b981" />
-              <Text style={[styles.repayBtnText, { color: "#10b981" }]}>Repay Advance</Text>
-            </Pressable>
-
-            <Pressable
-              style={[
-                styles.shareBtnFlex,
-                { borderColor: `${colors.accent.warning}50`, backgroundColor: `${colors.accent.warning}15` },
-              ]}
-              onPress={() => onShare(supplier, "supplier")}
-            >
-              <MaterialIcons name="share" size={15} color={colors.accent.warning} />
-            </Pressable>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>Total Paid</Text>
+            <Text style={styles.detailValue}>₹{totalPaid.toLocaleString("en-IN")}</Text>
           </View>
-        ) : (
-          <View style={styles.cardBtnRow}>
-            <Pressable
-              style={[styles.payBtnFlex, { backgroundColor: colors.accent.warning }]}
-              onPress={() => onPay(supplier, "supplier", false)}
-            >
-              <MaterialIcons name="payment" size={16} color="#1A1D27" />
-              <Text style={[styles.payBtnText, { color: "#1A1D27" }]}>Pay Balance</Text>
-            </Pressable>
-
-            <Pressable
-              style={[
-                styles.shareBtnFlex,
-                { borderColor: `${colors.accent.warning}50`, backgroundColor: `${colors.accent.warning}15` },
-              ]}
-              onPress={() => onShare(supplier, "supplier")}
-            >
-              <MaterialIcons name="share" size={15} color={colors.accent.warning} />
-              <Text style={[styles.shareBtnLabel, { color: colors.accent.warning }]}>Share</Text>
-            </Pressable>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>{balance < 0 ? "Advance Paid" : "Balance Due"}</Text>
+            <Text style={[styles.detailValue, { color: balance < 0 ? "#10b981" : "#b45309" }]}>
+              ₹{Math.abs(balance).toLocaleString("en-IN")}
+            </Text>
           </View>
-        )}
-      </Animated.View>
-    );
-  }
+        </View>
+      </Pressable>
+
+      {balance < 0 ? (
+        <View style={styles.cardBtnRow}>
+          <Pressable
+            style={[styles.payBtnFlex, { backgroundColor: colors.accent.danger }]}
+            onPress={() => onPay(supplier, "supplier", false)}
+          >
+            <MaterialIcons name="add-circle-outline" size={16} color="#ffffff" />
+            <Text style={[styles.payBtnText, { color: "#ffffff" }]}>Pay Advance</Text>
+          </Pressable>
+
+          <Pressable
+            style={[styles.repayBtnFlex, styles.repayBtnSurface]}
+            onPress={() => onPay(supplier, "supplier", true)}
+          >
+            <MaterialIcons name="remove-circle-outline" size={16} color="#10b981" />
+            <Text style={[styles.repayBtnText, { color: "#10b981" }]}>Repay Advance</Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              styles.shareBtnFlex,
+              { borderColor: `${colors.accent.warning}50`, backgroundColor: `${colors.accent.warning}15` },
+            ]}
+            onPress={() => onShare(supplier, "supplier")}
+          >
+            <MaterialIcons name="share" size={15} color={colors.accent.warning} />
+          </Pressable>
+        </View>
+      ) : (
+        <View style={styles.cardBtnRow}>
+          <Pressable
+            style={[styles.payBtnFlex, { backgroundColor: colors.accent.warning }]}
+            onPress={() => onPay(supplier, "supplier", false)}
+          >
+            <MaterialIcons name="payment" size={16} color="#1A1D27" />
+            <Text style={[styles.payBtnText, { color: "#1A1D27" }]}>Pay Balance</Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              styles.shareBtnFlex,
+              { borderColor: `${colors.accent.warning}50`, backgroundColor: `${colors.accent.warning}15` },
+            ]}
+            onPress={() => onShare(supplier, "supplier")}
+          >
+            <MaterialIcons name="share" size={15} color={colors.accent.warning} />
+            <Text style={[styles.shareBtnLabel, { color: colors.accent.warning }]}>Share</Text>
+          </Pressable>
+        </View>
+      )}
+    </Animated.View>
+  );
+}
 );
 
 interface PendingWorkerCardProps {
@@ -402,126 +403,126 @@ const PendingWorkerCard = React.memo(function PendingWorkerCard({
   styles,
   colors,
 }: PendingWorkerCardProps) {
-    const pending = roundCurrency(
-      fin
-        ? fin.pending
-        : worker.totalPending !== undefined
+  const pending = roundCurrency(
+    fin
+      ? fin.pending
+      : worker.totalPending !== undefined
         ? Number(worker.totalPending)
         : Number(worker.totalWages || 0) - Number(worker.totalPaid || 0)
-    );
-    const storedAdvance = roundCurrency(worker.advanceAmount || 0);
-    const effectiveAdvance = roundCurrency(
-      fin ? fin.effectiveAdvance : pending < 0 ? Math.abs(pending) : storedAdvance
-    );
-    const isAdvance = fin ? fin.isAdvance : pending < 0 || (pending === 0 && storedAdvance > 0);
-    const totalEarned = roundCurrency(fin ? fin.totalEarned : Number(worker.totalWages || 0));
-    const totalPaid = roundCurrency(fin ? fin.totalPaid : Number(worker.totalPaid || 0));
-    const roleIcon = WORKER_ROLE_ICONS[worker.role] || "person";
+  );
+  const storedAdvance = roundCurrency(worker.advanceAmount || 0);
+  const effectiveAdvance = roundCurrency(
+    fin ? fin.effectiveAdvance : pending < 0 ? Math.abs(pending) : storedAdvance
+  );
+  const isAdvance = fin ? fin.isAdvance : pending < 0 || (pending === 0 && storedAdvance > 0);
+  const totalEarned = roundCurrency(fin ? fin.totalEarned : Number(worker.totalWages || 0));
+  const totalPaid = roundCurrency(fin ? fin.totalPaid : Number(worker.totalPaid || 0));
+  const roleIcon = WORKER_ROLE_ICONS[worker.role] || "person";
 
-    return (
-      <Animated.View
-        entering={FadeInDown.delay(Math.min(index, 5) * 30).duration(200)}
-        style={[styles.expenseCard, { borderColor: colors.border.accent, borderWidth: 1 }]}
+  return (
+    <Animated.View
+      entering={FadeInDown.delay(Math.min(index, 5) * 30).duration(200)}
+      style={[styles.expenseCard, { borderColor: colors.border.accent, borderWidth: 1 }]}
+    >
+      <Pressable
+        onPress={() => onOpenDetails(worker.id)}
+        onLongPress={() => onOpenCalcModal(worker, "worker")}
+        delayLongPress={350}
       >
-        <Pressable
-          onPress={() => onOpenDetails(worker.id)}
-          onLongPress={() => onOpenCalcModal(worker, "worker")}
-          delayLongPress={350}
-        >
-          <View style={styles.cardHeader}>
-            <View style={[styles.categoryBadge, { backgroundColor: colors.accent.primaryMuted }]}>
-              <MaterialIcons name={roleIcon as any} size={20} color={colors.accent.primary} />
-            </View>
-            <View style={styles.cardHeaderInfo}>
-              <View style={styles.cardTitleChipRow}>
-                <Text style={styles.expenseTitle} numberOfLines={1}>
-                  {worker.name}
-                </Text>
-                <View style={styles.longPressHintChip}>
-                  <MaterialIcons name="calculate" size={11} color={colors.accent.primary} />
-                  <Text style={[styles.longPressHintText, { color: colors.accent.primary }]}>Hold: Accounts</Text>
-                </View>
+        <View style={styles.cardHeader}>
+          <View style={[styles.categoryBadge, { backgroundColor: colors.accent.primaryMuted }]}>
+            <MaterialIcons name={roleIcon as any} size={20} color={colors.accent.primary} />
+          </View>
+          <View style={styles.cardHeaderInfo}>
+            <View style={styles.cardTitleChipRow}>
+              <Text style={styles.expenseTitle} numberOfLines={1}>
+                {worker.name}
+              </Text>
+              <View style={styles.longPressHintChip}>
+                <MaterialIcons name="calculate" size={11} color={colors.accent.primary} />
+                <Text style={[styles.longPressHintText, { color: colors.accent.primary }]}>Hold: Accounts</Text>
               </View>
-              <Text style={styles.categoryLabel} numberOfLines={1}>
-                {worker.role || "Worker"} • {worker.billingSystem === "Piece-Rate" ? "Piece-Rate" : "Time-Based"}
-              </Text>
             </View>
-            <MaterialIcons name="chevron-right" size={20} color="#363B4D" />
+            <Text style={styles.categoryLabel} numberOfLines={1}>
+              {worker.role || "Worker"} • {worker.billingSystem === "Piece-Rate" ? "Piece-Rate" : "Time-Based"}
+            </Text>
           </View>
+          <MaterialIcons name="chevron-right" size={20} color="#363B4D" />
+        </View>
 
-          <View style={styles.divider} />
+        <View style={styles.divider} />
 
-          <View style={styles.cardDetailsRow}>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>Total Earned</Text>
-              <Text style={styles.detailValue}>₹{totalEarned.toLocaleString("en-IN")}</Text>
-            </View>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>Total Paid</Text>
-              <Text style={[styles.detailValue, { color: "#00D68F" }]}>₹{totalPaid.toLocaleString("en-IN")}</Text>
-            </View>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>{isAdvance ? "Advance Paid" : "Pending Due"}</Text>
-              <Text style={[styles.detailValue, { color: isAdvance ? "#10b981" : "#8B5CF6" }]}>
-                ₹{(isAdvance ? effectiveAdvance : Math.abs(pending)).toLocaleString("en-IN")}
-              </Text>
-            </View>
+        <View style={styles.cardDetailsRow}>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>Total Earned</Text>
+            <Text style={styles.detailValue}>₹{totalEarned.toLocaleString("en-IN")}</Text>
           </View>
-        </Pressable>
-
-        {pending < 0 ? (
-          <View style={styles.cardBtnRow}>
-            <Pressable
-              style={[styles.payBtnFlex, { backgroundColor: colors.accent.danger }]}
-              onPress={() => onPay(worker, "worker", false)}
-            >
-              <MaterialIcons name="add-circle-outline" size={16} color="#ffffff" />
-              <Text style={[styles.payBtnText, { color: "#ffffff" }]}>Pay Advance</Text>
-            </Pressable>
-
-            <Pressable
-              style={[styles.repayBtnFlex, styles.repayBtnSurface]}
-              onPress={() => onPay(worker, "worker", true)}
-            >
-              <MaterialIcons name="remove-circle-outline" size={16} color="#10b981" />
-              <Text style={[styles.repayBtnText, { color: "#10b981" }]}>Repay Advance</Text>
-            </Pressable>
-
-            <Pressable
-              style={[
-                styles.shareBtnFlex,
-                { borderColor: `${colors.accent.primary}50`, backgroundColor: `${colors.accent.primary}15` },
-              ]}
-              onPress={() => onShare(worker, "worker")}
-            >
-              <MaterialIcons name="share" size={15} color={colors.accent.primary} />
-            </Pressable>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>Total Paid</Text>
+            <Text style={[styles.detailValue, { color: "#00D68F" }]}>₹{totalPaid.toLocaleString("en-IN")}</Text>
           </View>
-        ) : (
-          <View style={styles.cardBtnRow}>
-            <Pressable
-              style={[styles.payBtnFlex, { backgroundColor: colors.accent.primary }]}
-              onPress={() => onPay(worker, "worker", false)}
-            >
-              <MaterialIcons name="payment" size={16} color="#1A1D27" />
-              <Text style={[styles.payBtnText, { color: "#1A1D27" }]}>Pay Balance</Text>
-            </Pressable>
-
-            <Pressable
-              style={[
-                styles.shareBtnFlex,
-                { borderColor: `${colors.accent.primary}50`, backgroundColor: `${colors.accent.primary}15` },
-              ]}
-              onPress={() => onShare(worker, "worker")}
-            >
-              <MaterialIcons name="share" size={15} color={colors.accent.primary} />
-              <Text style={[styles.shareBtnLabel, { color: colors.accent.primary }]}>Share</Text>
-            </Pressable>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>{isAdvance ? "Advance Paid" : "Pending Due"}</Text>
+            <Text style={[styles.detailValue, { color: isAdvance ? "#10b981" : "#8B5CF6" }]}>
+              ₹{(isAdvance ? effectiveAdvance : Math.abs(pending)).toLocaleString("en-IN")}
+            </Text>
           </View>
-        )}
-      </Animated.View>
-    );
-  }
+        </View>
+      </Pressable>
+
+      {pending < 0 ? (
+        <View style={styles.cardBtnRow}>
+          <Pressable
+            style={[styles.payBtnFlex, { backgroundColor: colors.accent.danger }]}
+            onPress={() => onPay(worker, "worker", false)}
+          >
+            <MaterialIcons name="add-circle-outline" size={16} color="#ffffff" />
+            <Text style={[styles.payBtnText, { color: "#ffffff" }]}>Pay Advance</Text>
+          </Pressable>
+
+          <Pressable
+            style={[styles.repayBtnFlex, styles.repayBtnSurface]}
+            onPress={() => onPay(worker, "worker", true)}
+          >
+            <MaterialIcons name="remove-circle-outline" size={16} color="#10b981" />
+            <Text style={[styles.repayBtnText, { color: "#10b981" }]}>Repay Advance</Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              styles.shareBtnFlex,
+              { borderColor: `${colors.accent.primary}50`, backgroundColor: `${colors.accent.primary}15` },
+            ]}
+            onPress={() => onShare(worker, "worker")}
+          >
+            <MaterialIcons name="share" size={15} color={colors.accent.primary} />
+          </Pressable>
+        </View>
+      ) : (
+        <View style={styles.cardBtnRow}>
+          <Pressable
+            style={[styles.payBtnFlex, { backgroundColor: colors.accent.primary }]}
+            onPress={() => onPay(worker, "worker", false)}
+          >
+            <MaterialIcons name="payment" size={16} color="#1A1D27" />
+            <Text style={[styles.payBtnText, { color: "#1A1D27" }]}>Pay Balance</Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              styles.shareBtnFlex,
+              { borderColor: `${colors.accent.primary}50`, backgroundColor: `${colors.accent.primary}15` },
+            ]}
+            onPress={() => onShare(worker, "worker")}
+          >
+            <MaterialIcons name="share" size={15} color={colors.accent.primary} />
+            <Text style={[styles.shareBtnLabel, { color: colors.accent.primary }]}>Share</Text>
+          </Pressable>
+        </View>
+      )}
+    </Animated.View>
+  );
+}
 );
 
 interface PendingDeliveryCardProps {
@@ -547,114 +548,114 @@ const PendingDeliveryCard = React.memo(function PendingDeliveryCard({
   styles,
   colors,
 }: PendingDeliveryCardProps) {
-    const pending = roundCurrency(fin ? fin.pending : Number(partner.totalPending || 0));
-    const totalPaid = roundCurrency(fin ? fin.totalPaid : Number(partner.totalPaid || 0));
-    const totalEarned = roundCurrency(fin ? fin.totalEarned : Number(partner.totalPayable || 0));
+  const pending = roundCurrency(fin ? fin.pending : Number(partner.totalPending || 0));
+  const totalPaid = roundCurrency(fin ? fin.totalPaid : Number(partner.totalPaid || 0));
+  const totalEarned = roundCurrency(fin ? fin.totalEarned : Number(partner.totalPayable || 0));
 
-    return (
-      <Animated.View
-        entering={FadeInDown.delay(Math.min(index, 5) * 30).duration(200)}
-        style={[styles.expenseCard, { borderColor: `${colors.accent.info}40`, borderWidth: 1 }]}
+  return (
+    <Animated.View
+      entering={FadeInDown.delay(Math.min(index, 5) * 30).duration(200)}
+      style={[styles.expenseCard, { borderColor: `${colors.accent.info}40`, borderWidth: 1 }]}
+    >
+      <Pressable
+        onPress={() => onOpenDetails(partner.id)}
+        onLongPress={() => onOpenCalcModal(partner, "delivery")}
+        delayLongPress={350}
       >
-        <Pressable
-          onPress={() => onOpenDetails(partner.id)}
-          onLongPress={() => onOpenCalcModal(partner, "delivery")}
-          delayLongPress={350}
-        >
-          <View style={styles.cardHeader}>
-            <View style={[styles.categoryBadge, { backgroundColor: `${colors.accent.info}18` }]}>
-              <MaterialIcons name="local-shipping" size={20} color={colors.accent.info} />
-            </View>
-            <View style={styles.cardHeaderInfo}>
-              <View style={styles.cardTitleChipRow}>
-                <Text style={styles.expenseTitle} numberOfLines={1}>
-                  {partner.name}
-                </Text>
-                <View style={styles.longPressHintChip}>
-                  <MaterialIcons name="calculate" size={11} color={colors.accent.info} />
-                  <Text style={[styles.longPressHintText, { color: colors.accent.info }]}>Hold: Accounts</Text>
-                </View>
+        <View style={styles.cardHeader}>
+          <View style={[styles.categoryBadge, { backgroundColor: `${colors.accent.info}18` }]}>
+            <MaterialIcons name="local-shipping" size={20} color={colors.accent.info} />
+          </View>
+          <View style={styles.cardHeaderInfo}>
+            <View style={styles.cardTitleChipRow}>
+              <Text style={styles.expenseTitle} numberOfLines={1}>
+                {partner.name}
+              </Text>
+              <View style={styles.longPressHintChip}>
+                <MaterialIcons name="calculate" size={11} color={colors.accent.info} />
+                <Text style={[styles.longPressHintText, { color: colors.accent.info }]}>Hold: Accounts</Text>
               </View>
-              <Text style={styles.categoryLabel} numberOfLines={1}>
-                Vehicle: {partner.vehicleNo || partner.vehicleNumber || "N/A"} • Phone: {partner.phone || partner.mobile || "N/A"}
-              </Text>
             </View>
-            <MaterialIcons name="chevron-right" size={20} color="#363B4D" />
+            <Text style={styles.categoryLabel} numberOfLines={1}>
+              Vehicle: {partner.vehicleNo || partner.vehicleNumber || "N/A"} • Phone: {partner.phone || partner.mobile || "N/A"}
+            </Text>
           </View>
+          <MaterialIcons name="chevron-right" size={20} color="#363B4D" />
+        </View>
 
-          <View style={styles.divider} />
+        <View style={styles.divider} />
 
-          <View style={styles.cardDetailsRow}>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>Total Owed</Text>
-              <Text style={styles.detailValue}>₹{totalEarned.toLocaleString("en-IN")}</Text>
-            </View>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>Total Paid</Text>
-              <Text style={[styles.detailValue, { color: "#10b981" }]}>₹{totalPaid.toLocaleString("en-IN")}</Text>
-            </View>
-            <View style={styles.detailCol}>
-              <Text style={styles.detailLabel}>{pending < 0 ? "Advance Paid" : "Pending Due"}</Text>
-              <Text style={[styles.detailValue, { color: pending < 0 ? "#10b981" : colors.accent.info }]}>
-                ₹{Math.abs(pending).toLocaleString("en-IN")}
-              </Text>
-            </View>
+        <View style={styles.cardDetailsRow}>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>Total Owed</Text>
+            <Text style={styles.detailValue}>₹{totalEarned.toLocaleString("en-IN")}</Text>
           </View>
-        </Pressable>
-
-        {pending < 0 ? (
-          <View style={styles.cardBtnRow}>
-            <Pressable
-              style={[styles.payBtnFlex, { backgroundColor: colors.accent.danger }]}
-              onPress={() => onPay(partner, "delivery", false)}
-            >
-              <MaterialIcons name="add-circle-outline" size={16} color="#ffffff" />
-              <Text style={[styles.payBtnText, { color: "#ffffff" }]}>Pay Advance</Text>
-            </Pressable>
-
-            <Pressable
-              style={[styles.repayBtnFlex, styles.repayBtnSurface]}
-              onPress={() => onPay(partner, "delivery", true)}
-            >
-              <MaterialIcons name="remove-circle-outline" size={16} color="#10b981" />
-              <Text style={[styles.repayBtnText, { color: "#10b981" }]}>Repay Advance</Text>
-            </Pressable>
-
-            <Pressable
-              style={[
-                styles.shareBtnFlex,
-                { borderColor: `${colors.accent.info}50`, backgroundColor: `${colors.accent.info}15` },
-              ]}
-              onPress={() => onShare(partner, "delivery")}
-            >
-              <MaterialIcons name="share" size={15} color={colors.accent.info} />
-            </Pressable>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>Total Paid</Text>
+            <Text style={[styles.detailValue, { color: "#10b981" }]}>₹{totalPaid.toLocaleString("en-IN")}</Text>
           </View>
-        ) : (
-          <View style={styles.cardBtnRow}>
-            <Pressable
-              style={[styles.payBtnFlex, { backgroundColor: colors.accent.info }]}
-              onPress={() => onPay(partner, "delivery", false)}
-            >
-              <MaterialIcons name="payment" size={16} color="#1A1D27" />
-              <Text style={[styles.payBtnText, { color: "#1A1D27" }]}>Pay Balance</Text>
-            </Pressable>
-
-            <Pressable
-              style={[
-                styles.shareBtnFlex,
-                { borderColor: `${colors.accent.info}50`, backgroundColor: `${colors.accent.info}15` },
-              ]}
-              onPress={() => onShare(partner, "delivery")}
-            >
-              <MaterialIcons name="share" size={15} color={colors.accent.info} />
-              <Text style={[styles.shareBtnLabel, { color: colors.accent.info }]}>Share</Text>
-            </Pressable>
+          <View style={styles.detailCol}>
+            <Text style={styles.detailLabel}>{pending < 0 ? "Advance Paid" : "Pending Due"}</Text>
+            <Text style={[styles.detailValue, { color: pending < 0 ? "#10b981" : colors.accent.info }]}>
+              ₹{Math.abs(pending).toLocaleString("en-IN")}
+            </Text>
           </View>
-        )}
-      </Animated.View>
-    );
-  }
+        </View>
+      </Pressable>
+
+      {pending < 0 ? (
+        <View style={styles.cardBtnRow}>
+          <Pressable
+            style={[styles.payBtnFlex, { backgroundColor: colors.accent.danger }]}
+            onPress={() => onPay(partner, "delivery", false)}
+          >
+            <MaterialIcons name="add-circle-outline" size={16} color="#ffffff" />
+            <Text style={[styles.payBtnText, { color: "#ffffff" }]}>Pay Advance</Text>
+          </Pressable>
+
+          <Pressable
+            style={[styles.repayBtnFlex, styles.repayBtnSurface]}
+            onPress={() => onPay(partner, "delivery", true)}
+          >
+            <MaterialIcons name="remove-circle-outline" size={16} color="#10b981" />
+            <Text style={[styles.repayBtnText, { color: "#10b981" }]}>Repay Advance</Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              styles.shareBtnFlex,
+              { borderColor: `${colors.accent.info}50`, backgroundColor: `${colors.accent.info}15` },
+            ]}
+            onPress={() => onShare(partner, "delivery")}
+          >
+            <MaterialIcons name="share" size={15} color={colors.accent.info} />
+          </Pressable>
+        </View>
+      ) : (
+        <View style={styles.cardBtnRow}>
+          <Pressable
+            style={[styles.payBtnFlex, { backgroundColor: colors.accent.info }]}
+            onPress={() => onPay(partner, "delivery", false)}
+          >
+            <MaterialIcons name="payment" size={16} color="#1A1D27" />
+            <Text style={[styles.payBtnText, { color: "#1A1D27" }]}>Pay Balance</Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              styles.shareBtnFlex,
+              { borderColor: `${colors.accent.info}50`, backgroundColor: `${colors.accent.info}15` },
+            ]}
+            onPress={() => onShare(partner, "delivery")}
+          >
+            <MaterialIcons name="share" size={15} color={colors.accent.info} />
+            <Text style={[styles.shareBtnLabel, { color: colors.accent.info }]}>Share</Text>
+          </Pressable>
+        </View>
+      )}
+    </Animated.View>
+  );
+}
 );
 
 interface PaymentHistoryRowProps {
@@ -669,35 +670,35 @@ const PaymentHistoryRow = React.memo(function PaymentHistoryRow({
   styles,
 }: PaymentHistoryRowProps) {
   return (
-  <View style={styles.historyRow}>
-    <View style={styles.historyLeft}>
-      <View style={[styles.historyIconBox, { backgroundColor: `${payment.iconColor}18` }]}>
-        <MaterialIcons name={payment.icon as any} size={20} color={payment.iconColor} />
+    <View style={styles.historyRow}>
+      <View style={styles.historyLeft}>
+        <View style={[styles.historyIconBox, { backgroundColor: `${payment.iconColor}18` }]}>
+          <MaterialIcons name={payment.icon as any} size={20} color={payment.iconColor} />
+        </View>
+        <View style={styles.historyInfoCol}>
+          <Text style={styles.historyTitle} numberOfLines={1}>
+            {payment.title}
+          </Text>
+          <Text style={styles.historyDetails} numberOfLines={1}>
+            {payment.category} • {payment.paymentMethod}
+            {payment.notes ? ` • ${payment.notes}` : ""}
+          </Text>
+        </View>
       </View>
-      <View style={styles.historyInfoCol}>
-        <Text style={styles.historyTitle} numberOfLines={1}>
-          {payment.title}
+      <View style={styles.historyRightCol}>
+        <Text style={[styles.historyAmt, { color: payment.amount < 0 ? "#ef4444" : "#10b981" }]}>
+          {payment.amount < 0 ? "-" : ""}₹{Math.abs(Number(payment.amount)).toLocaleString("en-IN")}
         </Text>
-        <Text style={styles.historyDetails} numberOfLines={1}>
-          {payment.category} • {payment.paymentMethod}
-          {payment.notes ? ` • ${payment.notes}` : ""}
+        <Text style={styles.historyTime}>
+          {getDayLabel(payment.paidAt)}{" "}
+          {payment.paidAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </Text>
+        <Pressable style={styles.undoPaymentBtn} onPress={() => onUndo(payment)}>
+          <MaterialIcons name="undo" size={12} color="#ef4444" />
+          <Text style={styles.undoPaymentBtnText}>Undo</Text>
+        </Pressable>
       </View>
     </View>
-    <View style={styles.historyRightCol}>
-      <Text style={[styles.historyAmt, { color: payment.amount < 0 ? "#ef4444" : "#10b981" }]}>
-        {payment.amount < 0 ? "-" : ""}₹{Math.abs(Number(payment.amount)).toLocaleString("en-IN")}
-      </Text>
-      <Text style={styles.historyTime}>
-        {getDayLabel(payment.paidAt)}{" "}
-        {payment.paidAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-      </Text>
-      <Pressable style={styles.undoPaymentBtn} onPress={() => onUndo(payment)}>
-        <MaterialIcons name="undo" size={12} color="#ef4444" />
-        <Text style={styles.undoPaymentBtnText}>Undo</Text>
-      </Pressable>
-    </View>
-  </View>
   );
 });
 
@@ -726,8 +727,8 @@ const AccountLedgerRow = React.memo(function AccountLedgerRow({
     balVal < 0
       ? `${colors.accent.success}18`
       : balVal > 0
-      ? `${colors.accent.danger}18`
-      : `${colors.border.subtle}40`;
+        ? `${colors.accent.danger}18`
+        : `${colors.border.subtle}40`;
 
   return (
     <View
@@ -978,7 +979,6 @@ export default function ExpenseBalances() {
   const [deliveryPayments, setDeliveryPayments] = useState<any[]>([]);
   const [workerAttendance, setWorkerAttendance] = useState<any[]>([]);
   const [deliveryTrips, setDeliveryTrips] = useState<any[]>([]);
-  const [workerBonuses, setWorkerBonuses] = useState<any[]>([]);
   const [deliveryBonuses, setDeliveryBonuses] = useState<any[]>([]);
   const [attendanceLoaded, setAttendanceLoaded] = useState(false);
 
@@ -1023,15 +1023,6 @@ export default function ExpenseBalances() {
       setDeliveryTrips(docs);
     }, (err) => console.log("deliveryTrips error in ExpenseBalances:", err));
 
-    const unsubWorkerBonuses = onSnapshot(collection(db, "workerBonuses"), (snapshot) => {
-      const docs = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...d.data(),
-        createdAt: normalizeDateValue(d.data().createdAt),
-      }));
-      setWorkerBonuses(docs);
-    }, (err) => console.log("workerBonuses error in ExpenseBalances:", err));
-
     const unsubDeliveryBonuses = onSnapshot(collection(db, "deliveryPartnerBonuses"), (snapshot) => {
       const docs = snapshot.docs.map((d) => ({
         id: d.id,
@@ -1046,7 +1037,6 @@ export default function ExpenseBalances() {
       unsubDeliveryPay();
       unsubWorkerAtt();
       unsubTrips();
-      unsubWorkerBonuses();
       unsubDeliveryBonuses();
     };
   }, []);
@@ -1151,8 +1141,8 @@ export default function ExpenseBalances() {
     (suppliers || []).forEach((supplier: any) => {
       const orderOffsets = roundCurrency(
         (rawOrderOffsetByKey.get(String(supplier.id)) || 0) +
-          (rawOrderOffsetByKey.get(`sup_${supplier.id}`) || 0) +
-          (rawOrderOffsetByKey.get(`supplier_${supplier.id}`) || 0)
+        (rawOrderOffsetByKey.get(`sup_${supplier.id}`) || 0) +
+        (rawOrderOffsetByKey.get(`supplier_${supplier.id}`) || 0)
       );
       map.set(supplier.id, {
         totalPurchased: purchasedBySup.get(supplier.id) || 0,
@@ -1290,16 +1280,16 @@ export default function ExpenseBalances() {
 
   // Filter pending expenses
   const pendingExpenses = useMemo(() => (expenses || []).filter((e: any) => {
-    const remaining = e.remainingAmount !== undefined 
-      ? Number(e.remainingAmount) 
+    const remaining = e.remainingAmount !== undefined
+      ? Number(e.remainingAmount)
       : (e.paymentMethod === "Balance" ? Number(e.amount || 0) : 0);
-    
+
     const isPending = remaining > 0;
-    const matchesSearch = 
+    const matchesSearch =
       !searchQuery ||
       e.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       e.category?.toLowerCase().includes(searchQuery.toLowerCase());
-    
+
     return isPending && matchesSearch;
   }), [expenses, searchQuery]);
 
@@ -1332,7 +1322,7 @@ export default function ExpenseBalances() {
   // Filter suppliers (pending balance, advance paid, or search match)
   const pendingSuppliers = useMemo(() => (suppliers || []).filter((s: any) => {
     const balance = Number(s.balance || 0);
-    const matchesSearch = 
+    const matchesSearch =
       !searchQuery ||
       s.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       s.contactPerson?.toLowerCase().includes(searchQuery.toLowerCase());
@@ -1345,8 +1335,8 @@ export default function ExpenseBalances() {
     const pending = fin
       ? fin.pending
       : (w.totalPending !== undefined
-          ? Number(w.totalPending)
-          : (Number(w.totalWages || 0) - Number(w.totalPaid || 0)));
+        ? Number(w.totalPending)
+        : (Number(w.totalWages || 0) - Number(w.totalPaid || 0)));
     const storedAdvance = Number(w.advanceAmount || 0);
 
     const hasBalanceOrAdvance = pending !== 0 || storedAdvance > 0;
@@ -1479,10 +1469,10 @@ export default function ExpenseBalances() {
     const isAdvanceOrRepay = initialRepayMode || (
       type === "supplier" && Number(effectiveTarget.balance || 0) < 0
     ) || (
-      type === "worker" && ((effectiveTarget.totalPending !== undefined ? Number(effectiveTarget.totalPending) : (Number(effectiveTarget.totalWages || 0) - Number(effectiveTarget.totalPaid || 0))) < 0 || Number(effectiveTarget.advanceAmount || 0) > 0)
-    ) || (
-      type === "delivery" && partnerPending < 0
-    );
+        type === "worker" && ((effectiveTarget.totalPending !== undefined ? Number(effectiveTarget.totalPending) : (Number(effectiveTarget.totalWages || 0) - Number(effectiveTarget.totalPaid || 0))) < 0 || Number(effectiveTarget.advanceAmount || 0) > 0)
+      ) || (
+        type === "delivery" && partnerPending < 0
+      );
 
     if (isAdvanceOrRepay) {
       setPayAmount("");
@@ -1521,8 +1511,8 @@ export default function ExpenseBalances() {
     const payAmtNum = parseFloat(payAmount);
     let remaining = 0;
     if (payTargetType === "expense") {
-      remaining = selectedTarget.remainingAmount !== undefined 
-        ? Number(selectedTarget.remainingAmount) 
+      remaining = selectedTarget.remainingAmount !== undefined
+        ? Number(selectedTarget.remainingAmount)
         : (selectedTarget.paymentMethod === "Balance" ? Number(selectedTarget.amount || 0) : 0);
     } else if (payTargetType === "supplier") {
       remaining = Number(selectedTarget.balance || 0);
@@ -1540,7 +1530,7 @@ export default function ExpenseBalances() {
 
     if (payTargetType === "expense" && payAmtNum > remaining) {
       Alert.alert(
-        "Excessive Amount", 
+        "Excessive Amount",
         `Payment amount for a direct expense item cannot exceed outstanding balance of ₹${remaining.toLocaleString("en-IN")}.`
       );
       return;
@@ -1625,7 +1615,7 @@ export default function ExpenseBalances() {
           totalPending: increment(-loggedAmount),
           updatedAt: new Date(),
         });
-        
+
         // Auto-update matching pending trips to "Paid"
         const tripsRef = collection(db, "deliveryTrips");
         const q = query(
@@ -1635,7 +1625,7 @@ export default function ExpenseBalances() {
         );
         const tripSnap = await getDocsOfflineSafe(q);
         const pendingTrips = tripSnap.docs.map((d: any) => ({ ref: d.ref, ...d.data() } as any));
-        
+
         // Sort in-memory by createdAt ascending
         pendingTrips.sort((a: any, b: any) => {
           const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
@@ -1657,7 +1647,7 @@ export default function ExpenseBalances() {
         }
         result = true;
       }
-      
+
       if (result) {
         setShowSuccessAnim(true);
         setTimeout(() => {
@@ -1888,31 +1878,26 @@ export default function ExpenseBalances() {
       const wId = target.id;
       const rawEntries: any[] = [];
       const isPieceRate = target.billingSystem === "Piece-Rate";
-      const pieceRate = Number(target.pieceRate || 0);
-      const dailyWage = Number(target.dailyWage || 0);
-      const overtimeRate = Number(target.overtimeRate || (dailyWage > 0 ? dailyWage / 8 : 0));
 
       (workerAttendance || []).forEach((att: any) => {
         if (String(att.workerId) !== String(wId) || att.status === "absent") return;
         const d = parseDate(att.createdAt || att.date);
-        let wage = 0;
+        const wage = getAttendanceWage(att, target);
+        const unitRate = getAttendanceUnitRate(att, target);
         let subtitle = "";
         if (isPieceRate) {
           const pieces = Number(att.piecesProduced || 0);
-          wage = pieces * pieceRate;
-          subtitle = `${pieces} units produced @ ₹${pieceRate}/pc`;
+          subtitle = `${pieces} units produced @ ₹${unitRate}/pc`;
         } else {
+          const dailyWage = unitRate;
           const otHours = Number(att.overtimeHours || 0);
+          const overtimeRate = Number(att.overtimeRate || target.overtimeRate || (dailyWage > 0 ? dailyWage / 8 : 0));
           if (att.status === "present") {
-            wage = dailyWage;
-            subtitle = "Full Day Shift";
+            subtitle = `Full Day Shift (@ ₹${dailyWage}/day)`;
           } else if (att.status === "half-day") {
-            wage = dailyWage / 2;
-            subtitle = "Half Day Shift";
+            subtitle = `Half Day Shift (@ ₹${dailyWage / 2})`;
           }
           if (otHours > 0) {
-            const otWage = otHours * overtimeRate;
-            wage += otWage;
             subtitle += ` + ${otHours}h OT (@ ₹${overtimeRate.toFixed(1)}/h)`;
           }
         }
@@ -1974,27 +1959,6 @@ export default function ExpenseBalances() {
         }
       });
 
-      (workerBonuses || []).forEach((b: any) => {
-        if (String(b.workerId) === String(wId)) {
-          const amt = Number(b.amount || 0);
-          if (amt > 0) {
-            rawEntries.push({
-              id: `bonus-${b.id}`,
-              date: parseDate(b.createdAt || b.date),
-              type: "bonus",
-              title: `⭐ Bonus: ${b.reason || "Performance Bonus"}`,
-              subtitle: b.notes || "Worker Incentive",
-              creditAmount: amt,
-              debitAmount: 0,
-              incurredAmount: amt,
-              paidAmount: 0,
-              notes: b.notes || "",
-              raw: b,
-            });
-          }
-        }
-      });
-
       (workerPayments || []).forEach((p: any) => {
         if (String(p.workerId) === String(wId)) {
           const amt = Number(p.amount || 0);
@@ -2023,7 +1987,6 @@ export default function ExpenseBalances() {
       let attEarned = 0;
       let loadEarned = 0;
       let unloadEarned = 0;
-      let bonusEarned = 0;
 
       const ledger = rawEntries.map((entry) => {
         const cr = roundCurrency(entry.creditAmount || 0);
@@ -2031,7 +1994,6 @@ export default function ExpenseBalances() {
         if (entry.type === "wage") attEarned = roundCurrency(attEarned + cr);
         if (entry.type === "loading") loadEarned = roundCurrency(loadEarned + cr);
         if (entry.type === "unloading") unloadEarned = roundCurrency(unloadEarned + cr);
-        if (entry.type === "bonus") bonusEarned = roundCurrency(bonusEarned + cr);
 
         totalCredit = roundCurrency(totalCredit + cr);
         totalDebit = roundCurrency(totalDebit + dr);
@@ -2069,7 +2031,6 @@ export default function ExpenseBalances() {
           { label: "Shift Wages (Cr)", value: attEarned, icon: "construction", color: colors.accent.primary },
           { label: "Loading Charges (Cr)", value: loadEarned, icon: "inventory-2", color: colors.accent.info },
           { label: "Unloading Charges (Cr)", value: unloadEarned, icon: "move-to-inbox", color: "#8b5cf6" },
-          ...(bonusEarned > 0 ? [{ label: "Bonuses (Cr)", value: bonusEarned, icon: "stars", color: "#f59e0b" }] : []),
           { label: "Total Paid (Dr)", value: totalDebit, icon: "payments", color: colors.accent.success },
           { label: isAdvance ? "Advance Paid (Dr)" : "Pending Wage Due (Cr)", value: isAdvance ? effectiveAdvance : Math.abs(pending), icon: "account-balance-wallet", color: isAdvance ? colors.accent.success : colors.accent.danger },
         ],
@@ -2276,7 +2237,7 @@ export default function ExpenseBalances() {
     }
 
     return null;
-  }, [logs, orders, workerAttendance, workerPayments, workerBonuses, deliveryTrips, deliveryPayments, deliveryBonuses, workerFinancialsMap, deliveryFinancialsMap, colors]);
+  }, [logs, orders, workerAttendance, workerPayments, deliveryTrips, deliveryPayments, deliveryBonuses, workerFinancialsMap, deliveryFinancialsMap, colors]);
 
   const calcAccountDetails = useMemo(() => {
     if (!calcTarget || !calcTargetType) return null;
@@ -3108,17 +3069,17 @@ export default function ExpenseBalances() {
         transparent={true}
         onRequestClose={handleClosePayModal}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable style={styles.modalFlexSpacer} onPress={handleClosePayModal} />
 
           <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
             {/* Modal Header */}
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {payTargetType === "expense" 
-                  ? "💸 Pay Expense Balance" 
-                  : payTargetType === "supplier" 
-                    ? "💸 Pay Supplier Balance" 
+                {payTargetType === "expense"
+                  ? "💸 Pay Expense Balance"
+                  : payTargetType === "supplier"
+                    ? "💸 Pay Supplier Balance"
                     : payTargetType === "worker"
                       ? "💸 Pay Worker Pending Dues"
                       : "💸 Pay Delivery Partner Balance"}
@@ -3133,10 +3094,10 @@ export default function ExpenseBalances() {
                 <MaterialIcons name="check-circle" size={80} color="#00D68F" />
                 <Text style={styles.successTitle}>Transaction Recorded!</Text>
                 <Text style={styles.successSub}>
-                  {payTargetType === "expense" 
-                    ? "Expense balance updated successfully" 
-                    : payTargetType === "supplier" 
-                      ? "Supplier balance updated successfully" 
+                  {payTargetType === "expense"
+                    ? "Expense balance updated successfully"
+                    : payTargetType === "supplier"
+                      ? "Supplier balance updated successfully"
                       : payTargetType === "worker"
                         ? "Worker pending dues updated successfully"
                         : "Delivery partner balance updated successfully"}
@@ -3150,10 +3111,10 @@ export default function ExpenseBalances() {
                     {selectedTarget?.title || selectedTarget?.name}
                   </Text>
                   <Text style={styles.selectedExpenseCategory}>
-                    {payTargetType === "expense" 
-                      ? `Category: ${selectedTarget?.category}` 
-                      : payTargetType === "supplier" 
-                        ? `Agent: ${selectedTarget?.contactPerson || "N/A"}` 
+                    {payTargetType === "expense"
+                      ? `Category: ${selectedTarget?.category}`
+                      : payTargetType === "supplier"
+                        ? `Agent: ${selectedTarget?.contactPerson || "N/A"}`
                         : payTargetType === "worker"
                           ? `Role: ${selectedTarget?.role}`
                           : `Vehicle: ${selectedTarget?.vehicleNo || "N/A"}`}
@@ -3186,8 +3147,8 @@ export default function ExpenseBalances() {
                         ₹{(() => {
                           if (!selectedTarget) return "0";
                           if (payTargetType === "expense") {
-                            return (selectedTarget.remainingAmount !== undefined 
-                              ? Number(selectedTarget.remainingAmount) 
+                            return (selectedTarget.remainingAmount !== undefined
+                              ? Number(selectedTarget.remainingAmount)
                               : (selectedTarget.paymentMethod === "Balance" ? Number(selectedTarget.amount || 0) : 0)
                             ).toLocaleString("en-IN");
                           } else if (payTargetType === "supplier") {
@@ -3284,8 +3245,8 @@ export default function ExpenseBalances() {
                   let rem = 0;
                   if (selectedTarget) {
                     if (payTargetType === "expense") {
-                      rem = selectedTarget.remainingAmount !== undefined 
-                        ? Number(selectedTarget.remainingAmount) 
+                      rem = selectedTarget.remainingAmount !== undefined
+                        ? Number(selectedTarget.remainingAmount)
                         : (selectedTarget.paymentMethod === "Balance" ? Number(selectedTarget.amount || 0) : 0);
                     } else if (payTargetType === "supplier") {
                       rem = Number(selectedTarget.balance || 0);
@@ -3319,8 +3280,8 @@ export default function ExpenseBalances() {
                       if (!selectedTarget) return;
                       let remaining = 0;
                       if (payTargetType === "expense") {
-                        remaining = selectedTarget.remainingAmount !== undefined 
-                          ? Number(selectedTarget.remainingAmount) 
+                        remaining = selectedTarget.remainingAmount !== undefined
+                          ? Number(selectedTarget.remainingAmount)
                           : (selectedTarget.paymentMethod === "Balance" ? Number(selectedTarget.amount || 0) : 0);
                       } else if (payTargetType === "supplier") {
                         remaining = Number(selectedTarget.balance || 0);
@@ -3492,7 +3453,7 @@ export default function ExpenseBalances() {
         transparent={true}
         onRequestClose={() => setIsAddExpenseModalOpen(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable
             style={styles.modalFlexSpacer}
             onPress={() => setIsAddExpenseModalOpen(false)}
@@ -3677,7 +3638,7 @@ export default function ExpenseBalances() {
         transparent={true}
         onRequestClose={handleCloseCalcModal}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable style={styles.modalFlexSpacer} onPress={handleCloseCalcModal} />
 
           <View style={[styles.modalContent, { maxHeight: "88%", paddingBottom: Math.max(insets.bottom + 12, 16) }]}>
@@ -3693,8 +3654,8 @@ export default function ExpenseBalances() {
                       calcTargetType === "supplier"
                         ? `${colors.accent.warning}20`
                         : calcTargetType === "worker"
-                        ? `${colors.accent.primary}20`
-                        : `${colors.accent.info}20`,
+                          ? `${colors.accent.primary}20`
+                          : `${colors.accent.info}20`,
                     justifyContent: "center",
                     alignItems: "center",
                   }}
@@ -3704,16 +3665,16 @@ export default function ExpenseBalances() {
                       calcTargetType === "supplier"
                         ? "local-shipping"
                         : calcTargetType === "worker"
-                        ? "engineering"
-                        : "local-shipping"
+                          ? "engineering"
+                          : "local-shipping"
                     }
                     size={22}
                     color={
                       calcTargetType === "supplier"
                         ? colors.accent.warning
                         : calcTargetType === "worker"
-                        ? colors.accent.primary
-                        : colors.accent.info
+                          ? colors.accent.primary
+                          : colors.accent.info
                     }
                   />
                 </View>
@@ -3920,1166 +3881,1166 @@ const getStyles = (theme: any) => {
       height: 24,
       backgroundColor: colors.border.subtle,
     },
-  header: {
-    height: 56,
-    backgroundColor: colors.bg.card,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.subtle,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 12,
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    justifyContent: "center",
-    alignItems: "center",
-    borderRadius: 20,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  tabBar: {
-    flexDirection: "row",
-    height: 48,
-    backgroundColor: colors.bg.card,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.subtle,
-  },
-  tabItem: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    borderBottomWidth: 2,
-    borderBottomColor: "transparent",
-  },
-  activeTabItem: {
-    borderBottomColor: "#ef4444",
-  },
-  tabText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: colors.text.muted,
-  },
-  activeTabText: {
-    color: colors.accent.danger,
-    fontWeight: "700",
-  },
-  scrollContainer: {
-    padding: 16,
-    paddingBottom: 40,
-    flexGrow: 1,
-  },
-  kpiContainer: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 20,
-  },
-  summaryCard: {
-    borderRadius: 16,
-    padding: 16,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 6,
-  },
-  summaryIconWrapper: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "rgba(255, 255, 255, 0.2)",
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  summaryLabel: {
-    fontSize: 13,
-    color: "rgba(255, 255, 255, 0.8)",
-    fontWeight: "600",
-    marginBottom: 4,
-  },
-  summaryValue: {
-    fontSize: 28,
-    fontWeight: "800",
-    color: colors.text.inverse,
-  },
-  searchBarBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: colors.border.medium,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 44,
-    backgroundColor: colors.bg.card,
-    marginBottom: 20,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: colors.text.primary,
-  },
-  loaderContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingVertical: 60,
-  },
-  loadingText: {
-    marginTop: 12,
-    color: colors.text.muted,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  emptyState: {
-    alignItems: "center",
-    paddingVertical: 60,
-  },
-  emptyCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: colors.bg.elevated,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  emptyHeading: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: colors.text.primary,
-    marginBottom: 6,
-  },
-  emptyText: {
-    fontSize: 13,
-    color: colors.text.muted,
-    textAlign: "center",
-    paddingHorizontal: 24,
-    lineHeight: 18,
-  },
-  listContainer: {
-    flex: 1,
-  },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: colors.text.secondary,
-    marginBottom: 12,
-  },
-  expenseCard: {
-    backgroundColor: colors.bg.card,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    padding: 16,
-    marginBottom: 12,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.02,
-    shadowRadius: 10,
-    elevation: 2,
-  },
-  cardHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  categoryBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 12,
-  },
-  cardHeaderInfo: {
-    flex: 1,
-    marginRight: 8,
-  },
-  expenseTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: colors.text.primary,
-    flexShrink: 1,
-  },
-  categoryLabel: {
-    fontSize: 11,
-    color: colors.text.muted,
-    marginTop: 2,
-    fontWeight: "500",
-  },
-  expenseDateText: {
-    fontSize: 12,
-    color: colors.text.muted,
-    fontWeight: "500",
-  },
-  divider: {
-    height: 1,
-    backgroundColor: colors.bg.elevated,
-    marginVertical: 12,
-  },
-  cardDetailsRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 14,
-  },
-  detailCol: {
-    flex: 1,
-  },
-  detailLabel: {
-    fontSize: 11,
-    color: colors.text.muted,
-    fontWeight: "600",
-    marginBottom: 4,
-  },
-  detailValue: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  payBtn: {
-    backgroundColor: colors.accent.danger,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-    height: 36,
-    gap: 6,
-  },
-  payBtnText: {
-    color: colors.text.inverse,
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  cardBtnRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 12,
-  },
-  payBtnFlex: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-    height: 36,
-    gap: 4,
-  },
-  repayBtnFlex: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-    borderWidth: 1.5,
-    height: 36,
-    gap: 4,
-  },
-  repayBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  shareBtnFlex: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-    borderWidth: 1,
-    height: 36,
-    paddingHorizontal: 12,
-    gap: 4,
-  },
+    header: {
+      height: 56,
+      backgroundColor: colors.bg.card,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 12,
+    },
+    backBtn: {
+      width: 40,
+      height: 40,
+      justifyContent: "center",
+      alignItems: "center",
+      borderRadius: 20,
+    },
+    headerTitle: {
+      fontSize: 18,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    tabBar: {
+      flexDirection: "row",
+      height: 48,
+      backgroundColor: colors.bg.card,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+    },
+    tabItem: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      borderBottomWidth: 2,
+      borderBottomColor: "transparent",
+    },
+    activeTabItem: {
+      borderBottomColor: "#ef4444",
+    },
+    tabText: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    activeTabText: {
+      color: colors.accent.danger,
+      fontWeight: "700",
+    },
+    scrollContainer: {
+      padding: 16,
+      paddingBottom: 40,
+      flexGrow: 1,
+    },
+    kpiContainer: {
+      flexDirection: "row",
+      gap: 12,
+      marginBottom: 20,
+    },
+    summaryCard: {
+      borderRadius: 16,
+      padding: 16,
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.15,
+      shadowRadius: 10,
+      elevation: 6,
+    },
+    summaryIconWrapper: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: "rgba(255, 255, 255, 0.2)",
+      justifyContent: "center",
+      alignItems: "center",
+      marginBottom: 12,
+    },
+    summaryLabel: {
+      fontSize: 13,
+      color: "rgba(255, 255, 255, 0.8)",
+      fontWeight: "600",
+      marginBottom: 4,
+    },
+    summaryValue: {
+      fontSize: 28,
+      fontWeight: "800",
+      color: colors.text.inverse,
+    },
+    searchBarBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      borderWidth: 1,
+      borderColor: colors.border.medium,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      height: 44,
+      backgroundColor: colors.bg.card,
+      marginBottom: 20,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 14,
+      color: colors.text.primary,
+    },
+    loaderContainer: {
+      flex: 1,
+      justifyContent: "center",
+      alignItems: "center",
+      paddingVertical: 60,
+    },
+    loadingText: {
+      marginTop: 12,
+      color: colors.text.muted,
+      fontSize: 14,
+      fontWeight: "600",
+    },
+    emptyState: {
+      alignItems: "center",
+      paddingVertical: 60,
+    },
+    emptyCircle: {
+      width: 80,
+      height: 80,
+      borderRadius: 40,
+      backgroundColor: colors.bg.elevated,
+      justifyContent: "center",
+      alignItems: "center",
+      marginBottom: 16,
+    },
+    emptyHeading: {
+      fontSize: 18,
+      fontWeight: "700",
+      color: colors.text.primary,
+      marginBottom: 6,
+    },
+    emptyText: {
+      fontSize: 13,
+      color: colors.text.muted,
+      textAlign: "center",
+      paddingHorizontal: 24,
+      lineHeight: 18,
+    },
+    listContainer: {
+      flex: 1,
+    },
+    sectionTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: colors.text.secondary,
+      marginBottom: 12,
+    },
+    expenseCard: {
+      backgroundColor: colors.bg.card,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      padding: 16,
+      marginBottom: 12,
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.02,
+      shadowRadius: 10,
+      elevation: 2,
+    },
+    cardHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    categoryBadge: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      justifyContent: "center",
+      alignItems: "center",
+      marginRight: 12,
+    },
+    cardHeaderInfo: {
+      flex: 1,
+      marginRight: 8,
+    },
+    expenseTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: colors.text.primary,
+      flexShrink: 1,
+    },
+    categoryLabel: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 2,
+      fontWeight: "500",
+    },
+    expenseDateText: {
+      fontSize: 12,
+      color: colors.text.muted,
+      fontWeight: "500",
+    },
+    divider: {
+      height: 1,
+      backgroundColor: colors.bg.elevated,
+      marginVertical: 12,
+    },
+    cardDetailsRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      marginBottom: 14,
+    },
+    detailCol: {
+      flex: 1,
+    },
+    detailLabel: {
+      fontSize: 11,
+      color: colors.text.muted,
+      fontWeight: "600",
+      marginBottom: 4,
+    },
+    detailValue: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    payBtn: {
+      backgroundColor: colors.accent.danger,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: 10,
+      height: 36,
+      gap: 6,
+    },
+    payBtnText: {
+      color: colors.text.inverse,
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    cardBtnRow: {
+      flexDirection: "row",
+      gap: 8,
+      marginTop: 12,
+    },
+    payBtnFlex: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: 10,
+      height: 36,
+      gap: 4,
+    },
+    repayBtnFlex: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: 10,
+      borderWidth: 1.5,
+      height: 36,
+      gap: 4,
+    },
+    repayBtnText: {
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    shareBtnFlex: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: 10,
+      borderWidth: 1,
+      height: 36,
+      paddingHorizontal: 12,
+      gap: 4,
+    },
 
-  // Received Payments card styles (mirrors Home.tsx)
-  receivedCard: {
-    backgroundColor: colors.bg.card,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.03,
-    shadowRadius: 12,
-    elevation: 3,
-    padding: 16,
-    marginBottom: 20,
-  },
-  receivedHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  receivedCardEmoji: {
-    fontSize: 24,
-    marginBottom: 4,
-  },
-  receivedCardTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  receivedDivider: {
-    height: 1,
-    backgroundColor: colors.bg.elevated,
-    marginVertical: 14,
-  },
-  receivedStatsGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  receivedStatCol: {
-    flex: 1,
-    backgroundColor: colors.bg.primary,
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  receivedStatLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: colors.text.muted,
-    marginBottom: 6,
-  },
-  receivedStatValue: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: colors.accent.success,
-  },
+    // Received Payments card styles (mirrors Home.tsx)
+    receivedCard: {
+      backgroundColor: colors.bg.card,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.03,
+      shadowRadius: 12,
+      elevation: 3,
+      padding: 16,
+      marginBottom: 20,
+    },
+    receivedHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+    },
+    receivedCardEmoji: {
+      fontSize: 24,
+      marginBottom: 4,
+    },
+    receivedCardTitle: {
+      fontSize: 16,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    receivedDivider: {
+      height: 1,
+      backgroundColor: colors.bg.elevated,
+      marginVertical: 14,
+    },
+    receivedStatsGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "space-between",
+      gap: 12,
+    },
+    receivedStatCol: {
+      flex: 1,
+      backgroundColor: colors.bg.primary,
+      borderRadius: 12,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    receivedStatLabel: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.muted,
+      marginBottom: 6,
+    },
+    receivedStatValue: {
+      fontSize: 20,
+      fontWeight: "800",
+      color: colors.accent.success,
+    },
 
-  // History List styles
-  historyList: {
-    flex: 1,
-  },
-  historyRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    backgroundColor: colors.bg.card,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    padding: 12,
-    marginBottom: 10,
-  },
-  historyLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    flex: 1,
-  },
-  dotIndicator: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginRight: 10,
-  },
-  historyTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  historyDetails: {
-    fontSize: 12,
-    color: colors.text.muted,
-    marginTop: 2,
-  },
-  historyAmt: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: colors.accent.success,
-  },
-  historyTime: {
-    fontSize: 10,
-    color: colors.text.muted,
-    marginTop: 2,
-  },
+    // History List styles
+    historyList: {
+      flex: 1,
+    },
+    historyRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      backgroundColor: colors.bg.card,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      padding: 12,
+      marginBottom: 10,
+    },
+    historyLeft: {
+      flexDirection: "row",
+      alignItems: "center",
+      flex: 1,
+    },
+    dotIndicator: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      marginRight: 10,
+    },
+    historyTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    historyDetails: {
+      fontSize: 12,
+      color: colors.text.muted,
+      marginTop: 2,
+    },
+    historyAmt: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.accent.success,
+    },
+    historyTime: {
+      fontSize: 10,
+      color: colors.text.muted,
+      marginTop: 2,
+    },
 
-  // Modal styles
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: colors.bg.overlay,
-    justifyContent: "flex-end",
-  },
-  modalFlexSpacer: {
-    flex: 1,
-  },
-  modalContent: {
-    width: "100%",
-    maxWidth: 560,
-    alignSelf: "center",
-    backgroundColor: colors.bg.card,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    minHeight: "75%",
-    maxHeight: "88%",
-    padding: 20,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: -10 },
-    shadowOpacity: 0.1,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 16,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.subtle,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: colors.text.primary,
-  },
-  modalCloseBtn: {
-    padding: 4,
-  },
-  selectedExpenseDetails: {
-    backgroundColor: colors.bg.primary,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    padding: 14,
-    marginBottom: 16,
-  },
-  selectedExpenseTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-  selectedExpenseCategory: {
-    fontSize: 12,
-    color: colors.text.muted,
-    marginTop: 2,
-    fontWeight: "500",
-  },
-  modalGrid: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: 12,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border.subtle,
-  },
-  modalGridCol: {
-    flex: 1,
-  },
-  modalGridLabel: {
-    fontSize: 11,
-    color: colors.text.muted,
-    fontWeight: "600",
-    marginBottom: 4,
-  },
-  modalGridVal: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: colors.text.primary,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.text.secondary,
-    marginBottom: 8,
-  },
-  datePickerBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: colors.bg.primary,
-    borderWidth: 1,
-    borderColor: colors.border.medium,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 48,
-    marginBottom: 16,
-  },
-  datePickerBtnText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: colors.text.primary,
-  },
-  datePickerChangeChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: `${colors.accent.primary}15`,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  datePickerChangeChipText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: colors.accent.primary,
-  },
-  amountInput: {
-    borderWidth: 1,
-    borderColor: colors.border.medium,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 48,
-    fontSize: 16,
-    color: colors.text.primary,
-    backgroundColor: colors.bg.primary,
-    marginBottom: 12,
-    fontWeight: "600",
-  },
-  shortcutRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 8,
-    marginBottom: 18,
-  },
-  shortcutBtn: {
-    flex: 1,
-    backgroundColor: colors.bg.elevated,
-    borderWidth: 1,
-    borderColor: colors.border.medium,
-    borderRadius: 10,
-    height: 36,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  shortcutBtnText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: colors.text.secondary,
-  },
-  methodGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 18,
-  },
-  methodChip: {
-    width: "48%",
-    flexGrow: 1,
-    minWidth: 130,
-    flexDirection: "row",
-    alignItems: "center",
-    borderWidth: 1.5,
-    borderColor: colors.border.subtle,
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    gap: 8,
-    backgroundColor: colors.bg.card,
-  },
-  methodChipText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: colors.text.muted,
-  },
-  submitPaymentBtn: {
-    backgroundColor: colors.accent.danger,
-    borderRadius: 14,
-    height: 50,
-    justifyContent: "center",
-    alignItems: "center",
-    shadowColor: "#ef4444",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 4,
-    marginTop: 10,
-    marginBottom: 20,
-  },
-  submitPaymentBtnText: {
-    color: colors.text.inverse,
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  successContainer: {
-    alignItems: "center",
-    paddingVertical: 40,
-  },
-  successTitle: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: colors.text.primary,
-    marginTop: 16,
-    marginBottom: 6,
-  },
-  successSub: {
-    fontSize: 13,
-    color: colors.text.muted,
-    textAlign: "center",
-  },
-  undoPaymentBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    marginTop: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: colors.accent.dangerMuted,
-  },
-  undoPaymentBtnText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: colors.accent.danger,
-  },
-  longPressHintChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
-    backgroundColor: colors.bg.primary,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    flexShrink: 0,
-  },
-  longPressHintText: {
-    fontSize: 9,
-    fontWeight: "700",
-    letterSpacing: 0.2,
-  },
-  sectionHeaderSpacing: {
-    marginTop: 20,
-  },
-  pressedCardFade: {
-    opacity: 0.85,
-  },
-  cardDateChevronRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  cardTitleChipRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  repayBtnSurface: {
-    borderColor: "#10b981",
-    backgroundColor: "#10b98115",
-  },
-  shareBtnLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  expenseExpandedBox: {
-    marginTop: 4,
-    padding: 12,
-    backgroundColor: colors.bg.primary,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    marginBottom: 12,
-  },
-  expenseExpandedLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: colors.text.secondary,
-    marginBottom: 4,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  expenseExpandedDesc: {
-    fontSize: 13,
-    color: colors.text.primary,
-    lineHeight: 18,
-    marginBottom: 10,
-  },
-  expenseExpandedNoDesc: {
-    fontSize: 13,
-    color: colors.text.muted,
-    fontStyle: "italic",
-    marginBottom: 10,
-  },
-  expenseMetaRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 16,
-  },
-  expenseMetaCol: {
-    flex: 1,
-  },
-  expenseMetaLabel: {
-    fontSize: 10,
-    color: colors.text.muted,
-    textTransform: "uppercase",
-    fontWeight: "600",
-  },
-  expenseMetaValue: {
-    fontSize: 13,
-    color: colors.text.primary,
-    fontWeight: "600",
-    marginTop: 2,
-  },
-  expenseInvoiceWrap: {
-    marginTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: colors.border.subtle,
-    paddingTop: 12,
-  },
-  expenseInvoiceLabel: {
-    fontSize: 10,
-    color: colors.text.muted,
-    textTransform: "uppercase",
-    fontWeight: "600",
-    marginBottom: 6,
-  },
-  expenseInvoiceImg: {
-    width: "100%",
-    height: 160,
-    borderRadius: 8,
-    backgroundColor: colors.bg.elevated,
-  },
-  historyIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  historyInfoCol: {
-    flex: 1,
-    marginLeft: 10,
-    marginRight: 8,
-  },
-  historyRightCol: {
-    alignItems: "flex-end",
-  },
-  alignEnd: {
-    alignItems: "flex-end",
-  },
-  ledgerHorizontalWrap: {
-    flexShrink: 1,
-  },
-  ledgerTableMinWidth: {
-    minWidth: 540,
-    flexDirection: "column",
-  },
-  ledgerFlatList: {
-    maxHeight: 300,
-    flexGrow: 0,
-  },
-  ledgerHeaderRow: {
-    flexDirection: "row",
-    backgroundColor: colors.bg.card,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    marginBottom: 6,
-  },
-  ledgerHeaderDateCol: {
-    width: 175,
-    fontSize: 10,
-    fontWeight: "800",
-    color: colors.text.muted,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  ledgerHeaderDrCol: {
-    width: 110,
-    fontSize: 10,
-    fontWeight: "800",
-    textAlign: "right",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  ledgerHeaderCrCol: {
-    width: 110,
-    fontSize: 10,
-    fontWeight: "800",
-    textAlign: "right",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  ledgerHeaderBalCol: {
-    width: 125,
-    fontSize: 10,
-    fontWeight: "800",
-    textAlign: "right",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  ledgerDataRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.subtle,
-    borderRadius: 6,
-  },
-  ledgerDateCol: {
-    width: 175,
-    paddingRight: 8,
-  },
-  ledgerTypeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-  },
-  ledgerTypeBadge: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  ledgerTypeBadgeText: {
-    fontSize: 8,
-    fontWeight: "800",
-    textTransform: "uppercase",
-  },
-  ledgerDateText: {
-    fontSize: 10,
-    color: colors.text.muted,
-    fontWeight: "600",
-  },
-  ledgerTitleText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: colors.text.primary,
-    marginTop: 3,
-  },
-  ledgerSubtitleText: {
-    fontSize: 10,
-    color: colors.text.secondary,
-    marginTop: 1,
-    lineHeight: 14,
-  },
-  ledgerAmountCol: {
-    width: 110,
-    alignItems: "flex-end",
-    paddingRight: 6,
-  },
-  ledgerDrValue: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: colors.accent.success,
-  },
-  ledgerDrSub: {
-    fontSize: 8,
-    fontWeight: "700",
-    color: colors.accent.success,
-  },
-  ledgerCrValue: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: colors.accent.danger,
-  },
-  ledgerCrSub: {
-    fontSize: 8,
-    fontWeight: "700",
-    color: colors.accent.danger,
-  },
-  ledgerDashText: {
-    fontSize: 13,
-    color: colors.text.muted,
-    fontWeight: "600",
-  },
-  ledgerBalCol: {
-    width: 125,
-    alignItems: "flex-end",
-  },
-  ledgerBalValue: {
-    fontSize: 13,
-    fontWeight: "800",
-  },
-  ledgerBalBadge: {
-    marginTop: 2,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  ledgerBalBadgeText: {
-    fontSize: 9,
-    fontWeight: "800",
-  },
-  ledgerEmptyWrap: {
-    padding: 28,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  ledgerEmptyText: {
-    fontSize: 12,
-    color: colors.text.muted,
-    marginTop: 8,
-  },
-  ledgerFooterRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.bg.card,
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderTopWidth: 2,
-    borderTopColor: colors.border.medium,
-    marginTop: 6,
-  },
-  ledgerFooterTitleCol: {
-    width: 175,
-  },
-  ledgerFooterTitle: {
-    fontSize: 11,
-    fontWeight: "800",
-    color: colors.text.primary,
-    textTransform: "uppercase",
-  },
-  ledgerFooterSub: {
-    fontSize: 9,
-    color: colors.text.muted,
-    fontWeight: "600",
-  },
-  calcLedgerTabWrapper: {
-    flexShrink: 1,
-  },
-  calcScrollContent: {
-    paddingBottom: 20,
-  },
-  calcHeroWrapper: {
-    flexShrink: 0,
-  },
-  calcHeroCard: {
-    backgroundColor: colors.bg.primary,
-    borderRadius: 14,
-    padding: 14,
-    marginVertical: 10,
-    borderWidth: 1.5,
-  },
-  calcHeroTopRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  calcHeroLabel: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: colors.text.muted,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  calcHeroValue: {
-    fontSize: 22,
-    fontWeight: "800",
-    marginTop: 2,
-  },
-  calcStatusChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
-  },
-  calcStatusChipText: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  calcEquationRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: 12,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border.subtle,
-  },
-  calcEquationColWide: {
-    flex: 1.1,
-  },
-  calcEquationCol: {
-    flex: 1,
-  },
-  calcEquationColRight: {
-    flex: 1.1,
-    alignItems: "flex-end",
-  },
-  calcEquationLabel: {
-    fontSize: 9,
-    color: colors.text.muted,
-    fontWeight: "700",
-    textTransform: "uppercase",
-  },
-  calcEquationVal: {
-    fontSize: 13,
-    fontWeight: "700",
-    marginTop: 2,
-  },
-  calcEquationClosingVal: {
-    fontSize: 13,
-    fontWeight: "800",
-    marginTop: 2,
-  },
-  calcEquationOp: {
-    fontSize: 15,
-    fontWeight: "800",
-    color: colors.text.muted,
-    paddingHorizontal: 4,
-  },
-  calcTabSwitchRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: 12,
-    marginTop: 2,
-  },
-  calcTabSwitchBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 10,
-    alignItems: "center",
-    backgroundColor: colors.bg.primary,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  calcTabSwitchBtnActive: {
-    backgroundColor: colors.accent.primary,
-    borderColor: colors.accent.primary,
-  },
-  calcTabSwitchText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: colors.text.secondary,
-  },
-  calcTabSwitchTextActive: {
-    color: "#ffffff",
-  },
-  calcSubHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  calcSubBadgesRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  calcSubBadgeCr: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: `${colors.accent.danger}15`,
-  },
-  calcSubBadgeCrText: {
-    fontSize: 9,
-    fontWeight: "700",
-    color: colors.accent.danger,
-  },
-  calcSubBadgeDr: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: `${colors.accent.success}15`,
-  },
-  calcSubBadgeDrText: {
-    fontSize: 9,
-    fontWeight: "700",
-    color: colors.accent.success,
-  },
-  calcSortBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: colors.bg.primary,
-    paddingVertical: 5,
-    paddingHorizontal: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-  },
-  calcSortBtnText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: colors.text.secondary,
-  },
-  calcBreakdownList: {
-    gap: 8,
-  },
-  calcBreakdownRow: {
-    backgroundColor: colors.bg.primary,
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  calcBreakdownLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  calcBreakdownIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  calcBreakdownLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: colors.text.primary,
-  },
-  calcBreakdownValue: {
-    fontSize: 14,
-    fontWeight: "800",
-  },
-  calcFooterActions: {
-    marginTop: 14,
-    gap: 8,
-    flexShrink: 0,
-  },
-  calcShareActionBtn: {
-    backgroundColor: `${colors.accent.primary}18`,
-    borderRadius: 12,
-    height: 46,
-    borderWidth: 1.5,
-    borderColor: colors.accent.primary,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  calcShareActionText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.accent.primary,
-  },
-  calcPayActionBtn: {
-    backgroundColor: colors.accent.primary,
-    borderRadius: 12,
-    height: 46,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  calcPayActionText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#1A1D27",
-  },
-  calcProfileActionBtn: {
-    backgroundColor: colors.bg.primary,
-    borderRadius: 12,
-    height: 44,
-    borderWidth: 1,
-    borderColor: colors.border.medium,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  calcProfileActionText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.text.primary,
-  },
-});
+    // Modal styles
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: colors.bg.overlay,
+      justifyContent: "flex-end",
+    },
+    modalFlexSpacer: {
+      flex: 1,
+    },
+    modalContent: {
+      width: "100%",
+      maxWidth: 560,
+      alignSelf: "center",
+      backgroundColor: colors.bg.card,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      maxHeight: "90%",
+      flexShrink: 1,
+      padding: 20,
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: -10 },
+      shadowOpacity: 0.1,
+      shadowRadius: 20,
+      elevation: 10,
+    },
+    modalHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 16,
+      paddingBottom: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+    },
+    modalTitle: {
+      fontSize: 18,
+      fontWeight: "800",
+      color: colors.text.primary,
+    },
+    modalCloseBtn: {
+      padding: 4,
+    },
+    selectedExpenseDetails: {
+      backgroundColor: colors.bg.primary,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      padding: 14,
+      marginBottom: 16,
+    },
+    selectedExpenseTitle: {
+      fontSize: 16,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    selectedExpenseCategory: {
+      fontSize: 12,
+      color: colors.text.muted,
+      marginTop: 2,
+      fontWeight: "500",
+    },
+    modalGrid: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      marginTop: 12,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: colors.border.subtle,
+    },
+    modalGridCol: {
+      flex: 1,
+    },
+    modalGridLabel: {
+      fontSize: 11,
+      color: colors.text.muted,
+      fontWeight: "600",
+      marginBottom: 4,
+    },
+    modalGridVal: {
+      fontSize: 16,
+      fontWeight: "800",
+      color: colors.text.primary,
+    },
+    fieldLabel: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.secondary,
+      marginBottom: 8,
+    },
+    datePickerBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.medium,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      height: 48,
+      marginBottom: 16,
+    },
+    datePickerBtnText: {
+      fontSize: 14,
+      fontWeight: "600",
+      color: colors.text.primary,
+    },
+    datePickerChangeChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: `${colors.accent.primary}15`,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
+    },
+    datePickerChangeChipText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
+    amountInput: {
+      borderWidth: 1,
+      borderColor: colors.border.medium,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      height: 48,
+      fontSize: 16,
+      color: colors.text.primary,
+      backgroundColor: colors.bg.primary,
+      marginBottom: 12,
+      fontWeight: "600",
+    },
+    shortcutRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      gap: 8,
+      marginBottom: 18,
+    },
+    shortcutBtn: {
+      flex: 1,
+      backgroundColor: colors.bg.elevated,
+      borderWidth: 1,
+      borderColor: colors.border.medium,
+      borderRadius: 10,
+      height: 36,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    shortcutBtnText: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.text.secondary,
+    },
+    methodGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+      marginBottom: 18,
+    },
+    methodChip: {
+      width: "48%",
+      flexGrow: 1,
+      minWidth: 130,
+      flexDirection: "row",
+      alignItems: "center",
+      borderWidth: 1.5,
+      borderColor: colors.border.subtle,
+      borderRadius: 12,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      gap: 8,
+      backgroundColor: colors.bg.card,
+    },
+    methodChipText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    submitPaymentBtn: {
+      backgroundColor: colors.accent.danger,
+      borderRadius: 14,
+      height: 50,
+      justifyContent: "center",
+      alignItems: "center",
+      shadowColor: "#ef4444",
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.2,
+      shadowRadius: 8,
+      elevation: 4,
+      marginTop: 10,
+      marginBottom: 20,
+    },
+    submitPaymentBtnText: {
+      color: colors.text.inverse,
+      fontSize: 15,
+      fontWeight: "700",
+    },
+    successContainer: {
+      alignItems: "center",
+      paddingVertical: 40,
+    },
+    successTitle: {
+      fontSize: 20,
+      fontWeight: "800",
+      color: colors.text.primary,
+      marginTop: 16,
+      marginBottom: 6,
+    },
+    successSub: {
+      fontSize: 13,
+      color: colors.text.muted,
+      textAlign: "center",
+    },
+    undoPaymentBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+      marginTop: 4,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+      backgroundColor: colors.accent.dangerMuted,
+    },
+    undoPaymentBtnText: {
+      fontSize: 10,
+      fontWeight: "700",
+      color: colors.accent.danger,
+    },
+    longPressHintChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 8,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      flexShrink: 0,
+    },
+    longPressHintText: {
+      fontSize: 9,
+      fontWeight: "700",
+      letterSpacing: 0.2,
+    },
+    sectionHeaderSpacing: {
+      marginTop: 20,
+    },
+    pressedCardFade: {
+      opacity: 0.85,
+    },
+    cardDateChevronRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    cardTitleChipRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    repayBtnSurface: {
+      borderColor: "#10b981",
+      backgroundColor: "#10b98115",
+    },
+    shareBtnLabel: {
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    expenseExpandedBox: {
+      marginTop: 4,
+      padding: 12,
+      backgroundColor: colors.bg.primary,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      marginBottom: 12,
+    },
+    expenseExpandedLabel: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.secondary,
+      marginBottom: 4,
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+    },
+    expenseExpandedDesc: {
+      fontSize: 13,
+      color: colors.text.primary,
+      lineHeight: 18,
+      marginBottom: 10,
+    },
+    expenseExpandedNoDesc: {
+      fontSize: 13,
+      color: colors.text.muted,
+      fontStyle: "italic",
+      marginBottom: 10,
+    },
+    expenseMetaRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      gap: 16,
+    },
+    expenseMetaCol: {
+      flex: 1,
+    },
+    expenseMetaLabel: {
+      fontSize: 10,
+      color: colors.text.muted,
+      textTransform: "uppercase",
+      fontWeight: "600",
+    },
+    expenseMetaValue: {
+      fontSize: 13,
+      color: colors.text.primary,
+      fontWeight: "600",
+      marginTop: 2,
+    },
+    expenseInvoiceWrap: {
+      marginTop: 12,
+      borderTopWidth: 1,
+      borderTopColor: colors.border.subtle,
+      paddingTop: 12,
+    },
+    expenseInvoiceLabel: {
+      fontSize: 10,
+      color: colors.text.muted,
+      textTransform: "uppercase",
+      fontWeight: "600",
+      marginBottom: 6,
+    },
+    expenseInvoiceImg: {
+      width: "100%",
+      height: 160,
+      borderRadius: 8,
+      backgroundColor: colors.bg.elevated,
+    },
+    historyIconBox: {
+      width: 38,
+      height: 38,
+      borderRadius: 10,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    historyInfoCol: {
+      flex: 1,
+      marginLeft: 10,
+      marginRight: 8,
+    },
+    historyRightCol: {
+      alignItems: "flex-end",
+    },
+    alignEnd: {
+      alignItems: "flex-end",
+    },
+    ledgerHorizontalWrap: {
+      flexShrink: 1,
+    },
+    ledgerTableMinWidth: {
+      minWidth: 540,
+      flexDirection: "column",
+    },
+    ledgerFlatList: {
+      maxHeight: 300,
+      flexGrow: 0,
+    },
+    ledgerHeaderRow: {
+      flexDirection: "row",
+      backgroundColor: colors.bg.card,
+      paddingVertical: 9,
+      paddingHorizontal: 10,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      marginBottom: 6,
+    },
+    ledgerHeaderDateCol: {
+      width: 175,
+      fontSize: 10,
+      fontWeight: "800",
+      color: colors.text.muted,
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+    },
+    ledgerHeaderDrCol: {
+      width: 110,
+      fontSize: 10,
+      fontWeight: "800",
+      textAlign: "right",
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+    },
+    ledgerHeaderCrCol: {
+      width: 110,
+      fontSize: 10,
+      fontWeight: "800",
+      textAlign: "right",
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+    },
+    ledgerHeaderBalCol: {
+      width: 125,
+      fontSize: 10,
+      fontWeight: "800",
+      textAlign: "right",
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+    },
+    ledgerDataRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingVertical: 9,
+      paddingHorizontal: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+      borderRadius: 6,
+    },
+    ledgerDateCol: {
+      width: 175,
+      paddingRight: 8,
+    },
+    ledgerTypeRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+    },
+    ledgerTypeBadge: {
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+      borderRadius: 4,
+    },
+    ledgerTypeBadgeText: {
+      fontSize: 8,
+      fontWeight: "800",
+      textTransform: "uppercase",
+    },
+    ledgerDateText: {
+      fontSize: 10,
+      color: colors.text.muted,
+      fontWeight: "600",
+    },
+    ledgerTitleText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.text.primary,
+      marginTop: 3,
+    },
+    ledgerSubtitleText: {
+      fontSize: 10,
+      color: colors.text.secondary,
+      marginTop: 1,
+      lineHeight: 14,
+    },
+    ledgerAmountCol: {
+      width: 110,
+      alignItems: "flex-end",
+      paddingRight: 6,
+    },
+    ledgerDrValue: {
+      fontSize: 13,
+      fontWeight: "800",
+      color: colors.accent.success,
+    },
+    ledgerDrSub: {
+      fontSize: 8,
+      fontWeight: "700",
+      color: colors.accent.success,
+    },
+    ledgerCrValue: {
+      fontSize: 13,
+      fontWeight: "800",
+      color: colors.accent.danger,
+    },
+    ledgerCrSub: {
+      fontSize: 8,
+      fontWeight: "700",
+      color: colors.accent.danger,
+    },
+    ledgerDashText: {
+      fontSize: 13,
+      color: colors.text.muted,
+      fontWeight: "600",
+    },
+    ledgerBalCol: {
+      width: 125,
+      alignItems: "flex-end",
+    },
+    ledgerBalValue: {
+      fontSize: 13,
+      fontWeight: "800",
+    },
+    ledgerBalBadge: {
+      marginTop: 2,
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+      borderRadius: 4,
+    },
+    ledgerBalBadgeText: {
+      fontSize: 9,
+      fontWeight: "800",
+    },
+    ledgerEmptyWrap: {
+      padding: 28,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    ledgerEmptyText: {
+      fontSize: 12,
+      color: colors.text.muted,
+      marginTop: 8,
+    },
+    ledgerFooterRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg.card,
+      paddingVertical: 10,
+      paddingHorizontal: 10,
+      borderRadius: 8,
+      borderTopWidth: 2,
+      borderTopColor: colors.border.medium,
+      marginTop: 6,
+    },
+    ledgerFooterTitleCol: {
+      width: 175,
+    },
+    ledgerFooterTitle: {
+      fontSize: 11,
+      fontWeight: "800",
+      color: colors.text.primary,
+      textTransform: "uppercase",
+    },
+    ledgerFooterSub: {
+      fontSize: 9,
+      color: colors.text.muted,
+      fontWeight: "600",
+    },
+    calcLedgerTabWrapper: {
+      flexShrink: 1,
+    },
+    calcScrollContent: {
+      paddingBottom: 20,
+    },
+    calcHeroWrapper: {
+      flexShrink: 0,
+    },
+    calcHeroCard: {
+      backgroundColor: colors.bg.primary,
+      borderRadius: 14,
+      padding: 14,
+      marginVertical: 10,
+      borderWidth: 1.5,
+    },
+    calcHeroTopRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+    },
+    calcHeroLabel: {
+      fontSize: 10,
+      fontWeight: "700",
+      color: colors.text.muted,
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+    },
+    calcHeroValue: {
+      fontSize: 22,
+      fontWeight: "800",
+      marginTop: 2,
+    },
+    calcStatusChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 20,
+    },
+    calcStatusChipText: {
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    calcEquationRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginTop: 12,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: colors.border.subtle,
+    },
+    calcEquationColWide: {
+      flex: 1.1,
+    },
+    calcEquationCol: {
+      flex: 1,
+    },
+    calcEquationColRight: {
+      flex: 1.1,
+      alignItems: "flex-end",
+    },
+    calcEquationLabel: {
+      fontSize: 9,
+      color: colors.text.muted,
+      fontWeight: "700",
+      textTransform: "uppercase",
+    },
+    calcEquationVal: {
+      fontSize: 13,
+      fontWeight: "700",
+      marginTop: 2,
+    },
+    calcEquationClosingVal: {
+      fontSize: 13,
+      fontWeight: "800",
+      marginTop: 2,
+    },
+    calcEquationOp: {
+      fontSize: 15,
+      fontWeight: "800",
+      color: colors.text.muted,
+      paddingHorizontal: 4,
+    },
+    calcTabSwitchRow: {
+      flexDirection: "row",
+      gap: 8,
+      marginBottom: 12,
+      marginTop: 2,
+    },
+    calcTabSwitchBtn: {
+      flex: 1,
+      paddingVertical: 9,
+      borderRadius: 10,
+      alignItems: "center",
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    calcTabSwitchBtnActive: {
+      backgroundColor: colors.accent.primary,
+      borderColor: colors.accent.primary,
+    },
+    calcTabSwitchText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.text.secondary,
+    },
+    calcTabSwitchTextActive: {
+      color: "#ffffff",
+    },
+    calcSubHeaderRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 8,
+    },
+    calcSubBadgesRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    calcSubBadgeCr: {
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+      backgroundColor: `${colors.accent.danger}15`,
+    },
+    calcSubBadgeCrText: {
+      fontSize: 9,
+      fontWeight: "700",
+      color: colors.accent.danger,
+    },
+    calcSubBadgeDr: {
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+      backgroundColor: `${colors.accent.success}15`,
+    },
+    calcSubBadgeDrText: {
+      fontSize: 9,
+      fontWeight: "700",
+      color: colors.accent.success,
+    },
+    calcSortBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: colors.bg.primary,
+      paddingVertical: 5,
+      paddingHorizontal: 8,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    calcSortBtnText: {
+      fontSize: 10,
+      fontWeight: "700",
+      color: colors.text.secondary,
+    },
+    calcBreakdownList: {
+      gap: 8,
+    },
+    calcBreakdownRow: {
+      backgroundColor: colors.bg.primary,
+      borderRadius: 12,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    calcBreakdownLeft: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+    },
+    calcBreakdownIconBox: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    calcBreakdownLabel: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: colors.text.primary,
+    },
+    calcBreakdownValue: {
+      fontSize: 14,
+      fontWeight: "800",
+    },
+    calcFooterActions: {
+      marginTop: 14,
+      gap: 8,
+      flexShrink: 0,
+    },
+    calcShareActionBtn: {
+      backgroundColor: `${colors.accent.primary}18`,
+      borderRadius: 12,
+      height: 46,
+      borderWidth: 1.5,
+      borderColor: colors.accent.primary,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+    },
+    calcShareActionText: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.accent.primary,
+    },
+    calcPayActionBtn: {
+      backgroundColor: colors.accent.primary,
+      borderRadius: 12,
+      height: 46,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+    },
+    calcPayActionText: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: "#1A1D27",
+    },
+    calcProfileActionBtn: {
+      backgroundColor: colors.bg.primary,
+      borderRadius: 12,
+      height: 44,
+      borderWidth: 1,
+      borderColor: colors.border.medium,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+    },
+    calcProfileActionText: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+  });
 };

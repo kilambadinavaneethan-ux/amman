@@ -15,19 +15,21 @@ interface FirebaseStatusCardProps {
   lastSync: string;
   latencyResult?: LatencyResult | null;
   currentUserEmail?: string | null;
+  networkType?: string;
 }
 
 export default function FirebaseStatusCard({
   connected,
   projectName,
   projectId,
-  appId,
+  appId: _appId,
   firestoreOk,
   storageOk,
   authOk,
   lastSync,
   latencyResult,
   currentUserEmail,
+  networkType = "unknown",
 }: FirebaseStatusCardProps) {
   const { theme } = useTheme();
   const { colors, shadows } = theme;
@@ -58,6 +60,21 @@ export default function FirebaseStatusCard({
     }
   };
 
+  const formatNetworkType = (type: string) => {
+    switch (type.toLowerCase()) {
+      case "wifi":
+        return "Wi-Fi Network";
+      case "cellular":
+        return "Mobile Cellular";
+      case "ethernet":
+        return "Wired Ethernet";
+      case "none":
+        return "Disconnected";
+      default:
+        return type.toUpperCase();
+    }
+  };
+
   return (
     <View style={[styles.card, shadows.card, { backgroundColor: colors.bg.card, borderColor: colors.border.subtle }]}>
       <View style={styles.header}>
@@ -84,13 +101,19 @@ export default function FirebaseStatusCard({
           </Text>
         </View>
         <View style={styles.infoRow}>
-          <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Logged-in User:</Text>
+          <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Active Session:</Text>
           <Text style={[styles.infoValue, { color: colors.accent.primary, fontWeight: "700" }]} numberOfLines={1} ellipsizeMode="tail">
-            {currentUserEmail || "Business Account"}
+            {currentUserEmail || "Business Admin"}
           </Text>
         </View>
         <View style={styles.infoRow}>
-          <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Ping Latency:</Text>
+          <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Network Interface:</Text>
+          <Text style={[styles.infoValue, { color: colors.text.primary }]}>
+            {formatNetworkType(networkType)}
+          </Text>
+        </View>
+        <View style={styles.infoRow}>
+          <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>Firestore Latency:</Text>
           <View style={styles.latencyWrap}>
             {latencyResult && latencyResult.latencyMs >= 0 ? (
               <Text style={[styles.infoValue, { color: getLatencyColor(latencyResult.status), fontWeight: "800" }]}>

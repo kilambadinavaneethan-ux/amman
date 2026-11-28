@@ -642,6 +642,114 @@ export interface DeliveryFinancialSummary {
   effectiveAdvance: number;
 }
 
+export function getWorkerRateOnDate(worker: any, dateInput: any): number | undefined {
+  if (!worker?.rateHistory || !Array.isArray(worker.rateHistory) || worker.rateHistory.length === 0) {
+    return undefined;
+  }
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (isNaN(d.getTime())) return undefined;
+
+  const sorted = [...worker.rateHistory].sort(
+    (a, b) => new Date(a.effectiveFrom).getTime() - new Date(b.effectiveFrom).getTime()
+  );
+
+  let matchedRate: number | undefined = undefined;
+  for (const entry of sorted) {
+    const effDate = new Date(entry.effectiveFrom);
+    if (d >= effDate) {
+      matchedRate = Number(entry.rate);
+    }
+  }
+  return matchedRate ?? (sorted.length > 0 ? Number(sorted[0].rate) : undefined);
+}
+
+export function getAttendanceWage(att: any, worker?: any): number {
+  if (!att) return 0;
+  if (att.status === "absent") return 0;
+
+  if (att.wageEarned !== undefined && att.wageEarned !== null && !isNaN(Number(att.wageEarned))) {
+    return roundCurrency(Number(att.wageEarned));
+  }
+
+  const billingSystem = att.billingSystem || worker?.billingSystem || "Time-Based";
+
+  if (billingSystem === "Piece-Rate") {
+    const pieces = Number(att.piecesProduced || 0);
+    let rate: number | undefined = undefined;
+    if (att.pieceRate !== undefined && att.pieceRate !== null && !isNaN(Number(att.pieceRate))) {
+      rate = Number(att.pieceRate);
+    } else if (att.rate !== undefined && att.rate !== null && !isNaN(Number(att.rate))) {
+      rate = Number(att.rate);
+    } else if (worker?.rateHistory?.length) {
+      rate = getWorkerRateOnDate(worker, att.createdAt || att.date);
+    }
+    if (rate === undefined || isNaN(rate)) {
+      rate = Number(worker?.pieceRate || 0);
+    }
+    return roundCurrency(pieces * rate);
+  } else {
+    let dailyWage: number | undefined = undefined;
+    if (att.dailyWage !== undefined && att.dailyWage !== null && !isNaN(Number(att.dailyWage))) {
+      dailyWage = Number(att.dailyWage);
+    } else if (att.rate !== undefined && att.rate !== null && !isNaN(Number(att.rate))) {
+      dailyWage = Number(att.rate);
+    } else if (worker?.rateHistory?.length) {
+      dailyWage = getWorkerRateOnDate(worker, att.createdAt || att.date);
+    }
+    if (dailyWage === undefined || isNaN(dailyWage)) {
+      dailyWage = Number(worker?.dailyWage || 0);
+    }
+
+    let otRate: number | undefined = undefined;
+    if (att.overtimeRate !== undefined && att.overtimeRate !== null && !isNaN(Number(att.overtimeRate))) {
+      otRate = Number(att.overtimeRate);
+    } else {
+      otRate = Number(worker?.overtimeRate || (dailyWage > 0 ? dailyWage / 8 : 0));
+    }
+
+    const otHours = Number(att.overtimeHours || 0);
+    let wage = 0;
+    if (att.status === "present") {
+      wage = dailyWage;
+    } else if (att.status === "half-day") {
+      wage = dailyWage / 2;
+    }
+    wage += otHours * otRate;
+    return roundCurrency(wage);
+  }
+}
+
+export function getAttendanceUnitRate(att: any, worker?: any): number {
+  if (!att) return Number(worker?.pieceRate || worker?.dailyWage || 0);
+  const billingSystem = att.billingSystem || worker?.billingSystem || "Time-Based";
+
+  if (billingSystem === "Piece-Rate") {
+    if (att.pieceRate !== undefined && att.pieceRate !== null && !isNaN(Number(att.pieceRate))) {
+      return Number(att.pieceRate);
+    }
+    if (att.rate !== undefined && att.rate !== null && !isNaN(Number(att.rate))) {
+      return Number(att.rate);
+    }
+    if (worker?.rateHistory?.length) {
+      const hRate = getWorkerRateOnDate(worker, att.createdAt || att.date);
+      if (hRate !== undefined) return hRate;
+    }
+    return Number(worker?.pieceRate || 0);
+  } else {
+    if (att.dailyWage !== undefined && att.dailyWage !== null && !isNaN(Number(att.dailyWage))) {
+      return Number(att.dailyWage);
+    }
+    if (att.rate !== undefined && att.rate !== null && !isNaN(Number(att.rate))) {
+      return Number(att.rate);
+    }
+    if (worker?.rateHistory?.length) {
+      const hRate = getWorkerRateOnDate(worker, att.createdAt || att.date);
+      if (hRate !== undefined) return hRate;
+    }
+    return Number(worker?.dailyWage || 0);
+  }
+}
+
 export function computeWorkerFinancialsMap(params: {
   workers: Worker[];
   workerAttendance: WorkerAttendance[];
@@ -657,20 +765,7 @@ export function computeWorkerFinancialsMap(params: {
     );
     const totalAttendanceWages = roundCurrency(
       workerAtts.reduce((sum, att) => {
-        let wage = 0;
-        if (worker.billingSystem === "Piece-Rate") {
-          wage = Number(att.piecesProduced || 0) * Number(worker.pieceRate || 0);
-        } else {
-          const dailyWage = Number(worker.dailyWage || 0);
-          const otHours = Number(att.overtimeHours || 0);
-          const overtimeRate = Number(worker.overtimeRate || dailyWage / 8);
-          if (att.status === "present") {
-            wage = dailyWage;
-          } else if (att.status === "half-day") {
-            wage = dailyWage / 2;
-          }
-          wage += otHours * overtimeRate;
-        }
+        const wage = getAttendanceWage(att, worker);
         return roundCurrency(sum + wage);
       }, 0)
     );

@@ -1,34 +1,22 @@
-import React, { useContext, useState, useMemo, useCallback } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  ListRenderItem,
-  ScrollView,
-  Pressable,
-  TextInput,
-  Modal,
-  Alert,
-  ActivityIndicator,
-  RefreshControl,
-  Share,
-  Platform,
-  KeyboardAvoidingView,
-} from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { PaymentContext } from "../context/PaymentContext";
-import { CustomerContext } from "../context/CustomerContext";
-import { CollectorContext } from "../context/CollectorContext";
-import { OrderContext } from "../context/OrderContext";
-import { UserContext } from "../context/UserContext";
-import AnimatedPage from "../components/AnimatedPage";
-import BackButton from "../components/BackButton";
-import EasyCalendarModal from "../components/EasyCalendarModal";
-import { useTheme } from "../context/ThemeContext";
-import { useScrollRestoration } from "../context/ScrollContext";
-import { useResponsive } from "../../utils/responsive";
+import React, { useCallback, useContext, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  ListRenderItem,
+  Modal,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  View
+} from "react-native";
 import { sharePaymentReceipt } from "../../src/services/sharing/shareService";
 import { roundCurrency } from "../../utils/currency";
 import {
@@ -36,6 +24,17 @@ import {
   computePaymentMethodBreakdown,
   computeReceivedPaymentsMetrics,
 } from "../../utils/ledgerCalculations";
+import { useResponsive } from "../../utils/responsive";
+import AnimatedPage from "../components/AnimatedPage";
+import BackButton from "../components/BackButton";
+import EasyCalendarModal from "../components/EasyCalendarModal";
+import { CollectorContext } from "../context/CollectorContext";
+import { CustomerContext } from "../context/CustomerContext";
+import { OrderContext } from "../context/OrderContext";
+import { PaymentContext } from "../context/PaymentContext";
+import { useScrollRestoration } from "../context/ScrollContext";
+import { useTheme } from "../context/ThemeContext";
+import { UserContext } from "../context/UserContext";
 
 const PAYMENT_METHODS = ["All", "Cash", "UPI", "Bank Transfer", "Cheque", "Card", "Other"];
 const TRANSACTION_TYPES = [
@@ -233,7 +232,7 @@ export default function ReceivedPayments() {
   } = (useContext(PaymentContext) as any) || { payments: [], loading: false };
   const { customers } = (useContext(CustomerContext) as any) || { customers: [] };
   const { collectors } = (useContext(CollectorContext) as any) || { collectors: [] };
-  const { orders, loading: loadingOrders } = (useContext(OrderContext) as any) || { orders: [], loading: false };
+  const { orders, loading: loadingOrders, editOrder } = (useContext(OrderContext) as any) || { orders: [], loading: false };
   const { profile: userProfile } = (useContext(UserContext) as any) || {};
 
   const loading = loadingPayments || loadingOrders;
@@ -601,10 +600,22 @@ export default function ReceivedPayments() {
   };
 
   // Handle Delete Payment
-  const handleDeletePayment = async (paymentId: string) => {
+  const handleDeletePayment = async (payment: any) => {
+    const isSyntheticOrderPay =
+      String(payment?.id || "").startsWith("order-pay-") || !payment?.isDirectPayment;
+    const isOrderReceipt = Boolean(payment?.orderId) || isSyntheticOrderPay;
+    const orderNum = String(payment?.orderId || "").slice(-6).toUpperCase();
+
+    const confirmMessage = isOrderReceipt
+      ? `This will remove this payment from Order #${orderNum || "—"} and update the order's balance due. Continue?`
+      : "This will permanently delete this payment receipt and restore the customer's pending balance. Continue?";
+    const successMessage = isOrderReceipt
+      ? "Order payment removed and order balance updated."
+      : "Payment deleted and customer balance restored.";
+
     Alert.alert(
       "Delete Payment",
-      "This will permanently delete this payment receipt and restore the customer's pending balance. Continue?",
+      confirmMessage,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -613,15 +624,49 @@ export default function ReceivedPayments() {
           onPress: async () => {
             setIsDeleting(true);
             try {
-              const ok = await deletePayment(paymentId);
+              let ok = true;
+
+              if (!isSyntheticOrderPay) {
+                ok = await deletePayment(payment.id);
+              }
+
+              if (ok && isOrderReceipt) {
+                const targetOrder =
+                  (orders || []).find((o: any) => o.id === payment.orderId) ||
+                  (isSyntheticOrderPay ? payment.original : null);
+
+                if (targetOrder && typeof editOrder === "function") {
+                  const amtToReverse = roundCurrency(Number(payment.amountReceived || 0));
+                  const newPaidAmount = Math.max(
+                    0,
+                    roundCurrency(Number(targetOrder.paidAmount || 0) - amtToReverse)
+                  );
+                  const orderTotal = roundCurrency(Number(targetOrder.total || 0));
+                  const newBalanceDue = Math.max(0, roundCurrency(orderTotal - newPaidAmount));
+
+                  ok = await editOrder(
+                    targetOrder.id,
+                    {
+                      ...targetOrder,
+                      paidAmount: newPaidAmount,
+                      balanceDue: newBalanceDue,
+                      updatedAt: new Date(),
+                    },
+                    targetOrder
+                  );
+                } else if (isSyntheticOrderPay) {
+                  ok = false;
+                }
+              }
+
               if (ok) {
                 setDetailModalVisible(false);
                 setSelectedPayment(null);
-                Alert.alert("Deleted", "Payment deleted and customer balance restored.");
+                Alert.alert("Deleted", successMessage);
               } else {
                 Alert.alert("Error", "Failed to delete payment.");
               }
-            } catch (err) {
+            } catch {
               Alert.alert("Error", "Something went wrong.");
             } finally {
               setIsDeleting(false);
@@ -718,337 +763,337 @@ export default function ReceivedPayments() {
 
   const paymentsListHeader = (
     <>
-        {/* Modern Header */}
-        <View style={styles.header}>
-          <BackButton label="Settings" onPress={() => router.push("/settings" as any)} />
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
-            <View>
-              <Text style={styles.headerTitle}>💰 Received Payments</Text>
-              <Text style={styles.headerSubtitle}>
-                Complete financial records & receipt manager
-              </Text>
-            </View>
-          </View>
-
-          {/* Quick Header Actions */}
-          <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
-            <Pressable
-              style={styles.headerPrimaryBtn}
-              onPress={openAddPaymentModal}
-            >
-              <MaterialIcons name="add-circle" size={16} color="#FFFFFF" />
-              <Text style={styles.headerPrimaryBtnText}>+ Record Payment</Text>
-            </Pressable>
-
-            <Pressable
-              style={styles.headerSecondaryBtn}
-              onPress={handleExportOrShareReport}
-            >
-              <MaterialIcons name="share" size={16} color={colors.accent.primary} />
-              <Text style={styles.headerSecondaryBtnText}>Export / Share</Text>
-            </Pressable>
+      {/* Modern Header */}
+      <View style={styles.header}>
+        <BackButton label="Settings" onPress={() => router.push("/settings" as any)} />
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
+          <View>
+            <Text style={styles.headerTitle}>💰 Received Payments</Text>
+            <Text style={styles.headerSubtitle}>
+              Complete financial records & receipt manager
+            </Text>
           </View>
         </View>
 
-        {/* Enhanced KPI Metrics Grid */}
-        <View style={styles.summaryGrid}>
-          <View style={[styles.summaryCard, { borderLeftColor: colors.accent.success }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={styles.summaryLabel} {...compactBadgeTextProps}>Total Collections</Text>
-              <MaterialIcons name="account-balance-wallet" size={18} color={colors.accent.success} />
-            </View>
-            <Text style={[styles.summaryValue, { color: colors.accent.success }]} {...currencyKpiTextProps}>
-              ₹{metrics.totalReceived.toLocaleString("en-IN")}
-            </Text>
-            {metrics.totalRefunds > 0 && (
-              <Text style={{ fontSize: 10, color: "#D97706", fontWeight: "700", marginTop: 2 }} {...compactBadgeTextProps}>
-                (Net: ₹{metrics.netCollected.toLocaleString("en-IN")})
-              </Text>
-            )}
-          </View>
+        {/* Quick Header Actions */}
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+          <Pressable
+            style={styles.headerPrimaryBtn}
+            onPress={openAddPaymentModal}
+          >
+            <MaterialIcons name="add-circle" size={16} color="#FFFFFF" />
+            <Text style={styles.headerPrimaryBtnText}>+ Record Payment</Text>
+          </Pressable>
 
-          <View style={[styles.summaryCard, { borderLeftColor: colors.accent.primary }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={styles.summaryLabel} {...compactBadgeTextProps}>Today's Collections</Text>
-              <MaterialIcons name="today" size={18} color={colors.accent.primary} />
-            </View>
-            <Text style={[styles.summaryValue, { color: colors.accent.primary }]} {...currencyKpiTextProps}>
-              ₹{metrics.todayReceived.toLocaleString("en-IN")}
-            </Text>
-            <Text style={{ fontSize: 10, color: colors.text.muted, marginTop: 2 }}>Real-time today</Text>
-          </View>
+          <Pressable
+            style={styles.headerSecondaryBtn}
+            onPress={handleExportOrShareReport}
+          >
+            <MaterialIcons name="share" size={16} color={colors.accent.primary} />
+            <Text style={styles.headerSecondaryBtnText}>Export / Share</Text>
+          </Pressable>
+        </View>
+      </View>
 
-          <View style={[styles.summaryCard, { borderLeftColor: colors.accent.info }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={styles.summaryLabel} {...compactBadgeTextProps}>This Month</Text>
-              <MaterialIcons name="date-range" size={18} color={colors.accent.info} />
-            </View>
-            <Text style={[styles.summaryValue, { color: colors.accent.info }]} {...currencyKpiTextProps}>
-              ₹{metrics.monthReceived.toLocaleString("en-IN")}
-            </Text>
-            <Text style={{ fontSize: 10, color: colors.text.muted, marginTop: 2 }}>Month to date</Text>
+      {/* Enhanced KPI Metrics Grid */}
+      <View style={styles.summaryGrid}>
+        <View style={[styles.summaryCard, { borderLeftColor: colors.accent.success }]}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <Text style={styles.summaryLabel} {...compactBadgeTextProps}>Total Collections</Text>
+            <MaterialIcons name="account-balance-wallet" size={18} color={colors.accent.success} />
           </View>
-
-          {metrics.totalRefunds > 0 ? (
-            <View style={[styles.summaryCard, { borderLeftColor: "#D97706" }]}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={styles.summaryLabel} {...compactBadgeTextProps}>Advance Refunds</Text>
-                <MaterialIcons name="assignment-return" size={18} color="#D97706" />
-              </View>
-              <Text style={[styles.summaryValue, { color: "#D97706" }]} {...currencyKpiTextProps}>
-                -₹{metrics.totalRefunds.toLocaleString("en-IN")}
-              </Text>
-              <Text style={{ fontSize: 10, color: "#D97706", marginTop: 2 }}>Pushed back to clients</Text>
-            </View>
-          ) : (
-            <View style={[styles.summaryCard, { borderLeftColor: "#10B981" }]}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={styles.summaryLabel} {...compactBadgeTextProps}>Transactions</Text>
-                <MaterialIcons name="receipt-long" size={18} color="#10B981" />
-              </View>
-              <Text style={[styles.summaryValue, { color: colors.text.primary }]} {...currencyKpiTextProps}>
-                {filteredPayments.length}
-              </Text>
-              <Text style={{ fontSize: 10, color: colors.text.muted, marginTop: 2 }}>Matching filters</Text>
-            </View>
+          <Text style={[styles.summaryValue, { color: colors.accent.success }]} {...currencyKpiTextProps}>
+            ₹{metrics.totalReceived.toLocaleString("en-IN")}
+          </Text>
+          {metrics.totalRefunds > 0 && (
+            <Text style={{ fontSize: 10, color: "#D97706", fontWeight: "700", marginTop: 2 }} {...compactBadgeTextProps}>
+              (Net: ₹{metrics.netCollected.toLocaleString("en-IN")})
+            </Text>
           )}
         </View>
 
-        {/* Method Distribution Bar & Chips */}
-        {Object.keys(methodBreakdown.map).length > 0 && (
-          <View style={styles.breakdownCard}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <Text style={styles.breakdownTitle}>Payment Method Distribution</Text>
-              <Text style={{ fontSize: 11, color: colors.text.muted, fontWeight: "600" }}>
-                Total: ₹{methodBreakdown.nonRefundTotal.toLocaleString("en-IN")}
-              </Text>
-            </View>
+        <View style={[styles.summaryCard, { borderLeftColor: colors.accent.primary }]}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <Text style={styles.summaryLabel} {...compactBadgeTextProps}>Today's Collections</Text>
+            <MaterialIcons name="today" size={18} color={colors.accent.primary} />
+          </View>
+          <Text style={[styles.summaryValue, { color: colors.accent.primary }]} {...currencyKpiTextProps}>
+            ₹{metrics.todayReceived.toLocaleString("en-IN")}
+          </Text>
+          <Text style={{ fontSize: 10, color: colors.text.muted, marginTop: 2 }}>Real-time today</Text>
+        </View>
 
-            {/* Distribution Visual Bar */}
-            <View style={styles.distributionBar}>
+        <View style={[styles.summaryCard, { borderLeftColor: colors.accent.info }]}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <Text style={styles.summaryLabel} {...compactBadgeTextProps}>This Month</Text>
+            <MaterialIcons name="date-range" size={18} color={colors.accent.info} />
+          </View>
+          <Text style={[styles.summaryValue, { color: colors.accent.info }]} {...currencyKpiTextProps}>
+            ₹{metrics.monthReceived.toLocaleString("en-IN")}
+          </Text>
+          <Text style={{ fontSize: 10, color: colors.text.muted, marginTop: 2 }}>Month to date</Text>
+        </View>
+
+        {metrics.totalRefunds > 0 ? (
+          <View style={[styles.summaryCard, { borderLeftColor: "#D97706" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={styles.summaryLabel} {...compactBadgeTextProps}>Advance Refunds</Text>
+              <MaterialIcons name="assignment-return" size={18} color="#D97706" />
+            </View>
+            <Text style={[styles.summaryValue, { color: "#D97706" }]} {...currencyKpiTextProps}>
+              -₹{metrics.totalRefunds.toLocaleString("en-IN")}
+            </Text>
+            <Text style={{ fontSize: 10, color: "#D97706", marginTop: 2 }}>Pushed back to clients</Text>
+          </View>
+        ) : (
+          <View style={[styles.summaryCard, { borderLeftColor: "#10B981" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={styles.summaryLabel} {...compactBadgeTextProps}>Transactions</Text>
+              <MaterialIcons name="receipt-long" size={18} color="#10B981" />
+            </View>
+            <Text style={[styles.summaryValue, { color: colors.text.primary }]} {...currencyKpiTextProps}>
+              {filteredPayments.length}
+            </Text>
+            <Text style={{ fontSize: 10, color: colors.text.muted, marginTop: 2 }}>Matching filters</Text>
+          </View>
+        )}
+      </View>
+
+      {/* Method Distribution Bar & Chips */}
+      {Object.keys(methodBreakdown.map).length > 0 && (
+        <View style={styles.breakdownCard}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <Text style={styles.breakdownTitle}>Payment Method Distribution</Text>
+            <Text style={{ fontSize: 11, color: colors.text.muted, fontWeight: "600" }}>
+              Total: ₹{methodBreakdown.nonRefundTotal.toLocaleString("en-IN")}
+            </Text>
+          </View>
+
+          {/* Distribution Visual Bar */}
+          <View style={styles.distributionBar}>
+            {Object.entries(methodBreakdown.map).map(([method, data]) => {
+              const pct = methodBreakdown.nonRefundTotal > 0 ? (data.total / methodBreakdown.nonRefundTotal) * 100 : 0;
+              if (pct <= 0) return null;
+              return (
+                <View
+                  key={`bar-${method}`}
+                  style={{
+                    height: 8,
+                    width: `${pct}%`,
+                    backgroundColor: getMethodColor(method),
+                  }}
+                />
+              );
+            })}
+          </View>
+
+          {/* Method Breakdown Row */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={styles.breakdownRow}>
               {Object.entries(methodBreakdown.map).map(([method, data]) => {
-                const pct = methodBreakdown.nonRefundTotal > 0 ? (data.total / methodBreakdown.nonRefundTotal) * 100 : 0;
-                if (pct <= 0) return null;
+                const sharePct = methodBreakdown.nonRefundTotal > 0 ? ((data.total / methodBreakdown.nonRefundTotal) * 100).toFixed(1) : "0";
                 return (
-                  <View
-                    key={`bar-${method}`}
-                    style={{
-                      height: 8,
-                      width: `${pct}%`,
-                      backgroundColor: getMethodColor(method),
-                    }}
-                  />
+                  <View key={method} style={styles.breakdownItem}>
+                    <View style={[styles.breakdownIconWrap, { backgroundColor: `${getMethodColor(method)}18` }]}>
+                      <MaterialIcons name={getMethodIcon(method)} size={16} color={getMethodColor(method)} />
+                    </View>
+                    <View>
+                      <Text style={styles.breakdownMethodLabel}>{method} ({sharePct}%)</Text>
+                      <Text style={[styles.breakdownAmount, { color: getMethodColor(method) }]}>
+                        ₹{Number(data.total).toLocaleString("en-IN")}
+                      </Text>
+                    </View>
+                  </View>
                 );
               })}
             </View>
+          </ScrollView>
+        </View>
+      )}
 
-            {/* Method Breakdown Row */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View style={styles.breakdownRow}>
-                {Object.entries(methodBreakdown.map).map(([method, data]) => {
-                  const sharePct = methodBreakdown.nonRefundTotal > 0 ? ((data.total / methodBreakdown.nonRefundTotal) * 100).toFixed(1) : "0";
-                  return (
-                    <View key={method} style={styles.breakdownItem}>
-                      <View style={[styles.breakdownIconWrap, { backgroundColor: `${getMethodColor(method)}18` }]}>
-                        <MaterialIcons name={getMethodIcon(method)} size={16} color={getMethodColor(method)} />
-                      </View>
-                      <View>
-                        <Text style={styles.breakdownMethodLabel}>{method} ({sharePct}%)</Text>
-                        <Text style={[styles.breakdownAmount, { color: getMethodColor(method) }]}>
-                          ₹{Number(data.total).toLocaleString("en-IN")}
-                        </Text>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            </ScrollView>
-          </View>
-        )}
+      {/* Search Bar + Filter Button */}
+      <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
+        <View style={[styles.searchBox, { flex: 1, marginBottom: 0 }]}>
+          <MaterialIcons name="search" size={20} color={colors.text.muted} />
+          <TextInput
+            style={styles.searchInput}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search client, collector, note, order #..."
+            placeholderTextColor={colors.text.muted}
+          />
+          {searchQuery.length > 0 && (
+            <Pressable onPress={() => setSearchQuery("")}>
+              <MaterialIcons name="close" size={20} color={colors.text.muted} />
+            </Pressable>
+          )}
+        </View>
 
-        {/* Search Bar + Filter Button */}
-        <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
-          <View style={[styles.searchBox, { flex: 1, marginBottom: 0 }]}>
-            <MaterialIcons name="search" size={20} color={colors.text.muted} />
-            <TextInput
-              style={styles.searchInput}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder="Search client, collector, note, order #..."
-              placeholderTextColor={colors.text.muted}
-            />
-            {searchQuery.length > 0 && (
-              <Pressable onPress={() => setSearchQuery("")}>
-                <MaterialIcons name="close" size={20} color={colors.text.muted} />
+        <Pressable
+          style={[
+            styles.filterToggleBtn,
+            activeFiltersCount > 0 && { backgroundColor: colors.accent.primary, borderColor: colors.accent.primary },
+          ]}
+          onPress={() => setIsFilterModalOpen(true)}
+        >
+          <MaterialIcons
+            name="tune"
+            size={20}
+            color={activeFiltersCount > 0 ? "#ffffff" : colors.text.primary}
+          />
+          {activeFiltersCount > 0 && (
+            <View style={styles.filterBadge}>
+              <Text style={styles.filterBadgeText}>{activeFiltersCount}</Text>
+            </View>
+          )}
+        </Pressable>
+      </View>
+
+      {/* Quick Transaction Type Filter Row */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+        <View style={styles.filterRow}>
+          {TRANSACTION_TYPES.map((t) => {
+            const isActive = selectedType === t.id;
+            return (
+              <Pressable
+                key={t.id}
+                onPress={() => setSelectedType(t.id)}
+                style={[
+                  styles.filterChip,
+                  isActive && { backgroundColor: colors.accent.primary, borderColor: colors.accent.primary },
+                ]}
+              >
+                <Text style={[styles.filterChipText, isActive && { color: "#fff" }]}>{t.label}</Text>
               </Pressable>
-            )}
-          </View>
-
-          <Pressable
-            style={[
-              styles.filterToggleBtn,
-              activeFiltersCount > 0 && { backgroundColor: colors.accent.primary, borderColor: colors.accent.primary },
-            ]}
-            onPress={() => setIsFilterModalOpen(true)}
-          >
-            <MaterialIcons
-              name="tune"
-              size={20}
-              color={activeFiltersCount > 0 ? "#ffffff" : colors.text.primary}
-            />
-            {activeFiltersCount > 0 && (
-              <View style={styles.filterBadge}>
-                <Text style={styles.filterBadgeText}>{activeFiltersCount}</Text>
-              </View>
-            )}
-          </Pressable>
+            );
+          })}
         </View>
+      </ScrollView>
 
-        {/* Quick Transaction Type Filter Row */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-          <View style={styles.filterRow}>
-            {TRANSACTION_TYPES.map((t) => {
-              const isActive = selectedType === t.id;
-              return (
-                <Pressable
-                  key={t.id}
-                  onPress={() => setSelectedType(t.id)}
-                  style={[
-                    styles.filterChip,
-                    isActive && { backgroundColor: colors.accent.primary, borderColor: colors.accent.primary },
-                  ]}
-                >
-                  <Text style={[styles.filterChipText, isActive && { color: "#fff" }]}>{t.label}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </ScrollView>
-
-        {/* Period Filter Row */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-          <View style={styles.filterRow}>
-            {[
-              { id: "all", label: "All Time" },
-              { id: "today", label: "Today" },
-              { id: "yesterday", label: "Yesterday" },
-              { id: "week", label: "This Week" },
-              { id: "month", label: "This Month" },
-              { id: "custom", label: startDate || endDate ? "Custom Date Range" : "Custom Date" },
-            ].map((p) => {
-              const isActive = selectedPeriod === p.id;
-              return (
-                <Pressable
-                  key={p.id}
-                  onPress={() => {
-                    setSelectedPeriod(p.id as any);
-                    if (p.id === "custom" && !startDate && !endDate) {
-                      setCalendarPickerTarget("start");
-                    }
-                  }}
-                  style={[
-                    styles.filterChip,
-                    isActive && { backgroundColor: colors.accent.primary, borderColor: colors.accent.primary },
-                  ]}
-                >
-                  <Text style={[styles.filterChipText, isActive && { color: "#fff" }]}>{p.label}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </ScrollView>
-
-        {/* Payment Method Filter Row */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
-          <View style={styles.filterRow}>
-            {PAYMENT_METHODS.map((method) => {
-              const isActive = selectedMethod === method;
-              const methodColor = method === "All" ? colors.accent.primary : getMethodColor(method);
-              return (
-                <Pressable
-                  key={method}
-                  onPress={() => setSelectedMethod(method)}
-                  style={[
-                    styles.filterChip,
-                    isActive && { backgroundColor: methodColor, borderColor: methodColor },
-                  ]}
-                >
-                  {method !== "All" && (
-                    <MaterialIcons
-                      name={getMethodIcon(method)}
-                      size={14}
-                      color={isActive ? "#fff" : methodColor}
-                      style={{ marginRight: 4 }}
-                    />
-                  )}
-                  <Text style={[styles.filterChipText, isActive && { color: "#fff" }]}>{method}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </ScrollView>
-
-        {/* Active Filter Pills Bar */}
-        {activeFiltersCount > 0 && (
-          <View style={styles.activePillsBar}>
-            <Text style={styles.activePillsLabel}>Active Filters:</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                {selectedType !== "All" && (
-                  <Pressable style={styles.activePill} onPress={() => setSelectedType("All")}>
-                    <Text style={styles.activePillText}>
-                      Type: {TRANSACTION_TYPES.find((t) => t.id === selectedType)?.label || selectedType}
-                    </Text>
-                    <MaterialIcons name="close" size={12} color={colors.accent.primary} />
-                  </Pressable>
-                )}
-                {selectedPeriod !== "all" && (
-                  <Pressable style={styles.activePill} onPress={() => setSelectedPeriod("all")}>
-                    <Text style={styles.activePillText}>
-                      Period: {selectedPeriod.toUpperCase()}
-                    </Text>
-                    <MaterialIcons name="close" size={12} color={colors.accent.primary} />
-                  </Pressable>
-                )}
-                {selectedMethod !== "All" && (
-                  <Pressable style={styles.activePill} onPress={() => setSelectedMethod("All")}>
-                    <Text style={styles.activePillText}>Method: {selectedMethod}</Text>
-                    <MaterialIcons name="close" size={12} color={colors.accent.primary} />
-                  </Pressable>
-                )}
-                {selectedCollector !== "All" && (
-                  <Pressable style={styles.activePill} onPress={() => setSelectedCollector("All")}>
-                    <Text style={styles.activePillText}>
-                      Collector: {selectedCollector === "Direct" ? "Direct" : collectors.find((c: any) => c.id === selectedCollector)?.name || "Selected"}
-                    </Text>
-                    <MaterialIcons name="close" size={12} color={colors.accent.primary} />
-                  </Pressable>
-                )}
-                {selectedCustomer !== "All" && (
-                  <Pressable style={styles.activePill} onPress={() => setSelectedCustomer("All")}>
-                    <Text style={styles.activePillText}>
-                      Client: {customers.find((c: any) => c.id === selectedCustomer)?.name || "Selected"}
-                    </Text>
-                    <MaterialIcons name="close" size={12} color={colors.accent.primary} />
-                  </Pressable>
-                )}
-                <Pressable onPress={resetAllFilters} style={styles.clearAllBtn}>
-                  <Text style={styles.clearAllBtnText}>Reset All</Text>
-                </Pressable>
-              </View>
-            </ScrollView>
-          </View>
-        )}
-
-        {/* Results count & current sort indicator */}
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-          <Text style={styles.resultCount}>
-            {filteredPayments.length} receipt{filteredPayments.length !== 1 ? "s" : ""}
-          </Text>
-          <Text style={{ fontSize: 11, color: colors.text.muted, fontWeight: "600" }}>
-            Sorted: {sortBy === "newest" ? "Newest First" : sortBy === "oldest" ? "Oldest First" : sortBy === "amount_desc" ? "Amount: High to Low" : "Amount: Low to High"}
-          </Text>
+      {/* Period Filter Row */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+        <View style={styles.filterRow}>
+          {[
+            { id: "all", label: "All Time" },
+            { id: "today", label: "Today" },
+            { id: "yesterday", label: "Yesterday" },
+            { id: "week", label: "This Week" },
+            { id: "month", label: "This Month" },
+            { id: "custom", label: startDate || endDate ? "Custom Date Range" : "Custom Date" },
+          ].map((p) => {
+            const isActive = selectedPeriod === p.id;
+            return (
+              <Pressable
+                key={p.id}
+                onPress={() => {
+                  setSelectedPeriod(p.id as any);
+                  if (p.id === "custom" && !startDate && !endDate) {
+                    setCalendarPickerTarget("start");
+                  }
+                }}
+                style={[
+                  styles.filterChip,
+                  isActive && { backgroundColor: colors.accent.primary, borderColor: colors.accent.primary },
+                ]}
+              >
+                <Text style={[styles.filterChipText, isActive && { color: "#fff" }]}>{p.label}</Text>
+              </Pressable>
+            );
+          })}
         </View>
+      </ScrollView>
+
+      {/* Payment Method Filter Row */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+        <View style={styles.filterRow}>
+          {PAYMENT_METHODS.map((method) => {
+            const isActive = selectedMethod === method;
+            const methodColor = method === "All" ? colors.accent.primary : getMethodColor(method);
+            return (
+              <Pressable
+                key={method}
+                onPress={() => setSelectedMethod(method)}
+                style={[
+                  styles.filterChip,
+                  isActive && { backgroundColor: methodColor, borderColor: methodColor },
+                ]}
+              >
+                {method !== "All" && (
+                  <MaterialIcons
+                    name={getMethodIcon(method)}
+                    size={14}
+                    color={isActive ? "#fff" : methodColor}
+                    style={{ marginRight: 4 }}
+                  />
+                )}
+                <Text style={[styles.filterChipText, isActive && { color: "#fff" }]}>{method}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </ScrollView>
+
+      {/* Active Filter Pills Bar */}
+      {activeFiltersCount > 0 && (
+        <View style={styles.activePillsBar}>
+          <Text style={styles.activePillsLabel}>Active Filters:</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+              {selectedType !== "All" && (
+                <Pressable style={styles.activePill} onPress={() => setSelectedType("All")}>
+                  <Text style={styles.activePillText}>
+                    Type: {TRANSACTION_TYPES.find((t) => t.id === selectedType)?.label || selectedType}
+                  </Text>
+                  <MaterialIcons name="close" size={12} color={colors.accent.primary} />
+                </Pressable>
+              )}
+              {selectedPeriod !== "all" && (
+                <Pressable style={styles.activePill} onPress={() => setSelectedPeriod("all")}>
+                  <Text style={styles.activePillText}>
+                    Period: {selectedPeriod.toUpperCase()}
+                  </Text>
+                  <MaterialIcons name="close" size={12} color={colors.accent.primary} />
+                </Pressable>
+              )}
+              {selectedMethod !== "All" && (
+                <Pressable style={styles.activePill} onPress={() => setSelectedMethod("All")}>
+                  <Text style={styles.activePillText}>Method: {selectedMethod}</Text>
+                  <MaterialIcons name="close" size={12} color={colors.accent.primary} />
+                </Pressable>
+              )}
+              {selectedCollector !== "All" && (
+                <Pressable style={styles.activePill} onPress={() => setSelectedCollector("All")}>
+                  <Text style={styles.activePillText}>
+                    Collector: {selectedCollector === "Direct" ? "Direct" : collectors.find((c: any) => c.id === selectedCollector)?.name || "Selected"}
+                  </Text>
+                  <MaterialIcons name="close" size={12} color={colors.accent.primary} />
+                </Pressable>
+              )}
+              {selectedCustomer !== "All" && (
+                <Pressable style={styles.activePill} onPress={() => setSelectedCustomer("All")}>
+                  <Text style={styles.activePillText}>
+                    Client: {customers.find((c: any) => c.id === selectedCustomer)?.name || "Selected"}
+                  </Text>
+                  <MaterialIcons name="close" size={12} color={colors.accent.primary} />
+                </Pressable>
+              )}
+              <Pressable onPress={resetAllFilters} style={styles.clearAllBtn}>
+                <Text style={styles.clearAllBtnText}>Reset All</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </View>
+      )}
+
+      {/* Results count & current sort indicator */}
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+        <Text style={styles.resultCount}>
+          {filteredPayments.length} receipt{filteredPayments.length !== 1 ? "s" : ""}
+        </Text>
+        <Text style={{ fontSize: 11, color: colors.text.muted, fontWeight: "600" }}>
+          Sorted: {sortBy === "newest" ? "Newest First" : sortBy === "oldest" ? "Oldest First" : sortBy === "amount_desc" ? "Amount: High to Low" : "Amount: Low to High"}
+        </Text>
+      </View>
     </>
   );
 
@@ -1105,8 +1150,8 @@ export default function ReceivedPayments() {
         onRequestClose={() => setDetailModalVisible(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}
         >
           <Pressable style={styles.modalFlexSpacer} onPress={() => setDetailModalVisible(false)} />
           <View style={[styles.modalContent, { maxHeight: "88%" }]}>
@@ -1142,7 +1187,10 @@ export default function ReceivedPayments() {
                   </Pressable>
                 </View>
 
-                <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 12) }}
+                >
                   {/* Hero Amount Banner */}
                   <View style={{
                     backgroundColor: selectedPayment.isRefund ? "#FEF3C7" : `${colors.accent.success}15`,
@@ -1186,6 +1234,15 @@ export default function ReceivedPayments() {
                       <Text style={styles.receiptLabel}>Payment Mode</Text>
                       <Text style={styles.receiptValue}>{selectedPayment.paymentMethod}</Text>
                     </View>
+
+                    {selectedPayment.orderId && (
+                      <View style={styles.receiptRow}>
+                        <Text style={styles.receiptLabel}>Order / Bill #</Text>
+                        <Text style={styles.receiptValue}>
+                          #{String(selectedPayment.orderId).slice(-6).toUpperCase()}
+                        </Text>
+                      </View>
+                    )}
 
                     {selectedPayment.discountAmount > 0 && (
                       <View style={styles.receiptRow}>
@@ -1252,18 +1309,20 @@ export default function ReceivedPayments() {
                     )}
 
                     {/* Delete Button */}
-                    {selectedPayment.isDirectPayment && (
-                      <Pressable
-                        style={[styles.modalActionSecondary, { borderColor: colors.accent.danger }]}
-                        onPress={() => handleDeletePayment(selectedPayment.id)}
-                        disabled={isDeleting}
-                      >
-                        <MaterialIcons name="delete" size={18} color={colors.accent.danger} />
-                        <Text style={[styles.modalActionSecondaryText, { color: colors.accent.danger }]}>
-                          {isDeleting ? "Deleting..." : "Delete & Reverse Balance"}
-                        </Text>
-                      </Pressable>
-                    )}
+                    <Pressable
+                      style={[styles.modalActionSecondary, { borderColor: colors.accent.danger }]}
+                      onPress={() => handleDeletePayment(selectedPayment)}
+                      disabled={isDeleting}
+                    >
+                      <MaterialIcons name="delete" size={18} color={colors.accent.danger} />
+                      <Text style={[styles.modalActionSecondaryText, { color: colors.accent.danger }]}>
+                        {isDeleting
+                          ? "Deleting..."
+                          : selectedPayment.orderId || !selectedPayment.isDirectPayment
+                            ? "Delete Order Payment"
+                            : "Delete & Reverse Balance"}
+                      </Text>
+                    </Pressable>
                   </View>
                 </ScrollView>
               </>
@@ -1280,8 +1339,8 @@ export default function ReceivedPayments() {
         onRequestClose={() => setIsAddPaymentModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}
         >
           <Pressable style={styles.modalFlexSpacer} onPress={() => setIsAddPaymentModalOpen(false)} />
           <View style={[styles.modalContent, { maxHeight: "90%" }]}>
@@ -1536,8 +1595,8 @@ export default function ReceivedPayments() {
         onRequestClose={() => setIsEditModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}
         >
           <Pressable style={styles.modalFlexSpacer} onPress={() => setIsEditModalOpen(false)} />
           <View style={[styles.modalContent, { maxHeight: "90%" }]}>
@@ -1645,7 +1704,7 @@ export default function ReceivedPayments() {
         transparent={true}
         onRequestClose={() => setIsFilterModalOpen(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable style={styles.modalFlexSpacer} onPress={() => setIsFilterModalOpen(false)} />
           <View style={[styles.modalContent, { maxHeight: "88%", paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
             <View style={styles.modalHeader}>

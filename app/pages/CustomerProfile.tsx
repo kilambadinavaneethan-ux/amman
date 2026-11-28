@@ -13,7 +13,6 @@ import {
   Switch,
   Modal,
   KeyboardAvoidingView,
-  Platform,
   BackHandler,
 } from "react-native";
 import { useLocalSearchParams, useRouter, useNavigation } from "expo-router";
@@ -176,7 +175,7 @@ const AllLedgerRow = React.memo(function AllLedgerRow({
 export default function CustomerProfile() {
   const { theme } = useTheme();
   const { colors, spacing, radius, shadows } = theme;
-  const { scrollBottomPadding, compactBadgeTextProps, currencyKpiTextProps } = useResponsive();
+  const { insets, scrollBottomPadding, compactBadgeTextProps, currencyKpiTextProps } = useResponsive();
   const styles = useMemo(() => getStyles(theme), [theme]);
   const router = useRouter();
   const navigation = useNavigation();
@@ -197,7 +196,14 @@ export default function CustomerProfile() {
   }, [partners]);
   const { workers } = useContext(WorkerContext) as any;
   const { suppliers } = useContext(RawMaterialSupplierContext) as any;
-  const { orders, editOrder, deleteOrder } = useContext(OrderContext) as any;
+  const {
+    orders,
+    unavailableOrders,
+    updateUnavailableOrderReason,
+    deleteUnavailableOrder,
+    editOrder,
+    deleteOrder,
+  } = useContext(OrderContext) as any;
   const { payments, addPayment, refundCustomerAdvance, editPayment, deletePayment } = useContext(PaymentContext) as any;
   const { items } = useContext(ItemContext) as any;
   const { profile: userProfile } = useContext(UserContext) as any;
@@ -336,11 +342,12 @@ export default function CustomerProfile() {
         onRequestClose={() => setShowUnlockModal(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setShowUnlockModal(false)} />
           <View style={[styles.modalContent, { maxWidth: 420, padding: 22 }]}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View style={{ alignItems: "center", marginBottom: 16 }}>
               <View style={{
                 width: 56,
@@ -449,6 +456,7 @@ export default function CustomerProfile() {
                 Keep Screen Locked
               </Text>
             </Pressable>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -813,6 +821,19 @@ export default function CustomerProfile() {
     });
   }, [customerOrders, checkDateFilter]);
 
+  const customerUnavailableOrders = React.useMemo(() => {
+    const matched = (unavailableOrders || []).filter((o: any) =>
+      o.customerId === id ||
+      o.customerId === `worker_${id}` ||
+      o.customerId === `sup_${id}` ||
+      o.customerId === `supplier_${id}` ||
+      o.customerId === `partner_${id}`
+    );
+    return matched
+      .filter((o: any) => checkDateFilter(resolveOrderDateTime(o)))
+      .sort((a: any, b: any) => resolveOrderDateTime(b).getTime() - resolveOrderDateTime(a).getTime());
+  }, [unavailableOrders, id, checkDateFilter]);
+
   // Item Wise Totals calculation
   const itemWiseTotals = React.useMemo(() => {
     const itemMap: {
@@ -972,6 +993,63 @@ export default function CustomerProfile() {
   const [selectedMarkings, setSelectedMarkings] = useState<string[]>([]);
   const [customMarkingInput, setCustomMarkingInput] = useState("");
   const [isSavingMarkings, setIsSavingMarkings] = useState(false);
+
+  // Unavailable to Deliver edit reason modal states
+  const [isUnavailableBoxExpanded, setIsUnavailableBoxExpanded] = useState(false);
+  const [editingUnavailableOrder, setEditingUnavailableOrder] = useState<any | null>(null);
+  const [editUnavailableReasonText, setEditUnavailableReasonText] = useState("");
+  const [savingUnavailableReason, setSavingUnavailableReason] = useState(false);
+
+  const handleOpenEditUnavailable = (item: any) => {
+    if (isLocked) {
+      Alert.alert("🔒 Screen Locked", "Customer View Mode is active. Unlock screen to edit.");
+      return;
+    }
+    setEditingUnavailableOrder(item);
+    setEditUnavailableReasonText(String(item.reason || ""));
+  };
+
+  const handleSaveUnavailableReasonEdit = async () => {
+    if (!editingUnavailableOrder) return;
+    const trimmed = editUnavailableReasonText.trim();
+    if (!trimmed) {
+      Alert.alert("Reason Required", "Please enter a reason.");
+      return;
+    }
+    setSavingUnavailableReason(true);
+    try {
+      const ok = await updateUnavailableOrderReason(editingUnavailableOrder.id, trimmed);
+      if (ok) {
+        setEditingUnavailableOrder(null);
+      } else {
+        Alert.alert("Error", "Failed to update reason.");
+      }
+    } finally {
+      setSavingUnavailableReason(false);
+    }
+  };
+
+  const handleDeleteUnavailableEntry = (item: any) => {
+    if (isLocked) {
+      Alert.alert("🔒 Screen Locked", "Customer View Mode is active. Unlock screen to delete.");
+      return;
+    }
+    Alert.alert(
+      "Delete Unavailable Order",
+      "Remove this unavailable-to-deliver order record?",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            const ok = await deleteUnavailableOrder(item.id);
+            if (!ok) Alert.alert("Error", "Failed to delete record.");
+          },
+        },
+      ]
+    );
+  };
 
   // Editing Profile states
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
@@ -1983,7 +2061,7 @@ export default function CustomerProfile() {
 
     return (
       <Modal visible={isLedgerCalendarOpen} transparent animationType="fade" onRequestClose={() => setIsLedgerCalendarOpen(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior="padding" style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}>
           <Pressable style={styles.modalOverlay} onPress={() => setIsLedgerCalendarOpen(false)} />
           <View style={[styles.calendarCard, { zIndex: 10 }]}>
             <View style={styles.calendarHeader}>
@@ -2044,8 +2122,8 @@ export default function CustomerProfile() {
         onRequestClose={() => setIsEditLedgerOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsEditLedgerOpen(false)} />
           <View style={styles.modalContent}>
@@ -2058,7 +2136,7 @@ export default function CustomerProfile() {
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <Text style={styles.label}>Transaction Date & Time *</Text>
               <Pressable
                 style={styles.dateSelector}
@@ -3220,8 +3298,8 @@ export default function CustomerProfile() {
         onRequestClose={() => setIsMarkingModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsMarkingModalOpen(false)} />
           <View style={[styles.modalContent, { maxHeight: "85%" }]}>
@@ -3240,7 +3318,7 @@ export default function CustomerProfile() {
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {/* Active Selected Markings */}
               <Text style={[styles.label, { marginBottom: 8 }]}>Active Markings ({selectedMarkings.length})</Text>
               {selectedMarkings.length === 0 ? (
@@ -3444,8 +3522,8 @@ export default function CustomerProfile() {
         onRequestClose={() => setIsEditProfileOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsEditProfileOpen(false)} />
           <View style={styles.modalContent}>
@@ -3456,7 +3534,7 @@ export default function CustomerProfile() {
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <Text style={styles.label}>Client Name *</Text>
               <TextInput
                 value={editProfileName}
@@ -3958,8 +4036,8 @@ export default function CustomerProfile() {
         onRequestClose={() => setIsPayModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsPayModalOpen(false)} />
           <View style={styles.modalContent}>
@@ -3973,7 +4051,7 @@ export default function CustomerProfile() {
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {/* Current Pending / Advance Balance Badge */}
               <View style={{
                 backgroundColor: isAdvanceCustomer || isZeroBalance ? (colors.accent.success + "15") : (colors.accent.danger + "15"),
@@ -4261,8 +4339,8 @@ export default function CustomerProfile() {
         onRequestClose={() => setIsRefundModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsRefundModalOpen(false)} />
           <View style={[styles.modalContent, { maxHeight: "90%" }]}>
@@ -4283,7 +4361,7 @@ export default function CustomerProfile() {
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {/* Customer & Available Credit Card */}
               <View style={{
                 backgroundColor: "#ECFDF5",
@@ -5578,6 +5656,102 @@ export default function CustomerProfile() {
           )}
         </View>
 
+        {/* Separate Box: Unavailable to Deliver Orders (Minimised & Collapsible) */}
+        <View style={[styles.section, { borderColor: "#F59E0B45", padding: 12 }]}>
+          <Pressable
+            onPress={() => setIsUnavailableBoxExpanded((prev) => !prev)}
+            style={[
+              styles.sectionHeaderRow,
+              !isUnavailableBoxExpanded && { borderBottomWidth: 0, marginBottom: 0, paddingBottom: 0 },
+              isUnavailableBoxExpanded && { marginBottom: 8, paddingBottom: 6 },
+            ]}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+              <MaterialIcons name="event-busy" size={16} color="#D97706" />
+              <Text style={[styles.sectionTitle, { fontSize: 12.5, borderBottomWidth: 0, marginBottom: 0, paddingBottom: 0 }]}>
+                Unavailable Orders
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View style={{ backgroundColor: "#FEF3C7", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10 }}>
+                <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#B45309" }}>
+                  {customerUnavailableOrders.length}
+                </Text>
+              </View>
+              <MaterialIcons
+                name={isUnavailableBoxExpanded ? "expand-less" : "expand-more"}
+                size={20}
+                color={colors.text.muted}
+              />
+            </View>
+          </Pressable>
+
+          {isUnavailableBoxExpanded && (
+            customerUnavailableOrders.length === 0 ? (
+              <Text style={[styles.emptyText, { paddingVertical: 4, fontSize: 12 }]}>
+                No unavailable-to-deliver orders.
+              </Text>
+            ) : (
+              <View style={{ gap: 6 }}>
+                {customerUnavailableOrders.map((u: any) => {
+                  const dt = resolveOrderDateTime(u);
+                  const itemsSummary = Array.isArray(u.items) && u.items.length > 0
+                    ? u.items.map((it: any) => `${it.itemName || it.name} x${it.quantity || it.qty || 1}`).join(", ")
+                    : (u.itemName ? `${u.itemName}${u.quantity ? ` x${u.quantity}` : ""}` : "");
+
+                  return (
+                    <View
+                      key={u.id}
+                      style={{
+                        backgroundColor: colors.bg.primary,
+                        borderRadius: 8,
+                        paddingVertical: 7,
+                        paddingHorizontal: 9,
+                        borderWidth: 1,
+                        borderColor: "#F59E0B35",
+                        borderLeftWidth: 3,
+                        borderLeftColor: "#D97706",
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                        <Text style={{ flex: 1, fontSize: 12, fontWeight: "700", color: colors.text.primary }} numberOfLines={1}>
+                          <Text style={{ fontSize: 11, fontWeight: "600", color: colors.text.muted }}>
+                            {dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} •{" "}
+                          </Text>
+                          <Text style={{ color: "#B45309" }}>{u.reason}</Text>
+                        </Text>
+                        {!isLocked && (
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                            <Pressable onPress={() => handleOpenEditUnavailable(u)} hitSlop={8}>
+                              <MaterialIcons name="edit" size={14} color={colors.accent.primary} />
+                            </Pressable>
+                            <Pressable onPress={() => handleDeleteUnavailableEntry(u)} hitSlop={8}>
+                              <MaterialIcons name="delete-outline" size={15} color={colors.accent.danger} />
+                            </Pressable>
+                          </View>
+                        )}
+                      </View>
+
+                      {(itemsSummary || Number(u.total || 0) > 0 || u.notes) && (
+                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 3, gap: 6 }}>
+                          <Text style={{ flex: 1, fontSize: 10.5, color: colors.text.secondary }} numberOfLines={1}>
+                            {itemsSummary || u.notes || "Order Details"}
+                          </Text>
+                          {Number(u.total || 0) > 0 && (
+                            <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.primary }}>
+                              ₹{Number(u.total).toLocaleString("en-IN")}
+                            </Text>
+                          )}
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )
+          )}
+        </View>
+
         {/* Customer Ledger Section Header Card Cap */}
         <View style={styles.ledgerCardTop}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", borderBottomWidth: 1, borderBottomColor: colors.border.subtle, paddingBottom: 8, marginBottom: 12 }}>
@@ -5715,8 +5889,8 @@ export default function CustomerProfile() {
         onRequestClose={() => setIsCollectorModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
         >
           <Pressable style={styles.modalOverlay} onPress={() => setIsCollectorModalOpen(false)} />
           <View style={styles.modalContent}>
@@ -5733,7 +5907,7 @@ export default function CustomerProfile() {
                 <Text style={styles.modalLoadingText}>Assigning collector...</Text>
               </View>
             ) : (
-              <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+              <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                 {/* List Option to Unassign Collector */}
                 <Pressable
                   style={[
@@ -5837,6 +6011,66 @@ export default function CustomerProfile() {
       )}
 
       {renderUnlockModal()}
+
+      {/* Edit Unavailable Order Reason Modal */}
+      <Modal
+        visible={!!editingUnavailableOrder}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setEditingUnavailableOrder(null)}
+      >
+        <KeyboardAvoidingView
+          behavior="padding"
+          style={[styles.modalBackdrop, { paddingTop: Math.max(insets.top, 20) }]}
+        >
+          <Pressable style={styles.modalOverlay} onPress={() => setEditingUnavailableOrder(null)} />
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Edit Unavailable Reason</Text>
+              <Pressable style={styles.modalCloseBtn} onPress={() => setEditingUnavailableOrder(null)}>
+                <MaterialIcons name="close" size={24} color={colors.text.muted} />
+              </Pressable>
+            </View>
+
+            <Text style={styles.label}>Reason *</Text>
+            <TextInput
+              value={editUnavailableReasonText}
+              onChangeText={setEditUnavailableReasonText}
+              placeholder="Write why this order is unavailable to deliver..."
+              placeholderTextColor={colors.text.muted}
+              multiline
+              numberOfLines={3}
+              textAlignVertical="top"
+              style={[styles.input, { minHeight: 84, textAlignVertical: "top" }]}
+            />
+
+            <View style={styles.ledgerActionsRow}>
+              <Pressable
+                disabled={savingUnavailableReason}
+                style={[styles.ledgerDeleteBtn, { backgroundColor: colors.text.muted }]}
+                onPress={() => setEditingUnavailableOrder(null)}
+              >
+                <Text style={styles.ledgerDeleteBtnText}>Cancel</Text>
+              </Pressable>
+
+              <Pressable
+                disabled={savingUnavailableReason}
+                style={styles.ledgerSaveBtn}
+                onPress={handleSaveUnavailableReasonEdit}
+              >
+                {savingUnavailableReason ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <MaterialIcons name="check-circle" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                    <Text style={styles.ledgerSaveBtnText}>Save Reason</Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </AnimatedPage>
   );
 }
@@ -6260,7 +6494,6 @@ const getStyles = (theme: any) => {
     width: "92%",
     maxWidth: 480,
     maxHeight: "88%",
-    minHeight: 260,
     backgroundColor: colors.bg.card,
     borderRadius: 20,
     padding: 20,

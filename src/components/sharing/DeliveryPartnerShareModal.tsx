@@ -1,31 +1,31 @@
-import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { MaterialIcons } from '@expo/vector-icons';
+import * as Sharing from 'expo-sharing';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  Modal,
-  Pressable,
-  ScrollView,
-  TextInput,
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
   Clipboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MaterialIcons } from '@expo/vector-icons';
 import { captureRef } from 'react-native-view-shot';
-import * as Sharing from 'expo-sharing';
+import { useTheme } from '../../../app/context/ThemeContext';
 import {
-  deliveryPartnerShareService,
-  DeliveryPartnerShareData,
-  DeliveryTripItem,
-  DeliveryPaymentItem,
   DeliveryBonusItem,
   DeliveryPartnerPurchasedOrderItem,
+  DeliveryPartnerShareData,
+  deliveryPartnerShareService,
+  DeliveryPaymentItem,
+  DeliveryTripItem,
 } from '../../services/sharing/deliveryPartnerShareService';
-import { useTheme } from '../../../app/context/ThemeContext';
 
 interface DeliveryPartnerShareModalProps {
   visible: boolean;
@@ -301,7 +301,7 @@ export function DeliveryPartnerShareModal({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
         style={styles.modalBg}
       >
         <View style={styles.sheetContainer}>
@@ -709,8 +709,8 @@ export function DeliveryPartnerShareModal({
                       {isAdvance
                         ? 'ADVANCE CREDIT WITH PARTNER'
                         : (filteredData.summary.totalOrderDue || 0) > 0 && includePurchasedOrders
-                        ? 'NET SETTLEMENT DUE TO PARTNER'
-                        : 'NET DELIVERY DUE TO PARTNER'}
+                          ? 'NET SETTLEMENT DUE TO PARTNER'
+                          : 'NET DELIVERY DUE TO PARTNER'}
                     </Text>
                     <Text
                       style={[styles.imageCardBalanceVal, { color: isAdvance ? '#059669' : '#DC2626' }]}

@@ -13,13 +13,18 @@ import {
 import { STORAGE_FOLDERS } from "../../constants/storageFolders";
 import { uploadImage } from "../../services/storage";
 import { db } from "../../src/config/firebase";
+import { addSystemLog } from "../../src/services/firebase/firebaseConnectionService";
 import type { UserProfile } from "../../src/types/models";
 import { AuthContext } from "./AuthContext";
+
+export const DEFAULT_OWNER_NAME = "SEKAR D";
+export const DEFAULT_COMPANY_NAME = "AMMAN HOLLOW BRICKS";
 
 export interface UserContextType {
   profile: UserProfile | null;
   loading: boolean;
   updateProfile: (updates: Partial<UserProfile> & Record<string, any>) => Promise<boolean>;
+  resetProfileDetails: () => Promise<boolean>;
   uploadProfileImage: (
     uri: string | null | undefined,
     autoUpdateDoc?: boolean,
@@ -30,6 +35,7 @@ export const UserContext = createContext<UserContextType>({
   profile: null,
   loading: true,
   updateProfile: async () => false,
+  resetProfileDetails: async () => false,
   uploadProfileImage: async () => null,
 });
 
@@ -134,10 +140,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
           const providerId = user.providerData?.[0]?.providerId || "email";
           const isGoogle = providerId.includes("google") || isMockGoogle;
 
-          const initialCompName = "My Business";
+          const initialCompName = DEFAULT_COMPANY_NAME;
           const newProfile: UserProfile = {
             uid: user.uid,
-            fullName: isMockGoogle ? mockName : user.displayName || "Business Owner",
+            fullName: isMockGoogle ? mockName : user.displayName || DEFAULT_OWNER_NAME,
             businessName: initialCompName,
             companyName: initialCompName,
             name: initialCompName,
@@ -305,6 +311,81 @@ export function UserProvider({ children }: { children: ReactNode }) {
     [user],
   );
 
+  const resetProfileDetails = useCallback(async (): Promise<boolean> => {
+    if (!user) return false;
+    try {
+      const userDocRef = doc(db, "users", user.uid);
+      const isMockGoogle =
+        (await AsyncStorage.getItem("@is_mock_google_session")) === "true";
+      const mockName =
+        (await AsyncStorage.getItem("@mock_google_name")) || DEFAULT_OWNER_NAME;
+      const defaultFullName = isMockGoogle
+        ? mockName
+        : user.displayName || DEFAULT_OWNER_NAME;
+      const defaultEmail = user.email || "";
+
+      const defaultProfile: UserProfile = {
+        id: user.uid,
+        uid: user.uid,
+        fullName: defaultFullName,
+        designation: "Business Owner",
+        businessName: DEFAULT_COMPANY_NAME,
+        companyName: DEFAULT_COMPANY_NAME,
+        name: DEFAULT_COMPANY_NAME,
+        tagline: "",
+        email: defaultEmail,
+        mobile: user.phoneNumber || "",
+        phone: user.phoneNumber || "",
+        whatsapp: "",
+        address: "",
+        gstin: "",
+        gstNo: "",
+        taxId: "",
+        photoURL: "",
+        logoUrl: "",
+        company: {
+          name: DEFAULT_COMPANY_NAME,
+          businessName: DEFAULT_COMPANY_NAME,
+          companyName: DEFAULT_COMPANY_NAME,
+          phone: user.phoneNumber || "",
+          email: defaultEmail,
+          address: "",
+          gstin: "",
+          logoUrl: "",
+        },
+        provider: user.providerData?.[0]?.providerId || "email",
+        role: "owner",
+        createdAt: profileRef.current?.createdAt || (serverTimestamp() as any),
+        updatedAt: new Date(),
+      };
+
+      profileRef.current = defaultProfile;
+      setProfile(defaultProfile);
+
+      const cacheKey = `@cached_user_profile_${user.uid}`;
+      AsyncStorage.setItem(cacheKey, JSON.stringify(defaultProfile)).catch(() => {});
+
+      await setDoc(userDocRef, {
+        ...defaultProfile,
+        updatedAt: serverTimestamp(),
+      });
+
+      try {
+        await addSystemLog(
+          `Profile details reset in Firebase: ${DEFAULT_COMPANY_NAME} (${defaultFullName})`,
+          "info"
+        );
+      } catch (logErr) {
+        console.warn("Failed to add system log for profile reset:", logErr);
+      }
+
+      return true;
+    } catch (error) {
+      console.error("UserContext resetProfileDetails error:", error);
+      return false;
+    }
+  }, [user]);
+
   const uploadProfileImage = useCallback(
     async (
       uri: string | null | undefined,
@@ -339,9 +420,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
       profile,
       loading: loading || authLoading,
       updateProfile,
+      resetProfileDetails,
       uploadProfileImage,
     }),
-    [profile, loading, authLoading, updateProfile, uploadProfileImage],
+    [profile, loading, authLoading, updateProfile, resetProfileDetails, uploadProfileImage],
   );
 
   return (

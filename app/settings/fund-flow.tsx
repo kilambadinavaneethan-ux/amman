@@ -1783,7 +1783,7 @@ export default function FundFlowManagementScreen() {
           animationType="slide"
           onRequestClose={() => setIsInflowModalOpen(false)}
         >
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.md) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Record Fund Inflow (+)</Text>
@@ -1923,7 +1923,7 @@ export default function FundFlowManagementScreen() {
           animationType="slide"
           onRequestClose={() => setIsOutflowModalOpen(false)}
         >
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.md) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Record Fund Outflow (-)</Text>
@@ -2066,7 +2066,7 @@ export default function FundFlowManagementScreen() {
           animationType="slide"
           onRequestClose={() => setIsTransferModalOpen(false)}
         >
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.md) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Contra Fund Transfer (⇄)</Text>
@@ -2215,7 +2215,7 @@ export default function FundFlowManagementScreen() {
           animationType="slide"
           onRequestClose={() => setIsAccountsModalOpen(false)}
         >
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.md) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Manage Treasury Accounts</Text>
@@ -2373,7 +2373,7 @@ export default function FundFlowManagementScreen() {
           animationType="fade"
           onRequestClose={() => setSelectedEntry(null)}
         >
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.md) }]}>
               {selectedEntry && (
                 <>
@@ -2479,7 +2479,7 @@ export default function FundFlowManagementScreen() {
           animationType="slide"
           onRequestClose={() => setIsExportModalOpen(false)}
         >
-          <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalOverlay}>
+          <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
             <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, spacing.md) }]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Export & Share Statement</Text>

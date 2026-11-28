@@ -7,15 +7,8 @@ import ProtectedRoute from "../../components/ProtectedRoute";
 import BackButton from "../../components/BackButton";
 import { useTheme } from "../../context/ThemeContext";
 import { createOrUpdateWastageProduct } from "../../../src/services/wastageService";
-
-const UNITS = [
-  { label: "Bag", value: "bag" },
-  { label: "Ton", value: "ton" },
-  { label: "CFT", value: "cft" },
-  { label: "Kg", value: "kg" },
-  { label: "Liter", value: "liter" },
-  { label: "Piece", value: "piece" },
-];
+import RawMaterialUnitSelector from "../../../src/components/RawMaterialUnitSelector";
+import CompulsoryNotesToggleCard from "../../../src/components/CompulsoryNotesToggleCard";
 
 function AddRawMaterialScreen() {
   const { theme } = useTheme();
@@ -30,6 +23,7 @@ function AddRawMaterialScreen() {
   const [openingStock, setOpeningStock] = useState("");
   const [reorderLevel, setReorderLevel] = useState("5");
   const [description, setDescription] = useState("");
+  const [isNotesCompulsory, setIsNotesCompulsory] = useState(false);
 
   // Wastage Tracking State (Default OFF)
   const [isWastageEnabled, setIsWastageEnabled] = useState(false);
@@ -108,6 +102,7 @@ function AddRawMaterialScreen() {
         openingStock: openStockVal,
         reorderLevel: reorderVal,
         description: description.trim(),
+        isNotesCompulsory,
         trackWastage: isWastageEnabled,
         wastageName: finalWastageName,
         wastageSellingRate: finalWastageRate,
@@ -177,23 +172,11 @@ function AddRawMaterialScreen() {
 
         {/* Unit Selector */}
         <Text style={styles.label}>Unit of Measurement *</Text>
-        <View style={styles.unitsGrid}>
-          {UNITS.map((u) => {
-            const isSelected = selectedUnit === u.value;
-            return (
-              <Pressable
-                key={u.value}
-                style={[styles.unitPill, isSelected && styles.unitPillActive]}
-                onPress={() => setSelectedUnit(u.value)}
-                disabled={saving}
-              >
-                <Text style={[styles.unitPillText, isSelected && styles.unitPillTextActive]}>
-                  {u.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <RawMaterialUnitSelector
+          selectedUnit={selectedUnit}
+          onSelectUnit={setSelectedUnit}
+          disabled={saving}
+        />
 
         {/* Cost Price */}
         <Text style={styles.label}>Cost Price per Unit</Text>
@@ -248,6 +231,13 @@ function AddRawMaterialScreen() {
           numberOfLines={3}
           textAlignVertical="top"
           editable={!saving}
+        />
+
+        {/* Compulsory Notes Toggle Card */}
+        <CompulsoryNotesToggleCard
+          value={isNotesCompulsory}
+          onValueChange={setIsNotesCompulsory}
+          disabled={saving}
         />
 
         {/* Wastage Tracking Card */}
@@ -422,32 +412,6 @@ const getStyles = (theme) => {
     color: colors.text.muted,
     fontSize: 15,
     fontWeight: "600",
-  },
-  unitsGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  unitPill: {
-    borderWidth: 1.5,
-    borderColor: colors.border.subtle,
-    borderRadius: 20,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    backgroundColor: colors.bg.primary,
-  },
-  unitPillActive: {
-    borderColor: colors.accent.primary,
-    backgroundColor: "#6C5CE720",
-  },
-  unitPillText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: colors.text.muted,
-  },
-  unitPillTextActive: {
-    color: colors.accent.primary,
-    fontWeight: "700",
   },
   textArea: {
     height: 100,

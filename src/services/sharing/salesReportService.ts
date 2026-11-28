@@ -103,6 +103,14 @@ export interface DailyTrendPoint {
   unitsCount?: number;
 }
 
+export interface TrendUnavailableItemSummary {
+  itemId: string;
+  itemName: string;
+  units: number;
+  amount: number;
+  count: number;
+}
+
 export interface TrendPoint {
   key: string;
   label: string;
@@ -114,6 +122,11 @@ export interface TrendPoint {
   collectedAmount: number;
   unitsCount?: number;
   itemSummaries?: ItemSalesSummary[];
+  unavailableCount?: number;
+  unavailableAmount?: number;
+  unavailableUnits?: number;
+  unavailableOrders?: UnavailableOrderReportItem[];
+  unavailableItemSummaries?: TrendUnavailableItemSummary[];
 }
 
 export interface SalesReportData {
@@ -131,6 +144,246 @@ export interface SalesReportData {
   quarterlyTrends: TrendPoint[];
   yearlyTrends: TrendPoint[];
   filteredOrders: any[];
+}
+
+export interface UnavailableOrderReportItem {
+  id: string;
+  customerId?: string | null;
+  customerName: string;
+  customerPhone: string;
+  reason: string;
+  items: any[];
+  itemId?: string | null;
+  itemName?: string;
+  quantity: number;
+  total: number;
+  notes?: string;
+  _orderDate: Date;
+}
+
+/**
+ * Filters unavailable-to-deliver orders for Sales Report Management separately from regular sales.
+ */
+export function computeUnavailableOrdersForReport(
+  unavailableOrders: any[],
+  filter: SalesReportFilter
+): UnavailableOrderReportItem[] {
+  const { startDate, endDate } = getDateRangeForPeriod(
+    filter.period,
+    filter.customStartDate,
+    filter.customEndDate
+  );
+  const startMs = startDate.getTime();
+  const endMs = endDate.getTime();
+  const searchLower = (filter.searchQuery || '').trim().toLowerCase();
+
+  const resolveDate = (o: any): Date => {
+    const raw = o.orderedDate || o.createdAt || o.date;
+    if (!raw) return new Date();
+    if (raw instanceof Date) return raw;
+    if (typeof raw?.toDate === 'function') return raw.toDate();
+    const parsed = new Date(raw);
+    return isNaN(parsed.getTime()) ? new Date() : parsed;
+  };
+
+  return (unavailableOrders || [])
+    .map((o: any) => {
+      const d = resolveDate(o);
+      const phone =
+        Array.isArray(o.customerPhoneNumbers) && o.customerPhoneNumbers.length > 0
+          ? o.customerPhoneNumbers.join(', ')
+          : o.customerPhone || '';
+      return {
+        id: o.id,
+        customerId: o.customerId || null,
+        customerName: o.customerName || 'Customer',
+        customerPhone: phone,
+        reason: String(o.reason || ''),
+        items: Array.isArray(o.items) ? o.items : [],
+        itemId: o.itemId || null,
+        itemName: o.itemName || '',
+        quantity: Number(o.quantity || 0),
+        total: Number(o.total || 0),
+        notes: o.notes || '',
+        _orderDate: d,
+      };
+    })
+    .filter((o) => {
+      const ms = o._orderDate.getTime();
+      if (ms < startMs || ms > endMs) return false;
+      if (filter.customerId && o.customerId !== filter.customerId) return false;
+      if (searchLower) {
+        const matchName = o.customerName.toLowerCase().includes(searchLower);
+        const matchPhone = o.customerPhone.toLowerCase().includes(searchLower);
+        const matchReason = o.reason.toLowerCase().includes(searchLower);
+        const matchItem =
+          (o.itemName || '').toLowerCase().includes(searchLower) ||
+          o.items.some((itm: any) => (itm.itemName || itm.name || '').toLowerCase().includes(searchLower));
+        if (!matchName && !matchPhone && !matchReason && !matchItem) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b._orderDate.getTime() - a._orderDate.getTime());
+}
+
+/**
+ * Computes per-product unavailable-to-deliver aggregates across a list of unavailable orders.
+ */
+export function computeUnavailableProductMap(
+  unavailableOrders: UnavailableOrderReportItem[]
+): Record<string, TrendUnavailableItemSummary> {
+  const map: Record<string, TrendUnavailableItemSummary> = {};
+
+  (unavailableOrders || []).forEach((u) => {
+    const rawItems =
+      Array.isArray(u.items) && u.items.length > 0
+        ? u.items
+        : u.itemName
+          ? [{ itemId: u.itemId || u.itemName, itemName: u.itemName, quantity: u.quantity || 0, grossTotal: u.total || 0 }]
+          : [];
+
+    rawItems.forEach((itm: any) => {
+      const idKey = String(itm.itemId || itm.id || itm.itemName || itm.name || 'unknown_item');
+      const name = String(itm.itemName || itm.name || 'Product Item');
+      const qty = Number(itm.quantity ?? itm.qty ?? 0);
+      const rate = Number(itm.rate ?? itm.unitPrice ?? itm.price ?? 0);
+      const amt = Number(itm.grossTotal ?? itm.totalPrice ?? itm.total ?? (qty * rate));
+
+      if (!map[idKey]) {
+        map[idKey] = {
+          itemId: idKey,
+          itemName: name,
+          units: 0,
+          amount: 0,
+          count: 0,
+        };
+      }
+      map[idKey].units += qty;
+      map[idKey].amount += amt;
+      map[idKey].count += 1;
+
+      const nameKey = name.trim().toLowerCase();
+      if (nameKey && nameKey !== idKey) {
+        if (!map[nameKey]) {
+          map[nameKey] = {
+            itemId: idKey,
+            itemName: name,
+            units: 0,
+            amount: 0,
+            count: 0,
+          };
+        }
+        map[nameKey].units += qty;
+        map[nameKey].amount += amt;
+        map[nameKey].count += 1;
+      }
+    });
+  });
+
+  return map;
+}
+
+/**
+ * Attaches unavailable-to-deliver orders into Sales Activity Timeline trend buckets without altering sales totals.
+ */
+export function attachUnavailableOrdersToTrends(
+  trends: TrendPoint[],
+  unavailableOrders: UnavailableOrderReportItem[],
+  granularity: 'day' | 'month' | 'quarter' | 'year'
+): TrendPoint[] {
+  const bucketMap: Record<string, TrendPoint> = {};
+
+  (trends || []).forEach((t) => {
+    bucketMap[t.key] = {
+      ...t,
+      unavailableCount: 0,
+      unavailableAmount: 0,
+      unavailableUnits: 0,
+      unavailableOrders: [],
+      unavailableItemSummaries: [],
+    };
+  });
+
+  (unavailableOrders || []).forEach((u) => {
+    const d = u._orderDate;
+    const year = d.getFullYear();
+    const month = d.getMonth();
+    const day = d.getDate();
+    const quarter = Math.floor(month / 3) + 1;
+
+    let key = '';
+    let label = '';
+    let subLabel = '';
+
+    if (granularity === 'day') {
+      key = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      label = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+      subLabel = `${day} ${d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}`;
+    } else if (granularity === 'month') {
+      key = `${year}-${String(month + 1).padStart(2, '0')}`;
+      label = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+      subLabel = d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    } else if (granularity === 'quarter') {
+      key = `${year}-Q${quarter}`;
+      const quarterRange =
+        quarter === 1 ? 'Jan–Mar' : quarter === 2 ? 'Apr–Jun' : quarter === 3 ? 'Jul–Sep' : 'Oct–Dec';
+      label = `Q${quarter} ${year} (${quarterRange})`;
+      subLabel = `Quarter ${quarter} • ${year}`;
+    } else {
+      key = `${year}`;
+      label = `Year ${year}`;
+      subLabel = `Fiscal/Calendar ${year}`;
+    }
+
+    if (!bucketMap[key]) {
+      bucketMap[key] = {
+        key,
+        label,
+        subLabel,
+        dateKey: key,
+        dateLabel: label,
+        salesAmount: 0,
+        ordersCount: 0,
+        collectedAmount: 0,
+        unitsCount: 0,
+        itemSummaries: [],
+        unavailableCount: 0,
+        unavailableAmount: 0,
+        unavailableUnits: 0,
+        unavailableOrders: [],
+        unavailableItemSummaries: [],
+      };
+    }
+
+    const tp = bucketMap[key];
+    tp.unavailableCount = (tp.unavailableCount || 0) + 1;
+    tp.unavailableAmount = (tp.unavailableAmount || 0) + Number(u.total || 0);
+
+    const uQty =
+      Array.isArray(u.items) && u.items.length > 0
+        ? u.items.reduce((sum: number, it: any) => sum + Number(it.quantity ?? it.qty ?? 0), 0)
+        : Number(u.quantity || 0);
+    tp.unavailableUnits = (tp.unavailableUnits || 0) + uQty;
+    tp.unavailableOrders = [...(tp.unavailableOrders || []), u];
+  });
+
+  return Object.values(bucketMap)
+    .map((tp) => {
+      const prodMap = computeUnavailableProductMap(tp.unavailableOrders || []);
+      const seenIds = new Set<string>();
+      const list: TrendUnavailableItemSummary[] = [];
+      Object.values(prodMap).forEach((entry) => {
+        if (!seenIds.has(entry.itemId)) {
+          seenIds.add(entry.itemId);
+          list.push(entry);
+        }
+      });
+      return {
+        ...tp,
+        unavailableItemSummaries: list,
+      };
+    })
+    .sort((a, b) => a.key.localeCompare(b.key));
 }
 
 export interface SalesReportConfig {
@@ -894,7 +1147,8 @@ export function computeSalesReportData(
 export function generateSalesReportHtml(
   reportData: SalesReportData,
   company: any = {},
-  config: SalesReportConfig = DEFAULT_SALES_REPORT_CONFIG
+  config: SalesReportConfig = DEFAULT_SALES_REPORT_CONFIG,
+  unavailableOrders: UnavailableOrderReportItem[] = []
 ): string {
   const { metrics, customerSummaries, itemSummaries, deliverySummaries, paymentStatusSummaries, filteredOrders } =
     reportData;
@@ -1153,6 +1407,43 @@ export function generateSalesReportHtml(
       : ''
     }
 
+  ${unavailableOrders.length > 0
+      ? `
+  <div class="section-title" style="color:#B45309; border-bottom-color:#FDE68A;">
+    <span>🚫 Unavailable to Deliver Orders (Excluded from Sales • ${unavailableOrders.length})</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:30px; text-align:center;">#</th>
+        <th>Date</th>
+        <th>Customer</th>
+        <th>Reason</th>
+        <th>Planned Items</th>
+        <th style="text-align:right;">Est. Value</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${unavailableOrders
+        .map(
+          (u, idx) => `
+        <tr>
+          <td style="text-align:center; color:#64748B; font-weight:600;">${idx + 1}</td>
+          <td style="color:#475569; font-size:11px;">${formatDate(u._orderDate)}</td>
+          <td style="font-weight:700; color:#0F172A;">${u.customerName}${u.customerPhone ? `<div style="font-size:10px; color:#64748B;">${u.customerPhone}</div>` : ''}</td>
+          <td style="color:#B45309; font-weight:600;">${u.reason}</td>
+          <td style="color:#475569;">${u.items.length > 0 ? u.items.map((it: any) => `${it.itemName || it.name} (x${it.quantity || it.qty || 1})`).join(', ') : (u.itemName || '-')}</td>
+          <td style="text-align:right; font-weight:700; color:#475569;">${u.total > 0 ? formatCurrency(u.total) : '-'}</td>
+        </tr>
+      `
+        )
+        .join('')}
+    </tbody>
+  </table>
+  `
+      : ''
+    }
+
   <!-- Footer Note & Authorization Signature -->
   <div class="footer">
     <div style="max-width: 60%;">
@@ -1175,10 +1466,11 @@ export function generateSalesReportHtml(
 export async function exportSalesReportPdf(
   reportData: SalesReportData,
   company: any = {},
-  config: SalesReportConfig = DEFAULT_SALES_REPORT_CONFIG
+  config: SalesReportConfig = DEFAULT_SALES_REPORT_CONFIG,
+  unavailableOrders: UnavailableOrderReportItem[] = []
 ): Promise<boolean> {
   try {
-    const html = generateSalesReportHtml(reportData, company, config);
+    const html = generateSalesReportHtml(reportData, company, config, unavailableOrders);
     const printResult = await Print.printToFileAsync({
       html,
       base64: true,
@@ -1220,10 +1512,11 @@ export async function exportSalesReportPdf(
 export async function printSalesReport(
   reportData: SalesReportData,
   company: any = {},
-  config: SalesReportConfig = DEFAULT_SALES_REPORT_CONFIG
+  config: SalesReportConfig = DEFAULT_SALES_REPORT_CONFIG,
+  unavailableOrders: UnavailableOrderReportItem[] = []
 ): Promise<boolean> {
   try {
-    const html = generateSalesReportHtml(reportData, company, config);
+    const html = generateSalesReportHtml(reportData, company, config, unavailableOrders);
     await Print.printAsync({ html });
     return true;
   } catch (error: any) {
@@ -1238,7 +1531,8 @@ export async function printSalesReport(
  */
 export async function exportSalesReportCsv(
   reportData: SalesReportData,
-  company: any = {}
+  company: any = {},
+  unavailableOrders: UnavailableOrderReportItem[] = []
 ): Promise<boolean> {
   try {
     const { metrics, customerSummaries, itemSummaries, filteredOrders, formattedDateRange } = reportData;
@@ -1361,6 +1655,34 @@ export async function exportSalesReportCsv(
       ].join(','));
     });
 
+    if (unavailableOrders.length > 0) {
+      lines.push('');
+      lines.push(`${escapeCsv('UNAVAILABLE TO DELIVER ORDERS (EXCLUDED FROM SALES)')}`);
+      lines.push([
+        escapeCsv('Date'),
+        escapeCsv('Customer Name'),
+        escapeCsv('Phone'),
+        escapeCsv('Reason'),
+        escapeCsv('Planned Items'),
+        escapeCsv('Estimated Value (INR)'),
+      ].join(','));
+
+      unavailableOrders.forEach((u) => {
+        const itemsList =
+          u.items.length > 0
+            ? u.items.map((it: any) => `${it.itemName || it.name} (x${it.quantity || it.qty || 1})`).join('; ')
+            : u.itemName || '-';
+        lines.push([
+          escapeCsv(formatDate(u._orderDate)),
+          escapeCsv(u.customerName),
+          escapeCsv(u.customerPhone),
+          escapeCsv(u.reason),
+          escapeCsv(itemsList),
+          Number(u.total || 0).toFixed(2),
+        ].join(','));
+      });
+    }
+
     const csvContent = lines.join('\n');
     const filename = `Sales_Report_${reportData.filter.period}_${Date.now()}.csv`;
     const targetUri = `${FileSystem.documentDirectory}${filename}`;
@@ -1393,7 +1715,8 @@ export async function exportSalesReportCsv(
 export function formatSalesReportWhatsApp(
   reportData: SalesReportData,
   company: any = {},
-  config: SalesReportConfig = DEFAULT_SALES_REPORT_CONFIG
+  config: SalesReportConfig = DEFAULT_SALES_REPORT_CONFIG,
+  unavailableOrders: UnavailableOrderReportItem[] = []
 ): string {
   const { metrics, customerSummaries, itemSummaries, formattedDateRange } = reportData;
   const companyName = company.name || company.businessName || 'Our Business';
@@ -1433,6 +1756,13 @@ export function formatSalesReportWhatsApp(
 
   if (top3Items) {
     text += `\n🔥 *TOP SELLING PRODUCTS:*\n${top3Items}\n`;
+  }
+
+  if (unavailableOrders.length > 0) {
+    text += `\n🚫 *UNAVAILABLE TO DELIVER (${unavailableOrders.length} - Excluded from Sales):*\n`;
+    unavailableOrders.slice(0, 5).forEach((u, i) => {
+      text += `  ${i + 1}. *${u.customerName}* (${formatDate(u._orderDate)}): ${u.reason}\n`;
+    });
   }
 
   text += `━━━━━━━━━━━━━━━━━━━━━\n`;

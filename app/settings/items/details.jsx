@@ -30,11 +30,22 @@ import ProtectedRoute from "../../components/ProtectedRoute";
 import { ItemContext } from "../../context/ItemContext";
 import { CustomerContext } from "../../context/CustomerContext";
 import { WorkerContext } from "../../context/WorkerContext";
+import { RawMaterialContext } from "../../context/RawMaterialContext";
 import { RawMaterialSupplierContext } from "../../context/RawMaterialSupplierContext";
 import { DeliveryPartnerContext } from "../../context/DeliveryPartnerContext";
 import { useTheme } from "../../context/ThemeContext";
 import { UserContext } from "../../context/UserContext";
 import { useResponsive } from "../../../utils/responsive";
+import {
+  buildItemAccountStatement,
+  filterItemAccountStatement,
+} from "../../../utils/itemStatement";
+import {
+  exportItemStatementCsv,
+  exportItemStatementPdf,
+  printItemStatement,
+  shareItemStatementText,
+} from "../../../src/services/sharing/itemStatementService";
 import { db } from "../../../src/config/firebase";
 
 const RATE_TYPE_LABELS = {
@@ -51,6 +62,7 @@ const RATE_TYPE_SUFFIX = {
 
 const LOG_TYPE_CONFIG = {
   initial: { label: "Initial Stock", icon: "add-box", color: "#4f46e5", bg: "#e0e7ff" },
+  opening: { label: "Opening Bal.", icon: "account-balance-wallet", color: "#4f46e5", bg: "#e0e7ff" },
   production: { label: "Production", icon: "build", color: "#059669", bg: "#d1fae5" },
   production_adjustment: { label: "Prod. Edit", icon: "build", color: "#059669", bg: "#d1fae5" },
   production_rollback: { label: "Prod. Rollback", icon: "history", color: "#d97706", bg: "#fef3c7" },
@@ -72,6 +84,7 @@ function ItemDetailsScreen() {
   const { profile } = useContext(UserContext);
   const { customers } = useContext(CustomerContext) || {};
   const { workers } = useContext(WorkerContext) || {};
+  const { logs: rawMaterialLogs, loading: loadingRawLogs } = useContext(RawMaterialContext) || {};
   const { suppliers } = useContext(RawMaterialSupplierContext) || {};
   const { partners } = useContext(DeliveryPartnerContext) || {};
 
@@ -102,6 +115,7 @@ function ItemDetailsScreen() {
   const [logTypeFilter, setLogTypeFilter] = useState("All");
   const [logDirectionFilter, setLogDirectionFilter] = useState("All"); // "All" | "inflow" | "outflow"
   const [logSortOrder, setLogSortOrder] = useState("newest"); // "newest" | "oldest"
+  const [stmtViewMode, setStmtViewMode] = useState("all"); // "all" | "daily"
 
   // Date Period / Customize Filter State for Audit Log
   const [logDatePreset, setLogDatePreset] = useState("all"); // "all" | "today" | "week" | "month" | "year" | "custom"
@@ -111,8 +125,7 @@ function ItemDetailsScreen() {
   const [logCalendarMode, setLogCalendarMode] = useState("start"); // "start" | "end"
 
   const [exportModalVisible, setExportModalVisible] = useState(false);
-  const [exportContent, setExportContent] = useState("");
-  const [copiedExport, setCopiedExport] = useState(false);
+  const [exportingAction, setExportingAction] = useState(null);
 
   const [deleteLogModalVisible, setDeleteLogModalVisible] = useState(false);
   const [logBeingDeleted, setLogBeingDeleted] = useState(null);
@@ -603,7 +616,11 @@ function ItemDetailsScreen() {
   const [loadingLogs, setLoadingLogs] = useState(true);
 
   useEffect(() => {
-    if (!item?.id) return;
+    if (!item?.id) {
+      setStockLogs([]);
+      return;
+    }
+    setStockLogs([]);
     setLoadingLogs(true);
     const logsCollection = collection(db, "item_stock_logs");
     const q = query(
@@ -641,144 +658,123 @@ function ItemDetailsScreen() {
     return () => unsubscribe();
   }, [item?.id]);
 
-  const filteredStockLogs = useMemo(() => {
-    return stockLogs
-      .filter((log) => {
-        // 1. Date / Period Filter
-        if (logDatePreset !== "all") {
-          const logDate = log.date ? new Date(log.date) : null;
-          if (!logDate || isNaN(logDate.getTime())) return false;
+  const isRawMaterialItem = item?.itemType === "raw_material";
+  const loadingStatement = loadingLogs || (isRawMaterialItem && Boolean(loadingRawLogs));
 
-          const now = new Date();
-          const logTime = logDate.getTime();
+  const scopedStockLogs = useMemo(() => {
+    if (!item?.id) return [];
+    return (stockLogs || []).filter((log) => !log?.itemId || log.itemId === item.id);
+  }, [stockLogs, item?.id]);
 
-          if (logDatePreset === "today" || logDatePreset === "day") {
-            const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-            const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
-            if (logTime < todayStart || logTime > todayEnd) return false;
-          } else if (logDatePreset === "week") {
-            const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime();
-            const weekEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
-            if (logTime < weekStart || logTime > weekEnd) return false;
-          } else if (logDatePreset === "month") {
-            const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-            const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
-            if (logTime < monthStart || logTime > monthEnd) return false;
-          } else if (logDatePreset === "year" || logDatePreset === "years") {
-            const yearStart = new Date(now.getFullYear(), 0, 1).getTime();
-            const yearEnd = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999).getTime();
-            if (logTime < yearStart || logTime > yearEnd) return false;
-          } else if (logDatePreset === "custom") {
-            if (logStartDate) {
-              const s = new Date(logStartDate.getFullYear(), logStartDate.getMonth(), logStartDate.getDate()).getTime();
-              if (logTime < s) return false;
-            }
-            if (logEndDate) {
-              const e = new Date(logEndDate.getFullYear(), logEndDate.getMonth(), logEndDate.getDate(), 23, 59, 59, 999).getTime();
-              if (logTime > e) return false;
-            }
-          }
-        }
+  const scopedRawMaterialLogs = useMemo(() => {
+    if (!item?.id || !isRawMaterialItem) return [];
+    return (rawMaterialLogs || []).filter(
+      (log) => (log?.materialId ?? log?.itemId) === item.id
+    );
+  }, [rawMaterialLogs, item?.id, isRawMaterialItem]);
 
-        // 2. Search Query
-        if (logSearchQuery.trim()) {
-          const q = logSearchQuery.toLowerCase().trim();
-          const notesMatch = (log.notes || "").toLowerCase().includes(q);
-          const typeMatch = (log.type || "").toLowerCase().includes(q);
-          const qtyMatch = String(log.quantity || "").includes(q);
-          const userMatch = (log.createdBy || "").toLowerCase().includes(q);
-          if (!notesMatch && !typeMatch && !qtyMatch && !userMatch) return false;
-        }
-
-        // 3. Movement Type Filter
-        if (logTypeFilter !== "All") {
-          if (logTypeFilter === "production") {
-            if (log.type !== "production" && log.type !== "production_adjustment" && log.type !== "production_rollback") {
-              return false;
-            }
-          } else if (logTypeFilter === "rollback") {
-            if (log.type !== "rollback" && log.type !== "production_rollback") {
-              return false;
-            }
-          } else if (log.type !== logTypeFilter) {
-            return false;
-          }
-        }
-
-        // 4. Direction Filter
-        if (logDirectionFilter === "inflow" && Number(log.quantity) <= 0) return false;
-        if (logDirectionFilter === "outflow" && Number(log.quantity) >= 0) return false;
-
-        return true;
-      })
-      .sort((a, b) => {
-        const timeA = a.date ? a.date.getTime() : 0;
-        const timeB = b.date ? b.date.getTime() : 0;
-        return logSortOrder === "newest" ? timeB - timeA : timeA - timeB;
-      });
-  }, [stockLogs, logDatePreset, logStartDate, logEndDate, logSearchQuery, logTypeFilter, logDirectionFilter, logSortOrder]);
-
-  const logStats = useMemo(() => {
-    let totalInflow = 0;
-    let totalOutflow = 0;
-    let totalProduction = 0;
-    let totalSales = 0;
-
-    filteredStockLogs.forEach((log) => {
-      const q = Number(log.quantity || 0);
-      const type = log.type || "";
-      if (q > 0) totalInflow += q;
-      else if (q < 0) totalOutflow += Math.abs(q);
-
-      if (type === "production" || type === "production_adjustment") {
-        if (q > 0) totalProduction += q;
-      } else if (type === "sale") {
-        if (q < 0) totalSales += Math.abs(q);
-      }
+  const chronologicalStatement = useMemo(() => {
+    if (!item?.id) return [];
+    return buildItemAccountStatement({
+      item,
+      stockLogs: scopedStockLogs,
+      rawMaterialLogs: scopedRawMaterialLogs,
     });
+  }, [item, scopedStockLogs, scopedRawMaterialLogs]);
 
-    return {
-      totalLogs: filteredStockLogs.length,
-      totalInflow,
-      totalOutflow,
-      totalProduction,
-      totalSales,
-      netChange: totalInflow - totalOutflow,
-    };
-  }, [filteredStockLogs]);
+  const itemCurrentStockNum = Number(
+    item?.openingStock !== undefined ? item?.openingStock : item?.stock || 0
+  );
 
-  const handleExportLogs = () => {
-    if (stockLogs.length === 0) {
-      alert("No stock movement logs available to export.");
+  const {
+    filteredChronological,
+    summary: stmtSummary,
+    dailySummaries,
+  } = useMemo(() => {
+    return filterItemAccountStatement({
+      item,
+      chronologicalEntries: chronologicalStatement,
+      currentStock: itemCurrentStockNum,
+      datePreset: logDatePreset,
+      customStart: logStartDate,
+      customEnd: logEndDate,
+      typeFilter: logTypeFilter,
+      directionFilter: logDirectionFilter,
+      searchQuery: logSearchQuery,
+    });
+  }, [
+    item,
+    chronologicalStatement,
+    itemCurrentStockNum,
+    logDatePreset,
+    logStartDate,
+    logEndDate,
+    logTypeFilter,
+    logDirectionFilter,
+    logSearchQuery,
+  ]);
+
+  const displayedStatementEntries = useMemo(() => {
+    return logSortOrder === "newest"
+      ? [...filteredChronological].reverse()
+      : filteredChronological;
+  }, [filteredChronological, logSortOrder]);
+
+  const displayedDailySummaries = useMemo(() => {
+    return logSortOrder === "newest"
+      ? [...dailySummaries].reverse()
+      : dailySummaries;
+  }, [dailySummaries, logSortOrder]);
+
+  const statementPeriodLabel = useMemo(() => {
+    if (logDatePreset === "all") return "All Time";
+    if (logDatePreset === "today" || logDatePreset === "day") return "Today";
+    if (logDatePreset === "week") return "Last 7 Days";
+    if (logDatePreset === "month") return "This Month";
+    if (logDatePreset === "year" || logDatePreset === "years") return "This Year";
+    if (logDatePreset === "custom") {
+      const sLabel = logStartDate ? logStartDate.toLocaleDateString("en-IN") : "Start";
+      const eLabel = logEndDate ? logEndDate.toLocaleDateString("en-IN") : "Today";
+      return `${sLabel} - ${eLabel}`;
+    }
+    return "All Time";
+  }, [logDatePreset, logStartDate, logEndDate]);
+
+  const handleOpenStatementExport = () => {
+    if (chronologicalStatement.length === 0 && filteredChronological.length === 0) {
+      alert("No statement entries available to export.");
       return;
     }
-    const unitSuffix = RATE_TYPE_SUFFIX[item?.rateType] || "units";
-    const currentStockVal = item?.openingStock !== undefined ? item?.openingStock : item?.stock || 0;
-    
-    let report = `==================================================\n`;
-    report += `       STOCK MOVEMENT AUDIT LOG REPORT            \n`;
-    report += `==================================================\n`;
-    report += `Item Name: ${item?.itemName || "N/A"}\n`;
-    report += `Rate Type: ${RATE_TYPE_LABELS[item?.rateType] || item?.rateType || "Piece Rate"}\n`;
-    report += `Current Stock: ${currentStockVal} ${unitSuffix}\n`;
-    report += `Total Logs: ${logStats.totalLogs} | Total Inflow: +${logStats.totalInflow} | Total Outflow: -${logStats.totalOutflow} | Net: ${logStats.netChange >= 0 ? "+" : ""}${logStats.netChange} ${unitSuffix}\n`;
-    report += `Report Date: ${new Date().toLocaleString()}\n`;
-    report += `--------------------------------------------------\n\n`;
-
-    stockLogs.forEach((log, idx) => {
-      const dStr = log.date ? log.date.toLocaleString() : "N/A";
-      const qStr = log.quantity > 0 ? `+${log.quantity}` : `${log.quantity}`;
-      const userStr = log.createdBy ? ` (Recorded by: ${log.createdBy})` : "";
-      report += `#${idx + 1} [${(log.type || "LOG").toUpperCase()}] - ${dStr}${userStr}\n`;
-      report += `   Movement: ${qStr} ${unitSuffix}\n`;
-      report += `   Stock Reconciliation: Previous ${log.previousStock} -> New ${log.newStock}\n`;
-      if (log.notes) report += `   Notes: ${log.notes}\n`;
-      report += `--------------------------------------------------\n`;
-    });
-
-    setExportContent(report);
-    setCopiedExport(false);
     setExportModalVisible(true);
+  };
+
+  const handleRunStatementExport = async (mode) => {
+    if (!item) return;
+    setExportingAction(mode);
+    try {
+      const payload = {
+        item,
+        unitSuffix: RATE_TYPE_SUFFIX[item?.rateType] || (isRawMaterialItem ? "bag" : "piece"),
+        currencySymbol,
+        periodLabel: statementPeriodLabel,
+        entries: displayedStatementEntries,
+        dailySummaries: displayedDailySummaries,
+        summary: stmtSummary,
+        company: profile || {},
+      };
+      if (mode === "pdf") {
+        await exportItemStatementPdf(payload);
+      } else if (mode === "csv") {
+        await exportItemStatementCsv(payload);
+      } else if (mode === "text") {
+        await shareItemStatementText(payload);
+      } else if (mode === "print") {
+        await printItemStatement(payload);
+      }
+      setExportModalVisible(false);
+    } finally {
+      setExportingAction(null);
+    }
   };
 
   const specialCustomers = useMemo(() => {
@@ -1545,23 +1541,27 @@ function ItemDetailsScreen() {
             })}
           </View>
 
-          {/* Stock History Section */}
+          {/* Item Account Statement Section */}
           <View style={styles.sectionTitleRow}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={styles.sectionTitle}>Stock Movement Audit Log</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+              <Text style={styles.sectionTitle}>
+                {isRawMaterialItem ? "Raw Material Account Statement" : "Product Account Statement"}
+              </Text>
               <View style={{ backgroundColor: colors.accent.primary + "20", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12 }}>
                 <Text style={{ fontSize: 11, fontWeight: "700", color: colors.accent.primary }}>
-                  {logStats.totalLogs}
+                  {stmtSummary.entryCount}
                 </Text>
               </View>
             </View>
             <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
               <Pressable
                 style={({ pressed }) => [styles.exportLogBtn, pressed && { opacity: 0.6 }]}
-                onPress={handleExportLogs}
+                onPress={handleOpenStatementExport}
               >
-                <MaterialIcons name="file-download" size={14} color={colors.text.secondary} />
-                <Text style={styles.exportLogBtnText}>Export</Text>
+                <MaterialIcons name="receipt-long" size={14} color={colors.accent.primary} />
+                <Text style={[styles.exportLogBtnText, { color: colors.accent.primary, fontWeight: "700" }]}>
+                  Statement
+                </Text>
               </Pressable>
               <Pressable
                 style={({ pressed }) => [styles.addLogBtn, pressed && { opacity: 0.6 }]}
@@ -1573,67 +1573,141 @@ function ItemDetailsScreen() {
             </View>
           </View>
 
-          {/* Audit Metrics Banner with Total Production & Sales */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <View style={[styles.auditMetricCard, { backgroundColor: "#ecfdf5", borderColor: "#a7f3d0", minWidth: 100 }]}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <MaterialIcons name="precision-manufacturing" size={14} color="#059669" />
-                  <Text style={[styles.metricCardLabel, { color: "#047857" }]}>Production</Text>
-                </View>
-                <Text style={[styles.metricCardValue, { color: "#059669" }]}>+{logStats.totalProduction}</Text>
-              </View>
-
-              <View style={[styles.auditMetricCard, { backgroundColor: "#eff6ff", borderColor: "#bfdbfe", minWidth: 100 }]}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <MaterialIcons name="shopping-cart" size={14} color="#2563eb" />
-                  <Text style={[styles.metricCardLabel, { color: "#1d4ed8" }]}>Sales</Text>
-                </View>
-                <Text style={[styles.metricCardValue, { color: "#2563eb" }]}>{logStats.totalSales}</Text>
-              </View>
-
-              <View style={[styles.auditMetricCard, { minWidth: 100 }]}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <MaterialIcons name="arrow-upward" size={14} color="#059669" />
-                  <Text style={styles.metricCardLabel}>Inflow</Text>
-                </View>
-                <Text style={[styles.metricCardValue, { color: "#059669" }]}>+{logStats.totalInflow}</Text>
-              </View>
-
-              <View style={[styles.auditMetricCard, { minWidth: 100 }]}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <MaterialIcons name="arrow-downward" size={14} color="#dc2626" />
-                  <Text style={styles.metricCardLabel}>Outflow</Text>
-                </View>
-                <Text style={[styles.metricCardValue, { color: "#dc2626" }]}>-{logStats.totalOutflow}</Text>
-              </View>
-
-              <View style={[styles.auditMetricCard, { minWidth: 100 }]}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <MaterialIcons name="swap-vert" size={14} color={logStats.netChange >= 0 ? "#059669" : "#dc2626"} />
-                  <Text style={styles.metricCardLabel}>Net Change</Text>
-                </View>
-                <Text style={[styles.metricCardValue, { color: logStats.netChange >= 0 ? "#059669" : "#dc2626" }]}>
-                  {logStats.netChange >= 0 ? `+${logStats.netChange}` : logStats.netChange}
-                </Text>
-              </View>
-
-              <View style={[styles.auditMetricCard, { minWidth: 100 }]}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <MaterialIcons name="history" size={14} color={colors.text.muted} />
-                  <Text style={styles.metricCardLabel}>Logs</Text>
-                </View>
-                <Text style={styles.metricCardValue}>{logStats.totalLogs}</Text>
-              </View>
+          {/* Account Statement Summary Cards (2x2 Reconciled Grid) */}
+          <View style={styles.stmtSummaryGrid}>
+            <View style={styles.stmtSummaryCard}>
+              <Text style={styles.stmtSummaryLabel}>OPENING STOCK</Text>
+              <Text style={styles.stmtSummaryValue}>
+                {stmtSummary.openingStock} <Text style={styles.stmtSummaryUnit}>{suffix}</Text>
+              </Text>
+              <Text style={styles.stmtSummarySub}>{statementPeriodLabel}</Text>
             </View>
-          </ScrollView>
 
-          {/* Audit Search and Filter Controls */}
+            <View style={[styles.stmtSummaryCard, { backgroundColor: "#ecfdf5", borderColor: "#a7f3d0" }]}>
+              <Text style={[styles.stmtSummaryLabel, { color: "#047857" }]}>STOCK IN (+)</Text>
+              <Text style={[styles.stmtSummaryValue, { color: "#059669" }]}>
+                +{stmtSummary.totalInQty} <Text style={styles.stmtSummaryUnit}>{suffix}</Text>
+              </Text>
+              <Text style={[styles.stmtSummarySub, { color: "#047857" }]}>
+                {isRawMaterialItem
+                  ? `${stmtSummary.totalProduction > 0 ? `+${stmtSummary.totalProduction} prod` : "Purchases & In"}`
+                  : `Prod: +${stmtSummary.totalProduction}`}
+              </Text>
+            </View>
+
+            <View style={[styles.stmtSummaryCard, { backgroundColor: "#fef2f2", borderColor: "#fecaca" }]}>
+              <Text style={[styles.stmtSummaryLabel, { color: "#b91c1c" }]}>STOCK OUT (-)</Text>
+              <Text style={[styles.stmtSummaryValue, { color: "#dc2626" }]}>
+                -{stmtSummary.totalOutQty} <Text style={styles.stmtSummaryUnit}>{suffix}</Text>
+              </Text>
+              <Text style={[styles.stmtSummarySub, { color: "#b91c1c" }]}>
+                {isRawMaterialItem
+                  ? "Used & Deductions"
+                  : `Sales: ${stmtSummary.totalSales} ${suffix}`}
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.stmtSummaryCard,
+                {
+                  backgroundColor: colors.accent.primary + "10",
+                  borderColor: colors.accent.primary + "35",
+                },
+              ]}
+            >
+              <Text style={[styles.stmtSummaryLabel, { color: colors.accent.primary }]}>
+                CLOSING STOCK
+              </Text>
+              <Text style={[styles.stmtSummaryValue, { color: colors.accent.primary }]}>
+                {stmtSummary.closingStock} <Text style={styles.stmtSummaryUnit}>{suffix}</Text>
+              </Text>
+              <Text style={[styles.stmtSummarySub, { color: colors.accent.primary }]}>
+                Val: {currencySymbol}
+                {Number(stmtSummary.closingStockValue || 0).toLocaleString("en-IN", {
+                  maximumFractionDigits: 0,
+                })}
+              </Text>
+            </View>
+          </View>
+
+          {/* Financial / Movement Breakdown Strip */}
+          <View style={styles.stmtValueStrip}>
+            {isRawMaterialItem ? (
+              <>
+                <View style={styles.stmtValueStripItem}>
+                  <Text style={styles.stmtValueStripLabel}>Purchase Value</Text>
+                  <Text style={styles.stmtValueStripVal}>
+                    {currencySymbol}
+                    {Number(stmtSummary.totalPurchaseCost || 0).toLocaleString("en-IN", {
+                      maximumFractionDigits: 2,
+                    })}
+                  </Text>
+                </View>
+                <View style={styles.stmtValueStripItem}>
+                  <Text style={styles.stmtValueStripLabel}>Paid</Text>
+                  <Text style={[styles.stmtValueStripVal, { color: "#059669" }]}>
+                    {currencySymbol}
+                    {Number(stmtSummary.totalAmountPaid || 0).toLocaleString("en-IN", {
+                      maximumFractionDigits: 2,
+                    })}
+                  </Text>
+                </View>
+                <View style={styles.stmtValueStripItem}>
+                  <Text style={styles.stmtValueStripLabel}>Supplier Due</Text>
+                  <Text
+                    style={[
+                      styles.stmtValueStripVal,
+                      { color: stmtSummary.totalSupplierDue > 0 ? "#dc2626" : colors.text.primary },
+                    ]}
+                  >
+                    {currencySymbol}
+                    {Number(stmtSummary.totalSupplierDue || 0).toLocaleString("en-IN", {
+                      maximumFractionDigits: 2,
+                    })}
+                  </Text>
+                </View>
+              </>
+            ) : (
+              <>
+                <View style={styles.stmtValueStripItem}>
+                  <Text style={styles.stmtValueStripLabel}>Production</Text>
+                  <Text style={[styles.stmtValueStripVal, { color: "#059669" }]}>
+                    +{stmtSummary.totalProduction} {suffix}
+                  </Text>
+                </View>
+                <View style={styles.stmtValueStripItem}>
+                  <Text style={styles.stmtValueStripLabel}>Billed Sales</Text>
+                  <Text style={[styles.stmtValueStripVal, { color: "#2563eb" }]}>
+                    {stmtSummary.totalSales} ({currencySymbol}
+                    {Number(stmtSummary.estSalesValue || 0).toLocaleString("en-IN", {
+                      maximumFractionDigits: 0,
+                    })}
+                    )
+                  </Text>
+                </View>
+                <View style={styles.stmtValueStripItem}>
+                  <Text style={styles.stmtValueStripLabel}>Net Period Change</Text>
+                  <Text
+                    style={[
+                      styles.stmtValueStripVal,
+                      { color: stmtSummary.netChange >= 0 ? "#059669" : "#dc2626" },
+                    ]}
+                  >
+                    {stmtSummary.netChange >= 0 ? `+${stmtSummary.netChange}` : stmtSummary.netChange}{" "}
+                    {suffix}
+                  </Text>
+                </View>
+              </>
+            )}
+          </View>
+
+          {/* Statement Search and Filter Controls */}
           <View style={styles.auditFilterContainer}>
             {/* Date Period Filter Pills Row */}
             <View style={{ marginBottom: 4 }}>
               <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.muted, marginBottom: 4, textTransform: "uppercase" }}>
-                Time Period Filter
+                Statement Period
               </Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
                 {[
@@ -1720,7 +1794,7 @@ function ItemDetailsScreen() {
                 style={styles.auditSearchInput}
                 value={logSearchQuery}
                 onChangeText={setLogSearchQuery}
-                placeholder="Search notes, type, author..."
+                placeholder="Search particulars, supplier, notes, author..."
                 placeholderTextColor={colors.text.muted}
               />
               {logSearchQuery.length > 0 && (
@@ -1730,9 +1804,12 @@ function ItemDetailsScreen() {
               )}
             </View>
 
-            {/* Filter Pills Row */}
+            {/* Type Filter Pills Row */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
-              {["All", "adjustment", "sale", "production", "purchase", "consumption", "rollback"].map((typeKey) => {
+              {(isRawMaterialItem
+                ? ["All", "purchase", "consumption", "adjustment", "production", "rollback"]
+                : ["All", "production", "sale", "adjustment", "rollback"]
+              ).map((typeKey) => {
                 const isSelected = logTypeFilter === typeKey;
                 const labelText = typeKey === "All" ? "All Types" : (LOG_TYPE_CONFIG[typeKey]?.label || typeKey);
                 return (
@@ -1752,13 +1829,43 @@ function ItemDetailsScreen() {
               })}
             </ScrollView>
 
-            {/* Sub-Filters: Direction & Sorting */}
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
+            {/* Sub-Filters: View Mode + Direction + Sorting */}
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+              {/* View Mode Switcher */}
+              <View style={styles.stmtModeSwitcher}>
+                <Pressable
+                  style={[styles.stmtModeBtn, stmtViewMode === "all" && styles.stmtModeBtnActive]}
+                  onPress={() => setStmtViewMode("all")}
+                >
+                  <Text
+                    style={[
+                      styles.stmtModeBtnText,
+                      stmtViewMode === "all" && styles.stmtModeBtnTextActive,
+                    ]}
+                  >
+                    All Entries
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.stmtModeBtn, stmtViewMode === "daily" && styles.stmtModeBtnActive]}
+                  onPress={() => setStmtViewMode("daily")}
+                >
+                  <Text
+                    style={[
+                      styles.stmtModeBtnText,
+                      stmtViewMode === "daily" && styles.stmtModeBtnTextActive,
+                    ]}
+                  >
+                    Daily Summary
+                  </Text>
+                </Pressable>
+              </View>
+
               <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
                 {[
-                  { value: "All", label: "All Direction" },
-                  { value: "inflow", label: "+ Inflow" },
-                  { value: "outflow", label: "- Outflow" },
+                  { value: "All", label: "All" },
+                  { value: "inflow", label: "+ In" },
+                  { value: "outflow", label: "- Out" },
                 ].map((d) => {
                   const isSel = logDirectionFilter === d.value;
                   return (
@@ -1785,34 +1892,34 @@ function ItemDetailsScreen() {
                     </Pressable>
                   );
                 })}
-              </View>
 
-              {/* Sort Toggle Button */}
-              <Pressable
-                style={({ pressed }) => [styles.sortOrderBtn, pressed && { opacity: 0.6 }]}
-                onPress={() => setLogSortOrder((prev) => (prev === "newest" ? "oldest" : "newest"))}
-              >
-                <MaterialIcons name="swap-vert" size={14} color={colors.text.secondary} />
-                <Text style={styles.sortOrderBtnText}>
-                  {logSortOrder === "newest" ? "Newest First" : "Oldest First"}
-                </Text>
-              </Pressable>
+                {/* Sort Toggle Button */}
+                <Pressable
+                  style={({ pressed }) => [styles.sortOrderBtn, pressed && { opacity: 0.6 }]}
+                  onPress={() => setLogSortOrder((prev) => (prev === "newest" ? "oldest" : "newest"))}
+                >
+                  <MaterialIcons name="swap-vert" size={14} color={colors.text.secondary} />
+                  <Text style={styles.sortOrderBtnText}>
+                    {logSortOrder === "newest" ? "Newest" : "Oldest"}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           </View>
 
-          {/* Audit Logs List */}
-          {loadingLogs ? (
+          {/* Columnar Account Statement Table */}
+          {loadingStatement ? (
             <View style={{ paddingVertical: 30, alignItems: "center" }}>
               <ActivityIndicator size="small" color={colors.accent.primary} />
             </View>
-          ) : filteredStockLogs.length === 0 ? (
+          ) : (stmtViewMode === "all" ? displayedStatementEntries.length === 0 : displayedDailySummaries.length === 0) ? (
             <View style={styles.emptyAuditState}>
-              <MaterialIcons name="history-toggle-off" size={32} color={colors.text.muted} />
-              <Text style={styles.emptyAuditTitle}>No Audit Logs Found</Text>
+              <MaterialIcons name="receipt-long" size={32} color={colors.text.muted} />
+              <Text style={styles.emptyAuditTitle}>No Statement Entries Found</Text>
               <Text style={styles.emptyAuditDesc}>
-                {stockLogs.length === 0
-                  ? "No stock movement logs recorded for this item yet."
-                  : "No stock logs match your active filters or search parameters."}
+                {chronologicalStatement.length === 0
+                  ? "No stock movement transactions recorded for this item yet."
+                  : "No entries match your active filters or search parameters."}
               </Text>
               {(logSearchQuery !== "" || logTypeFilter !== "All" || logDirectionFilter !== "All" || logDatePreset !== "all") && (
                 <Pressable
@@ -1830,84 +1937,207 @@ function ItemDetailsScreen() {
                 </Pressable>
               )}
             </View>
-          ) : (
-            <View style={styles.logsList}>
-              {filteredStockLogs.map((log) => {
-                const dateStr = log.date ? log.date.toLocaleDateString() : "N/A";
-                const timeStr = log.date ? log.date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-                const isPositive = log.quantity > 0;
-                const qtyText = isPositive ? `+${log.quantity}` : `${log.quantity}`;
-                const qtyColor = isPositive ? "#059669" : "#dc2626";
-                const rateSuffix = RATE_TYPE_SUFFIX[item?.rateType] || "units";
+          ) : stmtViewMode === "all" ? (
+            <View style={styles.stmtTableWrapper}>
+              <View style={styles.stmtTableHeader}>
+                <Text style={[styles.stmtTh, styles.stmtColDate]}>Date</Text>
+                <Text style={[styles.stmtTh, styles.stmtColPart]}>Particulars</Text>
+                <Text style={[styles.stmtTh, styles.stmtColQty, styles.stmtThRight]}>Qty</Text>
+                <Text style={[styles.stmtTh, styles.stmtColVal, styles.stmtThRight]}>Value</Text>
+                <Text style={[styles.stmtTh, styles.stmtColBal, styles.stmtThRight]}>Bal</Text>
+              </View>
 
-                const config = LOG_TYPE_CONFIG[log.type] || {
-                  label: (log.type || "MOVEMENT").toUpperCase(),
+              {displayedStatementEntries.map((entry, idx) => {
+                const dateDay = entry.date
+                  ? entry.date.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+                  : "-";
+                const dateTime = entry.date
+                  ? entry.date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                  : "";
+                const isInitial = entry.type === "initial" || entry.type === "opening";
+                const isIn = entry.stockDelta > 0;
+                const isOut = entry.stockDelta < 0;
+                const qtyDisplay = isInitial
+                  ? `${entry.runningStock}`
+                  : isIn
+                    ? `+${entry.stockDelta}`
+                    : `${entry.stockDelta}`;
+                const qtyColor = isInitial
+                  ? "#4f46e5"
+                  : isIn
+                    ? "#059669"
+                    : isOut
+                      ? "#dc2626"
+                      : colors.text.secondary;
+
+                const config = LOG_TYPE_CONFIG[entry.type] || {
+                  label: entry.label || (entry.type || "ENTRY").toUpperCase(),
                   icon: "swap-vert",
                   color: colors.text.secondary,
                   bg: colors.bg.primary,
                 };
 
+                const valAmount =
+                  entry.totalCost > 0
+                    ? entry.totalCost
+                    : entry.type === "sale" && entry.totalValue > 0
+                      ? entry.totalValue
+                      : entry.totalValue > 0
+                        ? entry.totalValue
+                        : 0;
+
+                const canMutateEntry =
+                  (entry.editable ||
+                    (entry.source === "item_stock_logs" && entry.type !== "initial")) &&
+                  Boolean(entry.originalLog);
+
                 return (
-                  <View key={log.id} style={styles.logItemCard}>
-                    <View style={styles.logItemHeader}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
-                        <View style={[styles.logTypeBadge, { backgroundColor: config.bg }]}>
-                          <MaterialIcons name={config.icon} size={14} color={config.color} />
-                          <Text style={[styles.logTypeBadgeText, { color: config.color }]}>
+                  <View
+                    key={entry.id}
+                    style={[styles.stmtRow, idx % 2 === 1 && styles.stmtRowEven]}
+                  >
+                    {/* Date */}
+                    <View style={styles.stmtColDate}>
+                      <Text style={styles.stmtDateDay}>{dateDay}</Text>
+                      <Text style={styles.stmtDateTime}>{dateTime}</Text>
+                    </View>
+
+                    {/* Particulars */}
+                    <View style={styles.stmtColPart}>
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                        <View style={[styles.stmtTypePill, { backgroundColor: config.bg }]}>
+                          <View style={[styles.stmtTypePillDot, { backgroundColor: config.color }]} />
+                          <Text style={[styles.stmtTypePillText, { color: config.color }]} numberOfLines={1}>
                             {config.label}
                           </Text>
                         </View>
-                        <Text style={styles.logTimeText}>
-                          {dateStr} • {timeStr}
-                        </Text>
-                      </View>
-
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                        <Text style={[styles.logQtyText, { color: qtyColor }]}>
-                          {qtyText} {rateSuffix}
-                        </Text>
-                        {log.type !== "initial" && (
-                          <View style={styles.logActions}>
+                        {canMutateEntry && (
+                          <View style={styles.stmtInlineActions}>
                             <Pressable
-                              style={({ pressed }) => [styles.logActionBtn, pressed && { opacity: 0.6 }]}
-                              onPress={() => handleOpenEditLog(log)}
+                              style={({ pressed }) => [styles.stmtInlineBtn, pressed && { opacity: 0.6 }]}
+                              onPress={() => handleOpenEditLog(entry.originalLog)}
+                              hitSlop={6}
                             >
-                              <MaterialIcons name="edit" size={14} color={colors.text.secondary} />
+                              <MaterialIcons name="edit" size={12} color={colors.text.secondary} />
                             </Pressable>
                             <Pressable
-                              style={({ pressed }) => [styles.logActionBtn, pressed && { opacity: 0.6 }]}
-                              onPress={() => handleConfirmDeleteLog(log)}
+                              style={({ pressed }) => [styles.stmtInlineBtn, pressed && { opacity: 0.6 }]}
+                              onPress={() => handleConfirmDeleteLog(entry.originalLog)}
+                              hitSlop={6}
                             >
-                              <MaterialIcons name="delete" size={14} color={colors.accent.danger} />
+                              <MaterialIcons name="delete" size={12} color={colors.accent.danger} />
                             </Pressable>
                           </View>
                         )}
                       </View>
+
+                      <Text style={styles.stmtPartMeta} numberOfLines={1}>
+                        {isInitial
+                          ? "Opening Stock Balance"
+                          : `Prev ${entry.previousStock} ➔ ${entry.runningStock}`}
+                        {entry.supplierName ? ` • ${entry.supplierName}` : ""}
+                        {!entry.supplierName && entry.createdBy ? ` • ${entry.createdBy}` : ""}
+                      </Text>
+
+                      {entry.notes ? (
+                        <Text style={styles.stmtPartNotes} numberOfLines={2}>
+                          {entry.notes}
+                        </Text>
+                      ) : null}
                     </View>
 
-                    {/* Stock Flow Reconciliation Pill */}
-                    <View style={styles.logFlowRow}>
-                      <View style={styles.flowPill}>
-                        <Text style={styles.flowPillText}>
-                          Prev: <Text style={{ fontWeight: "700" }}>{log.previousStock}</Text> ➔ New: <Text style={{ fontWeight: "700", color: colors.accent.primary }}>{log.newStock}</Text>
-                        </Text>
-                      </View>
-                      {log.createdBy && (
-                        <View style={styles.userTag}>
-                          <MaterialIcons name="person-outline" size={12} color={colors.text.muted} />
-                          <Text style={styles.userTagText}>{log.createdBy}</Text>
+                    {/* Qty */}
+                    <View style={styles.stmtColQty}>
+                      <Text style={[styles.stmtQtyText, { color: qtyColor }]}>{qtyDisplay}</Text>
+                      <Text style={styles.stmtBalUnit}>{suffix}</Text>
+                    </View>
+
+                    {/* Value */}
+                    <View style={styles.stmtColVal}>
+                      <Text style={styles.stmtValText}>
+                        {valAmount > 0
+                          ? `${currencySymbol}${Number(valAmount).toLocaleString("en-IN", {
+                              maximumFractionDigits: 0,
+                            })}`
+                          : "-"}
+                      </Text>
+                      {entry.remainingBalance > 0 && (
+                        <View style={styles.stmtDueBadge}>
+                          <Text style={styles.stmtDueBadgeText}>
+                            Due {currencySymbol}
+                            {Number(entry.remainingBalance).toLocaleString("en-IN", {
+                              maximumFractionDigits: 0,
+                            })}
+                          </Text>
                         </View>
                       )}
                     </View>
 
-                    {log.notes ? (
-                      <View style={styles.logNotesBox}>
-                        <Text style={styles.logNotesText}>{log.notes}</Text>
-                      </View>
-                    ) : null}
+                    {/* Balance */}
+                    <View style={styles.stmtColBal}>
+                      <Text style={styles.stmtBalText}>{entry.runningStock}</Text>
+                      <Text style={styles.stmtBalUnit}>{suffix}</Text>
+                    </View>
                   </View>
                 );
               })}
+            </View>
+          ) : (
+            <View style={styles.stmtTableWrapper}>
+              <View style={styles.stmtTableHeader}>
+                <Text style={[styles.stmtTh, styles.stmtColPart]}>Date</Text>
+                <Text style={[styles.stmtTh, styles.stmtColDayIn, styles.stmtThRight]}>In (+)</Text>
+                <Text style={[styles.stmtTh, styles.stmtColDayOut, styles.stmtThRight]}>Out (-)</Text>
+                <Text style={[styles.stmtTh, styles.stmtColVal, styles.stmtThRight]}>Value</Text>
+                <Text style={[styles.stmtTh, styles.stmtColBal, styles.stmtThRight]}>Closing</Text>
+              </View>
+
+              {displayedDailySummaries.map((row, idx) => (
+                <View
+                  key={row.dateKey}
+                  style={[styles.stmtRow, idx % 2 === 1 && styles.stmtRowEven]}
+                >
+                  <View style={styles.stmtColPart}>
+                    <Text style={styles.stmtDateDay}>{row.formattedDate}</Text>
+                    <Text style={styles.stmtDateTime}>
+                      {row.entryCount} {row.entryCount === 1 ? "entry" : "entries"}
+                    </Text>
+                  </View>
+                  <View style={styles.stmtColDayIn}>
+                    <Text
+                      style={[
+                        styles.stmtQtyText,
+                        { color: row.inQty > 0 ? "#059669" : colors.text.muted },
+                      ]}
+                    >
+                      {row.inQty > 0 ? `+${row.inQty}` : "-"}
+                    </Text>
+                  </View>
+                  <View style={styles.stmtColDayOut}>
+                    <Text
+                      style={[
+                        styles.stmtQtyText,
+                        { color: row.outQty > 0 ? "#dc2626" : colors.text.muted },
+                      ]}
+                    >
+                      {row.outQty > 0 ? `-${row.outQty}` : "-"}
+                    </Text>
+                  </View>
+                  <View style={styles.stmtColVal}>
+                    <Text style={styles.stmtValText}>
+                      {row.value > 0
+                        ? `${currencySymbol}${Number(row.value).toLocaleString("en-IN", {
+                            maximumFractionDigits: 0,
+                          })}`
+                        : "-"}
+                    </Text>
+                  </View>
+                  <View style={styles.stmtColBal}>
+                    <Text style={styles.stmtBalText}>{row.closingStock}</Text>
+                    <Text style={styles.stmtBalUnit}>{suffix}</Text>
+                  </View>
+                </View>
+              ))}
             </View>
           )}
 
@@ -1937,7 +2167,7 @@ function ItemDetailsScreen() {
         animationType="fade"
         onRequestClose={() => !deleting && setDeleteModalVisible(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 24) }]}>
           <View style={styles.modalContent}>
             <View style={styles.modalIconWrapper}>
               <MaterialIcons
@@ -1983,13 +2213,13 @@ function ItemDetailsScreen() {
         animationType="slide"
         onRequestClose={() => !savingLog && setLogModalVisible(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 24) }]}>
           <View style={[styles.modalContent, { maxWidth: 440, alignItems: "stretch" }]}>
             <Text style={[styles.modalTitle, { alignSelf: "center", marginBottom: 12 }]}>
               {logModalMode === "add" ? "Add Stock Movement Log" : "Edit Stock Movement Log"}
             </Text>
 
-            <ScrollView style={{ maxHeight: Math.round(hp(66)) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {/* Direction Switch Tabs */}
             <Text style={styles.inputLabel}>Direction</Text>
             <View style={styles.directionTabs}>
@@ -2180,49 +2410,154 @@ function ItemDetailsScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Export Report Modal */}
+      {/* Account Statement Export Modal */}
       <Modal
         visible={exportModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setExportModalVisible(false)}
+        onRequestClose={() => !exportingAction && setExportModalVisible(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
-          <View style={[styles.modalContent, { maxWidth: 480, maxHeight: "88%", alignItems: "stretch" }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <MaterialIcons name="file-download" size={22} color={colors.accent.primary} />
-                <Text style={[styles.modalTitle, { marginBottom: 0 }]}>Stock Audit Report</Text>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 24) }]}>
+          <View style={[styles.modalContent, { maxWidth: 440, alignItems: "stretch" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                <MaterialIcons name="receipt-long" size={22} color={colors.accent.primary} />
+                <Text style={[styles.modalTitle, { marginBottom: 0, textAlign: "left" }]} numberOfLines={1}>
+                  {isRawMaterialItem ? "Raw Material Statement" : "Product Statement"}
+                </Text>
               </View>
-              <Pressable onPress={() => setExportModalVisible(false)}>
+              <Pressable onPress={() => !exportingAction && setExportModalVisible(false)} style={{ padding: 4 }}>
                 <MaterialIcons name="close" size={20} color={colors.text.muted} />
               </Pressable>
             </View>
 
-            <ScrollView style={{ backgroundColor: colors.bg.primary, borderRadius: 8, padding: 12, borderWidth: 1, borderColor: colors.border.subtle }}>
-              <Text style={{ fontFamily: "monospace", fontSize: 11, color: colors.text.primary, lineHeight: 16 }}>
-                {exportContent}
+            <View style={styles.exportStmtSummaryBox}>
+              <Text style={styles.exportStmtItemTitle}>
+                {item?.itemName || "Item"} • {statementPeriodLabel}
               </Text>
-            </ScrollView>
+              <View style={styles.exportStmtStatsRow}>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Opening</Text>
+                  <Text style={styles.exportStmtStatVal}>{stmtSummary.openingStock} {suffix}</Text>
+                </View>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>In (+)</Text>
+                  <Text style={[styles.exportStmtStatVal, { color: "#059669" }]}>+{stmtSummary.totalInQty}</Text>
+                </View>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Out (-)</Text>
+                  <Text style={[styles.exportStmtStatVal, { color: "#dc2626" }]}>-{stmtSummary.totalOutQty}</Text>
+                </View>
+                <View style={styles.exportStmtStatCell}>
+                  <Text style={styles.exportStmtStatLbl}>Closing</Text>
+                  <Text style={[styles.exportStmtStatVal, { color: colors.accent.primary }]}>
+                    {stmtSummary.closingStock} {suffix}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={{ gap: 10, marginTop: 6 }}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: "#eff6ff", borderColor: "#bfdbfe" },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("pdf")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#2563eb" }]}>
+                  {exportingAction === "pdf" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="picture-as-pdf" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: "#1e3a8a" }]}>Export PDF Statement</Text>
+                  <Text style={styles.exportOptionSub}>Formal A4 ledger with running stock & value</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color="#2563eb" />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: "#ecfdf5", borderColor: "#a7f3d0" },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("csv")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#059669" }]}>
+                  {exportingAction === "csv" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="table-view" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: "#065f46" }]}>Export Excel / CSV</Text>
+                  <Text style={styles.exportOptionSub}>Spreadsheet-ready columns & summary</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color="#059669" />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: "#f0fdfa", borderColor: "#99f6e4" },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("text")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#0d9488" }]}>
+                  {exportingAction === "text" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="share" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: "#134e4a" }]}>Share via WhatsApp / Text</Text>
+                  <Text style={styles.exportOptionSub}>Send concise statement summary & entries</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color="#0d9488" />
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.exportOptionBtn,
+                  { backgroundColor: colors.bg.primary, borderColor: colors.border.medium },
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => handleRunStatementExport("print")}
+                disabled={Boolean(exportingAction)}
+              >
+                <View style={[styles.exportOptionIcon, { backgroundColor: "#475569" }]}>
+                  {exportingAction === "print" ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <MaterialIcons name="print" size={18} color="#ffffff" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.exportOptionTitle, { color: colors.text.primary }]}>Print Statement</Text>
+                  <Text style={styles.exportOptionSub}>Send directly to system printer</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={20} color={colors.text.muted} />
+              </Pressable>
+            </View>
 
             <View style={[styles.modalActions, { marginTop: 16 }]}>
               <Pressable
                 style={[styles.modalBtn, styles.modalCancelBtn]}
-                onPress={() => setExportModalVisible(false)}
+                onPress={() => !exportingAction && setExportModalVisible(false)}
+                disabled={Boolean(exportingAction)}
               >
                 <Text style={styles.modalCancelBtnText}>Close</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.modalBtn, { backgroundColor: copiedExport ? "#059669" : colors.accent.primary, flexDirection: "row", gap: 6, alignItems: "center" }]}
-                onPress={() => {
-                  setCopiedExport(true);
-                  alert("Audit log report contents ready! You can select and copy the text report.");
-                }}
-              >
-                <MaterialIcons name={copiedExport ? "check" : "content-copy"} size={16} color="#ffffff" />
-                <Text style={{ color: "#ffffff", fontWeight: "700" }}>
-                  {copiedExport ? "Copied Report" : "Copy Report"}
-                </Text>
               </Pressable>
             </View>
           </View>
@@ -2236,7 +2571,7 @@ function ItemDetailsScreen() {
         animationType="fade"
         onRequestClose={() => !deletingLog && setDeleteLogModalVisible(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 24) }]}>
           <View style={styles.modalContent}>
             <View style={styles.modalIconWrapper}>
               <MaterialIcons
@@ -2281,7 +2616,7 @@ function ItemDetailsScreen() {
         animationType="slide"
         onRequestClose={() => !savingSlots && setSlotModalVisible(false)}
       >
-        <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 24) }]}>
           <View style={[styles.modalContent, { maxWidth: 460, alignItems: "stretch" }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 2 }}>
               <Text style={[styles.modalTitle, { marginBottom: 0 }]}>
@@ -2294,6 +2629,13 @@ function ItemDetailsScreen() {
             <Text style={{ fontSize: 12, color: colors.text.muted, marginBottom: 12 }}>
               Set opening stock and slot allocation for {item?.itemName}
             </Text>
+
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              contentContainerStyle={{ paddingBottom: 4 }}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
 
             {/* Total Opening Stock Input Card */}
             <View
@@ -2446,7 +2788,7 @@ function ItemDetailsScreen() {
             })()}
 
             {/* Slot List */}
-            <ScrollView style={{ maxHeight: Math.round(hp(30)) }} nestedScrollEnabled>
+            <View>
               {editingSlots.map((slot, index) => {
                 const total = editingSlots.length;
                 const isFirst = index === 0;
@@ -2518,7 +2860,7 @@ function ItemDetailsScreen() {
                   </View>
                 );
               })}
-            </ScrollView>
+            </View>
 
             <Pressable style={styles.addSlotBtn} onPress={handleAddSlotInModal}>
               <MaterialIcons name="add" size={16} color={colors.accent.primary} />
@@ -2558,6 +2900,7 @@ function ItemDetailsScreen() {
                 )}
               </Pressable>
             </View>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -3530,6 +3873,304 @@ const getStyles = (theme) => {
     reasonChipText: {
       fontSize: 11,
       color: colors.text.secondary,
+    },
+    stmtSummaryGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+      marginBottom: 10,
+    },
+    stmtSummaryCard: {
+      flexBasis: "48%",
+      flexGrow: 1,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      padding: 10,
+      gap: 2,
+    },
+    stmtSummaryLabel: {
+      fontSize: 10,
+      fontWeight: "700",
+      color: colors.text.muted,
+      letterSpacing: 0.3,
+    },
+    stmtSummaryValue: {
+      fontSize: 16,
+      fontWeight: "800",
+      color: colors.text.primary,
+    },
+    stmtSummaryUnit: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    stmtSummarySub: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtValueStrip: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 10,
+      justifyContent: "space-between",
+      marginBottom: 12,
+    },
+    stmtValueStripItem: {
+      flexDirection: "column",
+      gap: 1,
+    },
+    stmtValueStripLabel: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    stmtValueStripVal: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    stmtModeSwitcher: {
+      flexDirection: "row",
+      backgroundColor: colors.bg.card,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      padding: 2,
+    },
+    stmtModeBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 6,
+    },
+    stmtModeBtnActive: {
+      backgroundColor: colors.accent.primary,
+    },
+    stmtModeBtnText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.text.secondary,
+    },
+    stmtModeBtnTextActive: {
+      color: "#ffffff",
+      fontWeight: "700",
+    },
+    stmtTableWrapper: {
+      backgroundColor: colors.bg.card,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 12,
+      overflow: "hidden",
+      marginBottom: 16,
+    },
+    stmtTableHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.bg.primary,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.medium,
+      paddingVertical: 8,
+      paddingHorizontal: 8,
+    },
+    stmtTh: {
+      fontSize: 10,
+      fontWeight: "800",
+      color: colors.text.secondary,
+      textTransform: "uppercase",
+      letterSpacing: 0.3,
+    },
+    stmtThRight: {
+      textAlign: "right",
+    },
+    stmtRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      paddingVertical: 9,
+      paddingHorizontal: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border.subtle,
+    },
+    stmtRowEven: {
+      backgroundColor: colors.bg.primary + "60",
+    },
+    stmtColDate: {
+      width: 48,
+      paddingRight: 4,
+    },
+    stmtColPart: {
+      flex: 1,
+      paddingRight: 6,
+      gap: 2,
+    },
+    stmtColQty: {
+      width: 50,
+      alignItems: "flex-end",
+      paddingRight: 4,
+    },
+    stmtColVal: {
+      width: 56,
+      alignItems: "flex-end",
+      paddingRight: 4,
+    },
+    stmtColBal: {
+      width: 48,
+      alignItems: "flex-end",
+    },
+    stmtColDayIn: {
+      width: 50,
+      alignItems: "flex-end",
+      paddingRight: 4,
+    },
+    stmtColDayOut: {
+      width: 50,
+      alignItems: "flex-end",
+      paddingRight: 4,
+    },
+    stmtDateDay: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    stmtDateTime: {
+      fontSize: 9,
+      color: colors.text.muted,
+      marginTop: 1,
+    },
+    stmtTypePill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 5,
+      alignSelf: "flex-start",
+      maxWidth: "75%",
+    },
+    stmtTypePillDot: {
+      width: 5,
+      height: 5,
+      borderRadius: 3,
+    },
+    stmtTypePillText: {
+      fontSize: 10,
+      fontWeight: "700",
+    },
+    stmtInlineActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    stmtInlineBtn: {
+      padding: 3,
+      borderRadius: 4,
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+    },
+    stmtPartMeta: {
+      fontSize: 10,
+      color: colors.text.secondary,
+      marginTop: 1,
+    },
+    stmtPartNotes: {
+      fontSize: 10,
+      color: colors.text.muted,
+      fontStyle: "italic",
+    },
+    stmtQtyText: {
+      fontSize: 12,
+      fontWeight: "800",
+    },
+    stmtValText: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    stmtDueBadge: {
+      backgroundColor: "#fef2f2",
+      paddingHorizontal: 4,
+      paddingVertical: 1,
+      borderRadius: 4,
+      marginTop: 2,
+    },
+    stmtDueBadgeText: {
+      fontSize: 9,
+      fontWeight: "700",
+      color: "#dc2626",
+    },
+    stmtBalText: {
+      fontSize: 12,
+      fontWeight: "800",
+      color: colors.text.primary,
+    },
+    stmtBalUnit: {
+      fontSize: 9,
+      color: colors.text.muted,
+    },
+    exportStmtSummaryBox: {
+      backgroundColor: colors.bg.primary,
+      borderWidth: 1,
+      borderColor: colors.border.subtle,
+      borderRadius: 10,
+      padding: 12,
+      marginVertical: 8,
+      gap: 8,
+    },
+    exportStmtItemTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text.primary,
+    },
+    exportStmtStatsRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      gap: 8,
+    },
+    exportStmtStatCell: {
+      flex: 1,
+    },
+    exportStmtStatLbl: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: colors.text.muted,
+    },
+    exportStmtStatVal: {
+      fontSize: 12,
+      fontWeight: "800",
+      color: colors.text.primary,
+      marginTop: 1,
+    },
+    exportOptionBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      padding: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+    },
+    exportOptionIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    exportOptionTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    exportOptionSub: {
+      fontSize: 11,
+      color: colors.text.muted,
+      marginTop: 1,
     },
   });
 };

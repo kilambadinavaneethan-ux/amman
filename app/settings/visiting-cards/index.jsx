@@ -9,26 +9,25 @@ import {
   query,
   updateDoc,
 } from "firebase/firestore";
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Linking,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  View,
+  View
 } from "react-native";
+import { db, normalizeDateValue } from "../../../src/config/firebase";
+import { useResponsive } from "../../../utils/responsive";
 import BackButton from "../../components/BackButton";
 import ProtectedRoute from "../../components/ProtectedRoute";
 import { useTheme } from "../../context/ThemeContext";
-import { useResponsive } from "../../../utils/responsive";
-import { db, normalizeDateValue } from "../../../src/config/firebase";
 
 const CARD_CATEGORIES = [
   { id: "All", label: "All Cards", icon: "badge" },
@@ -464,7 +463,7 @@ export default function VisitingCardsManager() {
         <Modal visible={showFormModal} transparent animationType="fade" onRequestClose={() => setShowFormModal(false)}>
           <KeyboardAvoidingView
             behavior={kavBehavior}
-            style={styles.modalBg}
+            style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}
           >
             <View style={styles.modalContent}>
               <View style={styles.modalHeaderRow}>
@@ -476,7 +475,7 @@ export default function VisitingCardsManager() {
                 </Pressable>
               </View>
 
-              <ScrollView style={{ maxHeight: Math.round(hp(55)) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                 <Text style={styles.label}>Category / Role *</Text>
                 <View style={styles.categoryPickerRow}>
                   {CARD_CATEGORIES.filter((c) => c.id !== "All").map((c) => {
@@ -667,7 +666,7 @@ export default function VisitingCardsManager() {
         {/* View Card Detail Modal */}
         {selectedCard && (
           <Modal visible={showDetailModal} transparent animationType="fade" onRequestClose={() => setShowDetailModal(false)}>
-            <KeyboardAvoidingView behavior={kavBehavior} style={styles.modalBg}>
+            <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
               <View style={[styles.modalContent, { padding: 0, overflow: "hidden" }]}>
                 {/* Visual Digital Business Card Header */}
                 <View
@@ -688,7 +687,7 @@ export default function VisitingCardsManager() {
                 </View>
 
                 {/* Card Information Body */}
-                <ScrollView style={{ padding: 16, maxHeight: Math.round(hp(48)) }} showsVerticalScrollIndicator={false}>
+                <ScrollView style={{ padding: 16, flexShrink: 1 }} showsVerticalScrollIndicator={false}>
                   {selectedCard.contactPerson ? (
                     <View style={styles.detailRow}>
                       <MaterialIcons name="person" size={18} color={colors.accent.primary} />
