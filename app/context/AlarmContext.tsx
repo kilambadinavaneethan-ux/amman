@@ -17,7 +17,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import Constants from "expo-constants";
+import { isRunningInExpoGo } from "expo";
 import { Platform } from "react-native";
 import { useDeferredInit } from "../../hooks/useDeferredInit";
 import { db } from "../../src/config/firebase";
@@ -61,7 +61,7 @@ export const AlarmContext = createContext<AlarmContextType>({
 
 // Conditionally load expo-notifications
 let Notifications: any = null;
-if (Platform.OS !== "web" && Constants.appOwnership !== "expo") {
+if (Platform.OS !== "web" && !isRunningInExpoGo()) {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     Notifications = require("expo-notifications");

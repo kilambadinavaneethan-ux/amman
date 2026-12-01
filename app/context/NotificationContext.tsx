@@ -18,6 +18,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { isRunningInExpoGo } from "expo";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 import { useDeferredInit } from "../../hooks/useDeferredInit";
@@ -120,7 +121,7 @@ export const NotificationContext = createContext<NotificationContextType>({
 
 // Conditionally load expo-notifications to completely bypass Expo Go SDK 53+ limitations and crashes
 let Notifications: any = null;
-if (Platform.OS !== "web" && Constants.appOwnership !== "expo") {
+if (Platform.OS !== "web" && !isRunningInExpoGo()) {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     Notifications = require("expo-notifications");

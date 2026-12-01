@@ -2,6 +2,7 @@ import React, { memo } from "react";
 import { View, Text, Pressable, StyleSheet, Alert } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
+import { resolveOrderPreviousBalance } from "../../utils/orderBalance";
 
 interface OrderItemCardProps {
   order: any;
@@ -57,9 +58,7 @@ const OrderItemCardComponent: React.FC<OrderItemCardProps> = ({
     : 0;
 
   const thisOrderUnpaid = Number(order.balanceDue || 0);
-  const oldBalanceDue = order.previousBalance !== undefined
-    ? Number(order.previousBalance)
-    : Math.max(0, customerCurrentPending - thisOrderUnpaid);
+  const oldBalanceDue = resolveOrderPreviousBalance(order, customerCurrentPending);
 
   const thisOrderTotal = Number(order.total || 0);
   const totalAmountWithOldDues = thisOrderTotal + oldBalanceDue;

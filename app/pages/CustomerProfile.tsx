@@ -41,6 +41,7 @@ import { collection, doc, updateDoc, addDoc, query, where, getDoc } from "fireba
 import { db, normalizeDateValue } from "../../src/config/firebase";
 import { getDocsOfflineSafe } from "../../src/utils/offlineHelpers";
 import { roundCurrency } from "../../utils/currency";
+import { resolveOrderPreviousBalance } from "../../utils/orderBalance";
 import {
   computeCustomerLedgerEntries,
   computeDailyLedgerSummary,
@@ -577,8 +578,7 @@ export default function CustomerProfile() {
     if ((type === 'order' || type === 'invoice') && itemToShare) {
       if (itemToShare.previousBalance === undefined && customer) {
         const customerCurrentPending = customer.totalPending !== undefined ? Number(customer.totalPending) : Number(customer.balance || 0);
-        const thisOrderUnpaid = Number(itemToShare.balanceDue || 0);
-        itemToShare.previousBalance = customerCurrentPending - thisOrderUnpaid;
+        itemToShare.previousBalance = resolveOrderPreviousBalance(itemToShare, customerCurrentPending);
       }
     }
     const transaction = adaptToTransactionData(itemToShare, type, userProfile);
@@ -3995,6 +3995,26 @@ export default function CustomerProfile() {
     }
   };
 
+  const ledgerActionsRef = useRef({
+    handleOpenEditLedger,
+    handleOpenEditProfile,
+  });
+
+  useEffect(() => {
+    ledgerActionsRef.current = {
+      handleOpenEditLedger,
+      handleOpenEditProfile,
+    };
+  });
+
+  const ledgerCallbacks = useMemo(
+    () => ({
+      onEditLedger: (entry: any) => ledgerActionsRef.current.handleOpenEditLedger(entry),
+      onOpenEditProfile: () => ledgerActionsRef.current.handleOpenEditProfile(),
+    }),
+    []
+  );
+
   if (!customer) {
     return (
       <View style={styles.loading}>
@@ -4645,13 +4665,13 @@ export default function CustomerProfile() {
             isFirstDayHeader={item.isFirstDayHeader}
             colors={colors}
             styles={styles}
-            onPress={handleOpenEditLedger}
-            onOpenEditProfile={handleOpenEditProfile}
+            onPress={ledgerCallbacks.onEditLedger}
+            onOpenEditProfile={ledgerCallbacks.onOpenEditProfile}
           />
         )}
       </View>
     ),
-    [styles, colors, handleOpenEditLedger, handleOpenEditProfile]
+    [styles, colors, ledgerCallbacks]
   );
 
   const ledgerColumnHeader =

@@ -1,7 +1,7 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
-import React, { useContext, useEffect, useMemo, useCallback, useState } from "react";
+import React, { useContext, useEffect, useMemo, useCallback, useRef, useState } from "react";
 import {
     ActivityIndicator,
     Alert,
@@ -37,6 +37,7 @@ import { TransactionShareBottomSheet } from "../../src/components/sharing/Transa
 import { adaptToTransactionData } from "../../src/utils/transactionAdapter";
 import { TransactionData } from "../../src/types/sharing";
 import { roundCurrency } from "../../utils/currency";
+import { resolveEntityDueBalance, resolveOrderPreviousBalance } from "../../utils/orderBalance";
 import { useResponsive } from "../../utils/responsive";
 
 const PAYMENT_METHODS = ["Cash", "UPI", "Bank Transfer", "Card", "Other"];
@@ -65,11 +66,145 @@ type OrdersFeedItem =
   | { kind: "order"; id: string; order: any; customerCurrentPending: number; isTargetOrder: boolean }
   | { kind: "expense"; id: string; expense: any };
 
+interface DateHeaderCardProps {
+  dateStr: string;
+  revenue: number;
+  expenseTotal: number;
+  isFirst: boolean;
+  styles: OrdersStyles;
+  colors: any;
+}
+
+const DateHeaderCard = React.memo(function DateHeaderCard({
+  dateStr,
+  revenue,
+  expenseTotal,
+  isFirst,
+  styles,
+  colors,
+}: DateHeaderCardProps) {
+  const netCashflow = revenue - expenseTotal;
+  const netColor = netCashflow >= 0 ? "#16a34a" : colors.accent.danger;
+  return (
+    <View style={!isFirst ? styles.dateGroupSpacing : undefined}>
+      <View style={styles.dateHeaderCard}>
+        <View style={styles.dateHeaderTop}>
+          <MaterialIcons name="calendar-today" size={16} color={colors.text.secondary} />
+          <Text style={styles.dateHeaderText}>{dateStr}</Text>
+        </View>
+        <View style={styles.dailySummaryRow}>
+          <View style={styles.summaryCol}>
+            <Text style={styles.summaryColLabel}>Sales</Text>
+            <Text style={styles.summaryColVal}>₹{revenue.toLocaleString("en-IN")}</Text>
+          </View>
+          <View style={styles.summaryCol}>
+            <Text style={styles.summaryColLabel}>Expenses</Text>
+            <Text style={[styles.summaryColVal, { color: colors.accent.danger }]}>
+              ₹{expenseTotal.toLocaleString("en-IN")}
+            </Text>
+          </View>
+          <View style={styles.summaryCol}>
+            <Text style={styles.summaryColLabel}>Net Flow</Text>
+            <Text style={[styles.summaryColVal, { color: netColor }]}>
+              {netCashflow >= 0 ? "+" : ""}₹{netCashflow.toLocaleString("en-IN")}
+            </Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+});
+
+interface ExpenseTimelineCardProps {
+  expense: any;
+  styles: OrdersStyles;
+  colors: any;
+  onEditExpense: (expense: any) => void;
+  onDeleteExpense: (expense: any) => void;
+}
+
+const ExpenseTimelineCard = React.memo(function ExpenseTimelineCard({
+  expense,
+  styles,
+  colors,
+  onEditExpense,
+  onDeleteExpense,
+}: ExpenseTimelineCardProps) {
+  const isBalance =
+    expense.status === "Balance" ||
+    expense.paymentMethod === "Balance" ||
+    (expense.remainingAmount !== undefined && expense.remainingAmount > 0);
+
+  return (
+    <View style={[styles.card, { borderLeftWidth: 4, borderLeftColor: colors.accent.danger }]}>
+      <View style={styles.cardHeader}>
+        <View>
+          <Text style={styles.clientName}>{expense.title}</Text>
+          <Text style={styles.date}>
+            {expense.category} • {expense.paymentMethod || "Paid"}
+          </Text>
+        </View>
+        <View style={[styles.statusBadge, { backgroundColor: "#fef2f2" }]}>
+          <Text style={[styles.statusText, { color: colors.accent.danger }]}>Expense</Text>
+        </View>
+      </View>
+
+      <View style={styles.divider} />
+
+      <View style={styles.cardBody}>
+        {expense.description ? (
+          <View style={styles.detailRow}>
+            <Text style={styles.bodyLabel}>Notes</Text>
+            <Text style={styles.bodyValue}>{expense.description}</Text>
+          </View>
+        ) : null}
+
+        <View style={[styles.detailRow, { marginTop: 4 }]}>
+          <Text style={styles.bodyLabel}>Total Expense Amount</Text>
+          <Text style={[styles.totalValue, { color: colors.accent.danger }]}>
+            ₹{Number(expense.totalAmount || expense.amount || 0).toLocaleString("en-IN")}
+          </Text>
+        </View>
+
+        {isBalance && (
+          <>
+            <View style={styles.detailRow}>
+              <Text style={styles.bodyLabel}>Paid Amount</Text>
+              <Text style={[styles.bodyValue, { color: "#16a34a", fontWeight: "700" }]}>
+                ₹{Number(expense.paidAmount || 0).toLocaleString("en-IN")}
+              </Text>
+            </View>
+            <View style={styles.detailRow}>
+              <Text style={styles.bodyLabel}>Remaining Due</Text>
+              <Text style={[styles.balanceValue, { color: colors.accent.danger }]}>
+                ₹{Number(expense.remainingAmount || 0).toLocaleString("en-IN")}
+              </Text>
+            </View>
+          </>
+        )}
+      </View>
+
+      <View style={styles.cardActions}>
+        <Pressable style={[styles.actionBtn, styles.editBtn]} onPress={() => onEditExpense(expense)}>
+          <MaterialIcons name="edit" size={16} color="#3B82F6" />
+          <Text style={[styles.actionBtnText, { color: "#3B82F6" }]}>Edit</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.actionBtn, styles.deleteBtn]}
+          onPress={() => onDeleteExpense(expense)}
+        >
+          <MaterialIcons name="delete" size={16} color={colors.accent.danger} />
+          <Text style={[styles.actionBtnText, { color: colors.accent.danger }]}>Delete</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+});
+
 interface OrderTimelineCardProps {
   order: any;
   customerCurrentPending: number;
   isTargetOrder: boolean;
-  deliveryInputVal: string;
   partnerByIdMap: Map<string, any>;
   styles: OrdersStyles;
   colors: any;
@@ -83,8 +218,12 @@ interface OrderTimelineCardProps {
     notes?: string
   ) => void;
   onDeleteDelivery: (order: any, deliveryIndex: number) => void;
-  onChangeDeliveryInput: (orderId: string, val: string) => void;
-  onRecordDelivery: (order: any, remainingQty: number) => void;
+  onRecordDelivery: (
+    order: any,
+    remainingQty: number,
+    inputVal: string,
+    onClearInput: () => void
+  ) => void;
   onOpenShareModal: (item: any, type: "order" | "expense" | "purchase") => void;
   onOpenPayModal: (order: any) => void;
   onEditRawMaterialOrder: (order: any) => void;
@@ -98,14 +237,12 @@ const OrderTimelineCard = React.memo(function OrderTimelineCard({
     order,
     customerCurrentPending,
     isTargetOrder,
-    deliveryInputVal,
     partnerByIdMap,
     styles,
     colors,
     onOpenCustomerProfile,
     onStartEditDelivery,
     onDeleteDelivery,
-    onChangeDeliveryInput,
     onRecordDelivery,
     onOpenShareModal,
     onOpenPayModal,
@@ -115,13 +252,10 @@ const OrderTimelineCard = React.memo(function OrderTimelineCard({
     onDeleteOrder,
     onUpdateOrderStatus,
   }: OrderTimelineCardProps) {
+    const [deliveryInputVal, setDeliveryInputVal] = useState("");
     const statusColor = getStatusColor(order.status);
     const thisOrderUnpaid = roundCurrency(order.balanceDue || 0);
-    const oldBalanceDue = roundCurrency(
-      order.previousBalance !== undefined
-        ? Number(order.previousBalance)
-        : customerCurrentPending - thisOrderUnpaid
-    );
+    const oldBalanceDue = resolveOrderPreviousBalance(order, customerCurrentPending);
     const thisOrderTotal = roundCurrency(order.total || 0);
     const totalAmountWithOldDues = roundCurrency(thisOrderTotal + oldBalanceDue);
     const paidAmountVal = roundCurrency(
@@ -499,11 +633,15 @@ const OrderTimelineCard = React.memo(function OrderTimelineCard({
                       placeholderTextColor={colors.text.muted}
                       keyboardType="numeric"
                       value={deliveryInputVal}
-                      onChangeText={(val) => onChangeDeliveryInput(order.id, val)}
+                      onChangeText={setDeliveryInputVal}
                     />
                     <Pressable
                       style={styles.deliveryRecordBtn}
-                      onPress={() => onRecordDelivery(order, remainingQty)}
+                      onPress={() =>
+                        onRecordDelivery(order, remainingQty, deliveryInputVal, () =>
+                          setDeliveryInputVal("")
+                        )
+                      }
                     >
                       <Text style={styles.deliveryRecordBtnText}>Record Delivery</Text>
                     </Pressable>
@@ -717,11 +855,12 @@ export default function Orders() {
     }
     if (type === 'order' && itemToShare) {
       if (itemToShare.previousBalance === undefined) {
-        const customerCurrentPending = customerObj
-          ? (customerObj.totalPending !== undefined ? Number(customerObj.totalPending) : Number(customerObj.balance || 0))
-          : 0;
-        const thisOrderUnpaid = Number(itemToShare.balanceDue || 0);
-        itemToShare.previousBalance = customerCurrentPending - thisOrderUnpaid;
+        const isNonCustomer = Boolean(
+          (customerObj?.customerType && customerObj.customerType !== "customer") ||
+            (itemToShare.customerType && itemToShare.customerType !== "customer")
+        );
+        const customerCurrentPending = resolveEntityDueBalance(customerObj, isNonCustomer);
+        itemToShare.previousBalance = resolveOrderPreviousBalance(itemToShare, customerCurrentPending);
       }
     }
     const transaction = adaptToTransactionData(itemToShare, type, userProfile);
@@ -752,15 +891,6 @@ export default function Orders() {
   const itemByIdMap = useMemo(() => new Map<string, any>((items || []).map((i: any) => [i.id, i])), [items]);
   const workerByIdMap = useMemo(() => new Map<string, any>((workers || []).map((w: any) => [w.id, w])), [workers]);
   const supplierByIdMap = useMemo(() => new Map<string, any>((suppliers || []).map((s: any) => [s.id, s])), [suppliers]);
-  const { customerByNameMap, customerByPhoneMap } = useMemo(() => {
-    const byName = new Map<string, any>();
-    const byPhone = new Map<string, any>();
-    (customers || []).forEach((c: any) => {
-      if (c.name) byName.set(c.name.trim().toLowerCase(), c);
-      if (c.phone) byPhone.set(c.phone.trim(), c);
-    });
-    return { customerByNameMap: byName, customerByPhoneMap: byPhone };
-  }, [customers]);
 
   const { expenses, addExpense, updateExpense, deleteExpense } = useContext(
     ExpenseContext,
@@ -945,7 +1075,6 @@ export default function Orders() {
   const [isLoadingCustomized, setIsLoadingCustomized] = useState(false);
   const [isUnloadingCustomized, setIsUnloadingCustomized] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [deliveryInputs, setDeliveryInputs] = useState<Record<string, string>>({});
   const [isEditDeliveryModalOpen, setIsEditDeliveryModalOpen] = useState(false);
   const [editDeliveryOrderId, setEditDeliveryOrderId] = useState("");
   const [editDeliveryIndex, setEditDeliveryIndex] = useState<number | null>(null);
@@ -1132,154 +1261,6 @@ export default function Orders() {
 
     return { groupedData: groups, sortedDates: dates };
   }, [filteredOrders, filteredExpenses]);
-
-  const renderExpenseTimelineCard = useCallback((expense: any) => {
-    const isBalance =
-      expense.status === "Balance" ||
-      expense.paymentMethod === "Balance" ||
-      (expense.remainingAmount !== undefined && expense.remainingAmount > 0);
-
-    return (
-      <View
-        key={expense.id}
-        style={[
-          styles.card,
-          { borderLeftWidth: 4, borderLeftColor: colors.accent.danger },
-        ]}
-      >
-        <View style={styles.cardHeader}>
-          <View>
-            <Text style={styles.clientName}>{expense.title}</Text>
-            <Text style={styles.date}>
-              {expense.category} • {expense.paymentMethod || "Paid"}
-            </Text>
-          </View>
-          <View style={[styles.statusBadge, { backgroundColor: "#fef2f2" }]}>
-            <Text style={[styles.statusText, { color: colors.accent.danger }]}>
-              Expense
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.divider} />
-
-        <View style={styles.cardBody}>
-          {expense.description ? (
-            <View style={styles.detailRow}>
-              <Text style={styles.bodyLabel}>Notes</Text>
-              <Text style={styles.bodyValue}>{expense.description}</Text>
-            </View>
-          ) : null}
-
-          <View style={[styles.detailRow, { marginTop: 4 }]}>
-            <Text style={styles.bodyLabel}>Total Expense Amount</Text>
-            <Text style={[styles.totalValue, { color: colors.accent.danger }]}>
-              ₹
-              {Number(
-                expense.totalAmount || expense.amount || 0,
-              ).toLocaleString("en-IN")}
-            </Text>
-          </View>
-
-          {isBalance && (
-            <>
-              <View style={styles.detailRow}>
-                <Text style={styles.bodyLabel}>Paid Amount</Text>
-                <Text
-                  style={[
-                    styles.bodyValue,
-                    { color: "#16a34a", fontWeight: "700" },
-                  ]}
-                >
-                  ₹{Number(expense.paidAmount || 0).toLocaleString("en-IN")}
-                </Text>
-              </View>
-              <View style={styles.detailRow}>
-                <Text style={styles.bodyLabel}>Remaining Due</Text>
-                <Text
-                  style={[styles.balanceValue, { color: colors.accent.danger }]}
-                >
-                  ₹
-                  {Number(expense.remainingAmount || 0).toLocaleString("en-IN")}
-                </Text>
-              </View>
-            </>
-          )}
-        </View>
-
-        <View style={styles.cardActions}>
-          <Pressable
-            style={[styles.actionBtn, styles.editBtn]}
-            onPress={() => handleOpenEditExpense(expense)}
-          >
-            <MaterialIcons name="edit" size={16} color="#3B82F6" />
-            <Text style={[styles.actionBtnText, { color: "#3B82F6" }]}>
-              Edit
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[styles.actionBtn, styles.deleteBtn]}
-            onPress={() => handleDeleteExpense(expense)}
-          >
-            <MaterialIcons
-              name="delete"
-              size={16}
-              color={colors.accent.danger}
-            />
-            <Text
-              style={[styles.actionBtnText, { color: colors.accent.danger }]}
-            >
-              Delete
-            </Text>
-          </Pressable>
-        </View>
-      </View>
-    );
-  }, [styles, colors]);
-
-  const renderDateHeader = useCallback((
-    dateStr: string,
-    revenue: number,
-    expenseTotal: number,
-  ) => {
-    const netCashflow = revenue - expenseTotal;
-    const netColor = netCashflow >= 0 ? "#16a34a" : colors.accent.danger;
-    return (
-      <View style={styles.dateHeaderCard}>
-        <View style={styles.dateHeaderTop}>
-          <MaterialIcons
-            name="calendar-today"
-            size={16}
-            color={colors.text.secondary}
-          />
-          <Text style={styles.dateHeaderText}>{dateStr}</Text>
-        </View>
-        <View style={styles.dailySummaryRow}>
-          <View style={styles.summaryCol}>
-            <Text style={styles.summaryColLabel}>Sales</Text>
-            <Text style={styles.summaryColVal}>
-              ₹{revenue.toLocaleString("en-IN")}
-            </Text>
-          </View>
-          <View style={styles.summaryCol}>
-            <Text style={styles.summaryColLabel}>Expenses</Text>
-            <Text
-              style={[styles.summaryColVal, { color: colors.accent.danger }]}
-            >
-              ₹{expenseTotal.toLocaleString("en-IN")}
-            </Text>
-          </View>
-          <View style={styles.summaryCol}>
-            <Text style={styles.summaryColLabel}>Net Flow</Text>
-            <Text style={[styles.summaryColVal, { color: netColor }]}>
-              {netCashflow >= 0 ? "+" : ""}₹
-              {netCashflow.toLocaleString("en-IN")}
-            </Text>
-          </View>
-        </View>
-      </View>
-    );
-  }, [styles, colors]);
 
   // Sync custom rate states with the selected partner's settings inside edit order modal
   React.useEffect(() => {
@@ -1952,23 +1933,21 @@ export default function Orders() {
       const finalCustomerName = editCustomerName.trim() || selectedOrder?.customerName || "General Customer";
       const finalCustomerPhone = editCustomerPhone.trim() || selectedOrder?.customerPhone || "";
 
-      // Fast path: try O(1) id lookup first, then fall back to name/phone match
-      const customerObj = (finalCustomerId && customerByIdMap.get(finalCustomerId)) ||
-        (customers || []).find((c: any) =>
-          (c.name && finalCustomerName && c.name.trim().toLowerCase() === finalCustomerName.trim().toLowerCase()) ||
-          (c.phone && finalCustomerPhone && c.phone.trim() === finalCustomerPhone.trim())
-        );
+      // Fast path: try O(1) lookup first
+      const customerObj = (finalCustomerId && entityByIdMap.get(finalCustomerId)) ||
+        (finalCustomerName && entityByNameMap.get(finalCustomerName.trim().toLowerCase())) ||
+        (finalCustomerPhone && entityByPhoneMap.get(finalCustomerPhone.trim())) ||
+        null;
 
-      const customerCurrentPending = customerObj
-        ? (customerObj.totalPending !== undefined ? Number(customerObj.totalPending) : Number(customerObj.balance || 0))
-        : 0;
+      const isNonCustomer = Boolean(
+        (customerObj?.customerType && customerObj.customerType !== "customer") ||
+          (selectedOrder?.customerType && selectedOrder.customerType !== "customer")
+      );
+      const customerCurrentPending = resolveEntityDueBalance(customerObj, isNonCustomer);
 
       const isSameCustomer = Boolean(finalCustomerId && selectedOrder?.customerId && finalCustomerId === selectedOrder.customerId);
-      const originalOrderUnpaid = isSameCustomer ? Number(selectedOrder?.balanceDue || 0) : 0;
       const oldBalanceDue = isSameCustomer
-        ? (selectedOrder?.previousBalance !== undefined
-            ? Number(selectedOrder.previousBalance)
-            : (customerCurrentPending - originalOrderUnpaid))
+        ? resolveOrderPreviousBalance(selectedOrder, customerCurrentPending)
         : customerCurrentPending;
 
       const totalWithOldDues = editTotalVal + oldBalanceDue;
@@ -2578,9 +2557,13 @@ export default function Orders() {
     );
   };
 
-  const handleRecordDelivery = async (order: any, remainingQty: number) => {
-    const inputVal = deliveryInputs[order.id] || "";
-    const qty = parseInt(inputVal);
+  const handleRecordDelivery = async (
+    order: any,
+    remainingQty: number,
+    inputVal: string,
+    onClearInput?: () => void
+  ) => {
+    const qty = parseInt(inputVal, 10);
     
     if (isNaN(qty) || qty <= 0) {
       Alert.alert("Invalid Quantity", "Please enter a valid number of bricks delivered.");
@@ -2624,11 +2607,7 @@ export default function Orders() {
       const success = await editOrder(order.id, updatedOrder, order);
       if (success) {
         Alert.alert("Success", `Recorded delivery of ${qty} bricks.`);
-        setDeliveryInputs(prev => {
-          const next = { ...prev };
-          delete next[order.id];
-          return next;
-        });
+        onClearInput?.();
       } else {
         Alert.alert("Error", "Failed to update delivery record.");
       }
@@ -2808,13 +2787,6 @@ export default function Orders() {
     );
   };
 
-  const handleChangeDeliveryInput = useCallback((orderId: string, val: string) => {
-    setDeliveryInputs((prev) => ({
-      ...prev,
-      [orderId]: val,
-    }));
-  }, []);
-
   const ordersFeedItems = useMemo<OrdersFeedItem[]>(() => {
     if (!sortedDates || sortedDates.length === 0) return [];
     const rows: OrdersFeedItem[] = [];
@@ -2851,17 +2823,15 @@ export default function Orders() {
 
       group.orders.forEach((order: any, orderIdx: number) => {
         const customerObj =
-          (order.customerId && customerByIdMap.get(order.customerId)) ||
-          (order.customerName && customerByNameMap.get(order.customerName.trim().toLowerCase())) ||
-          (order.customerPhone && customerByPhoneMap.get(order.customerPhone.trim())) ||
+          (order.customerId && entityByIdMap.get(order.customerId)) ||
+          (order.customerName && entityByNameMap.get(order.customerName.trim().toLowerCase())) ||
+          (order.customerPhone && entityByPhoneMap.get(order.customerPhone.trim())) ||
           null;
-        const customerCurrentPending = customerObj
-          ? roundCurrency(
-              customerObj.totalPending !== undefined
-                ? Number(customerObj.totalPending)
-                : Number(customerObj.balance || 0)
-            )
-          : 0;
+        const isNonCustomer = Boolean(
+          (customerObj?.customerType && customerObj.customerType !== "customer") ||
+            (order.customerType && order.customerType !== "customer")
+        );
+        const customerCurrentPending = resolveEntityDueBalance(customerObj, isNonCustomer);
 
         rows.push({
           kind: "order",
@@ -2885,61 +2855,35 @@ export default function Orders() {
     sortedDates,
     dateGroupLimit,
     groupedData,
-    customerByIdMap,
-    customerByNameMap,
-    customerByPhoneMap,
+    entityByIdMap,
+    entityByNameMap,
+    entityByPhoneMap,
     focusedOrderId,
   ]);
 
   const ordersFeedKeyExtractor = useCallback((item: OrdersFeedItem) => item.id, []);
 
-  const renderOrdersFeedItem = useCallback(
-    ({ item }: { item: OrdersFeedItem }) => {
-      if (item.kind === "dateHeader") {
-        return (
-          <View style={!item.isFirst ? styles.dateGroupSpacing : undefined}>
-            {renderDateHeader(item.dateStr, item.revSum, item.expSum)}
-          </View>
-        );
-      }
-      if (item.kind === "expense") {
-        return renderExpenseTimelineCard(item.expense);
-      }
-      return (
-        <OrderTimelineCard
-          order={item.order}
-          customerCurrentPending={item.customerCurrentPending}
-          isTargetOrder={item.isTargetOrder}
-          deliveryInputVal={deliveryInputs[item.order.id] || ""}
-          partnerByIdMap={partnerByIdMap}
-          styles={styles}
-          colors={colors}
-          onOpenCustomerProfile={handleOpenCustomerProfile}
-          onStartEditDelivery={handleStartEditDelivery}
-          onDeleteDelivery={handleDeleteDelivery}
-          onChangeDeliveryInput={handleChangeDeliveryInput}
-          onRecordDelivery={handleRecordDelivery}
-          onOpenShareModal={handleOpenShareModal}
-          onOpenPayModal={handleOpenPayModal}
-          onEditRawMaterialOrder={handleEditRawMaterialOrder}
-          onEditOrder={handleEditOrder}
-          onDeleteRawMaterialOrder={handleDeleteRawMaterialOrder}
-          onDeleteOrder={handleDeleteOrder}
-          onUpdateOrderStatus={updateOrderStatus}
-        />
-      );
-    },
-    [
-      styles,
-      colors,
-      renderDateHeader,
-      renderExpenseTimelineCard,
-      deliveryInputs,
-      partnerByIdMap,
+  const feedActionsRef = useRef({
+    handleOpenCustomerProfile,
+    handleStartEditDelivery,
+    handleDeleteDelivery,
+    handleRecordDelivery,
+    handleOpenShareModal,
+    handleOpenPayModal,
+    handleEditRawMaterialOrder,
+    handleEditOrder,
+    handleDeleteRawMaterialOrder,
+    handleDeleteOrder,
+    updateOrderStatus,
+    handleOpenEditExpense,
+    handleDeleteExpense,
+  });
+
+  useEffect(() => {
+    feedActionsRef.current = {
       handleOpenCustomerProfile,
       handleStartEditDelivery,
       handleDeleteDelivery,
-      handleChangeDeliveryInput,
       handleRecordDelivery,
       handleOpenShareModal,
       handleOpenPayModal,
@@ -2948,63 +2892,145 @@ export default function Orders() {
       handleDeleteRawMaterialOrder,
       handleDeleteOrder,
       updateOrderStatus,
-    ]
+      handleOpenEditExpense,
+      handleDeleteExpense,
+    };
+  });
+
+  const feedCallbacks = useMemo(
+    () => ({
+      onOpenCustomerProfile: (order: any) =>
+        feedActionsRef.current.handleOpenCustomerProfile(order),
+      onStartEditDelivery: (
+        orderId: string,
+        deliveryIdx: number,
+        qty: number,
+        date: any,
+        partnerId?: string,
+        notes?: string
+      ) =>
+        feedActionsRef.current.handleStartEditDelivery(
+          orderId,
+          deliveryIdx,
+          qty,
+          date,
+          partnerId,
+          notes
+        ),
+      onDeleteDelivery: (order: any, deliveryIndex: number) =>
+        feedActionsRef.current.handleDeleteDelivery(order, deliveryIndex),
+      onRecordDelivery: (
+        order: any,
+        remainingQty: number,
+        inputVal: string,
+        onClearInput: () => void
+      ) =>
+        feedActionsRef.current.handleRecordDelivery(
+          order,
+          remainingQty,
+          inputVal,
+          onClearInput
+        ),
+      onOpenShareModal: (item: any, type: "order" | "expense" | "purchase") =>
+        feedActionsRef.current.handleOpenShareModal(item, type),
+      onOpenPayModal: (order: any) => feedActionsRef.current.handleOpenPayModal(order),
+      onEditRawMaterialOrder: (order: any) =>
+        feedActionsRef.current.handleEditRawMaterialOrder(order),
+      onEditOrder: (order: any) => feedActionsRef.current.handleEditOrder(order),
+      onDeleteRawMaterialOrder: (orderId: string, order: any) =>
+        feedActionsRef.current.handleDeleteRawMaterialOrder(orderId, order),
+      onDeleteOrder: (orderId: string, orderData: any) =>
+        feedActionsRef.current.handleDeleteOrder(orderId, orderData),
+      onUpdateOrderStatus: (orderId: string, status: string) =>
+        feedActionsRef.current.updateOrderStatus(orderId, status),
+      onEditExpense: (expense: any) => feedActionsRef.current.handleOpenEditExpense(expense),
+      onDeleteExpense: (expense: any) => feedActionsRef.current.handleDeleteExpense(expense),
+    }),
+    []
   );
 
-  const ordersEmptyComponent = (
-    <View style={styles.emptyState}>
-      <MaterialIcons name="receipt" size={48} color={colors.border.medium} />
-      <Text style={styles.emptyTitle}>No Transactions Registered</Text>
-      <Text style={styles.emptyDesc}>
-        No sales bookings or operations expense logs found matching your criteria.
-      </Text>
-    </View>
+  const renderOrdersFeedItem = useCallback(
+    ({ item }: { item: OrdersFeedItem }) => {
+      if (item.kind === "dateHeader") {
+        return (
+          <DateHeaderCard
+            dateStr={item.dateStr}
+            revenue={item.revSum}
+            expenseTotal={item.expSum}
+            isFirst={item.isFirst}
+            styles={styles}
+            colors={colors}
+          />
+        );
+      }
+      if (item.kind === "expense") {
+        return (
+          <ExpenseTimelineCard
+            expense={item.expense}
+            styles={styles}
+            colors={colors}
+            onEditExpense={feedCallbacks.onEditExpense}
+            onDeleteExpense={feedCallbacks.onDeleteExpense}
+          />
+        );
+      }
+      return (
+        <OrderTimelineCard
+          order={item.order}
+          customerCurrentPending={item.customerCurrentPending}
+          isTargetOrder={item.isTargetOrder}
+          partnerByIdMap={partnerByIdMap}
+          styles={styles}
+          colors={colors}
+          onOpenCustomerProfile={feedCallbacks.onOpenCustomerProfile}
+          onStartEditDelivery={feedCallbacks.onStartEditDelivery}
+          onDeleteDelivery={feedCallbacks.onDeleteDelivery}
+          onRecordDelivery={feedCallbacks.onRecordDelivery}
+          onOpenShareModal={feedCallbacks.onOpenShareModal}
+          onOpenPayModal={feedCallbacks.onOpenPayModal}
+          onEditRawMaterialOrder={feedCallbacks.onEditRawMaterialOrder}
+          onEditOrder={feedCallbacks.onEditOrder}
+          onDeleteRawMaterialOrder={feedCallbacks.onDeleteRawMaterialOrder}
+          onDeleteOrder={feedCallbacks.onDeleteOrder}
+          onUpdateOrderStatus={feedCallbacks.onUpdateOrderStatus}
+        />
+      );
+    },
+    [styles, colors, partnerByIdMap, feedCallbacks]
   );
 
-  const ordersFooterComponent =
-    sortedDates.length > dateGroupLimit ? (
-      <Pressable
-        style={({ pressed }) => [styles.loadMoreBtn, pressed && styles.loadMoreBtnPressed]}
-        onPress={() => setDateGroupLimit((prev) => prev + 15)}
-      >
-        <MaterialIcons name="expand-more" size={20} color={colors.accent.primary} />
-        <Text style={styles.loadMoreText}>
-          Load Earlier Transactions ({sortedDates.length - dateGroupLimit} remaining)
+  const ordersEmptyComponent = useMemo(
+    () => (
+      <View style={styles.emptyState}>
+        <MaterialIcons name="receipt" size={48} color={colors.border.medium} />
+        <Text style={styles.emptyTitle}>No Transactions Registered</Text>
+        <Text style={styles.emptyDesc}>
+          No sales bookings or operations expense logs found matching your criteria.
         </Text>
-      </Pressable>
-    ) : undefined;
-
-  if (loading) {
-    return (
-      <View style={styles.loading}>
-        <ActivityIndicator size="large" color={colors.accent.success} />
-        <Text style={styles.loadingText}>Fetching order registry...</Text>
       </View>
-    );
-  }
+    ),
+    [styles, colors]
+  );
 
-  return (
-    <AnimatedPage>
-      <FlatList
-        ref={scrollViewRef}
-        data={ordersFeedItems}
-        keyExtractor={ordersFeedKeyExtractor}
-        renderItem={renderOrdersFeedItem}
-        extraData={deliveryInputs}
-        ListEmptyComponent={ordersEmptyComponent}
-        ListFooterComponent={ordersFooterComponent}
-        contentContainerStyle={[styles.container, { paddingBottom: scrollBottomPadding }]}
-        showsVerticalScrollIndicator={false}
-        removeClippedSubviews={true}
-        scrollEventThrottle={32}
-        onScroll={handleScroll}
-        onContentSizeChange={handleContentSizeChange}
-        keyboardShouldPersistTaps="handled"
-        initialNumToRender={10}
-        maxToRenderPerBatch={10}
-        windowSize={7}
-        ListHeaderComponent={
-          <View>
+  const ordersFooterComponent = useMemo(
+    () =>
+      sortedDates.length > dateGroupLimit ? (
+        <Pressable
+          style={({ pressed }) => [styles.loadMoreBtn, pressed && styles.loadMoreBtnPressed]}
+          onPress={() => setDateGroupLimit((prev) => prev + 15)}
+        >
+          <MaterialIcons name="expand-more" size={20} color={colors.accent.primary} />
+          <Text style={styles.loadMoreText}>
+            Load Earlier Transactions ({sortedDates.length - dateGroupLimit} remaining)
+          </Text>
+        </Pressable>
+      ) : undefined,
+    [sortedDates.length, dateGroupLimit, styles, colors]
+  );
+
+  const ordersHeaderComponent = useMemo(
+    () => (
+      <View>
         <View style={styles.header}>
           <View
             style={{
@@ -3234,8 +3260,51 @@ export default function Orders() {
             })}
           </View>
         </ScrollView>
-          </View>
-        }
+      </View>
+    ),
+    [
+      styles,
+      colors,
+      focusedOrderId,
+      targetOrder,
+      search,
+      selectedFilterDate,
+      dateFilterPreset,
+      filterStatus,
+      router,
+    ]
+  );
+
+  if (loading) {
+    return (
+      <View style={styles.loading}>
+        <ActivityIndicator size="large" color={colors.accent.success} />
+        <Text style={styles.loadingText}>Fetching order registry...</Text>
+      </View>
+    );
+  }
+
+  return (
+    <AnimatedPage>
+      <FlatList
+        ref={scrollViewRef}
+        data={ordersFeedItems}
+        keyExtractor={ordersFeedKeyExtractor}
+        renderItem={renderOrdersFeedItem}
+        ListEmptyComponent={ordersEmptyComponent}
+        ListFooterComponent={ordersFooterComponent}
+        ListHeaderComponent={ordersHeaderComponent}
+        contentContainerStyle={[styles.container, { paddingBottom: scrollBottomPadding }]}
+        showsVerticalScrollIndicator={false}
+        removeClippedSubviews={true}
+        scrollEventThrottle={32}
+        onScroll={handleScroll}
+        onContentSizeChange={handleContentSizeChange}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={4}
+        maxToRenderPerBatch={3}
+        windowSize={5}
+        updateCellsBatchingPeriod={50}
       />
 
       {/* Edit Order Modal */}
@@ -4857,21 +4926,24 @@ export default function Orders() {
                   {/* Amount Paid with Quick Presets */}
                   {(() => {
                     const targetCustId = editCustomerId || selectedOrder?.customerId;
-                    const custObj = (targetCustId && customerByIdMap.get(targetCustId)) ||
-                      (customers || []).find((c: any) =>
-                        (c.name && (editCustomerName || selectedOrder?.customerName) && c.name.trim().toLowerCase() === (editCustomerName || selectedOrder.customerName).trim().toLowerCase()) ||
-                        (c.phone && (editCustomerPhone || selectedOrder?.customerPhone) && c.phone.trim() === (editCustomerPhone || selectedOrder.customerPhone).trim())
-                      );
-                    const custPending = custObj
-                      ? (custObj.totalPending !== undefined ? Number(custObj.totalPending) : Number(custObj.balance || 0))
-                      : 0;
+                    const targetName = (editCustomerName || selectedOrder?.customerName || "").trim().toLowerCase();
+                    const targetPhone = (editCustomerPhone || selectedOrder?.customerPhone || "").trim();
+                    const custObj = (targetCustId && entityByIdMap.get(targetCustId)) ||
+                      (targetName && entityByNameMap.get(targetName)) ||
+                      (targetPhone && entityByPhoneMap.get(targetPhone)) ||
+                      null;
+                    const isNonCustomer = Boolean(
+                      (custObj?.customerType && custObj.customerType !== "customer") ||
+                        (selectedOrder?.customerType && selectedOrder.customerType !== "customer")
+                    );
+                    const custPending = resolveEntityDueBalance(custObj, isNonCustomer);
                     const isSameCust = Boolean(targetCustId && selectedOrder?.customerId && targetCustId === selectedOrder.customerId);
-                    const origUnpaid = isSameCust ? Number(selectedOrder?.balanceDue || 0) : 0;
-                    const oldDues = isSameCust
-                      ? (selectedOrder?.previousBalance !== undefined
-                          ? Number(selectedOrder.previousBalance)
-                          : Math.max(0, custPending - origUnpaid))
-                      : Math.max(0, custPending);
+                    const oldDues = Math.max(
+                      0,
+                      isSameCust
+                        ? resolveOrderPreviousBalance(selectedOrder, custPending)
+                        : custPending
+                    );
                     const totalAllDues = editTotalVal + oldDues;
 
                     return (
@@ -5071,21 +5143,21 @@ export default function Orders() {
                   {/* Live Totals Container */}
                   {(() => {
                     const targetCustId = editCustomerId || selectedOrder?.customerId;
-                    const customerObj = (targetCustId && customerByIdMap.get(targetCustId)) ||
-                      (customers || []).find((c: any) =>
-                        (c.name && (editCustomerName || selectedOrder?.customerName) && c.name.trim().toLowerCase() === (editCustomerName || selectedOrder.customerName).trim().toLowerCase()) ||
-                        (c.phone && (editCustomerPhone || selectedOrder?.customerPhone) && c.phone.trim() === (editCustomerPhone || selectedOrder.customerPhone).trim())
-                      );
-                    const customerCurrentPending = customerObj
-                      ? (customerObj.totalPending !== undefined ? Number(customerObj.totalPending) : Number(customerObj.balance || 0))
-                      : 0;
+                    const targetName = (editCustomerName || selectedOrder?.customerName || "").trim().toLowerCase();
+                    const targetPhone = (editCustomerPhone || selectedOrder?.customerPhone || "").trim();
+                    const customerObj = (targetCustId && entityByIdMap.get(targetCustId)) ||
+                      (targetName && entityByNameMap.get(targetName)) ||
+                      (targetPhone && entityByPhoneMap.get(targetPhone)) ||
+                      null;
+                    const isNonCustomer = Boolean(
+                      (customerObj?.customerType && customerObj.customerType !== "customer") ||
+                        (selectedOrder?.customerType && selectedOrder.customerType !== "customer")
+                    );
+                    const customerCurrentPending = resolveEntityDueBalance(customerObj, isNonCustomer);
 
                     const isSameCust = Boolean(targetCustId && selectedOrder?.customerId && targetCustId === selectedOrder.customerId);
-                    const originalOrderUnpaid = isSameCust ? Number(selectedOrder?.balanceDue || 0) : 0;
                     const oldBalanceDue = isSameCust
-                      ? (selectedOrder?.previousBalance !== undefined
-                          ? Number(selectedOrder.previousBalance)
-                          : (customerCurrentPending - originalOrderUnpaid))
+                      ? resolveOrderPreviousBalance(selectedOrder, customerCurrentPending)
                       : customerCurrentPending;
 
                     const grandTotalWithOldDues = editTotalVal + oldBalanceDue;

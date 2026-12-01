@@ -636,10 +636,13 @@ export function OrderProvider({ children }: { children: ReactNode }) {
           discountAmount: roundCurrency(Number(discountAmount || 0)),
           total: roundCurrency(Number(total || 0)),
           paidAmount: roundCurrency(Number(paidAmount || 0)),
+          advanceAmount: roundCurrency(Number(orderData.advanceAmount || 0)),
+          excessAdvance: roundCurrency(Number(orderData.excessAdvance || 0)),
           paymentMethod: paymentMethod || paymentMode || paymentType || "Cash",
           paymentMode: paymentMode || paymentMethod || paymentType || "Cash",
           paymentType: paymentType || paymentMethod || paymentMode || "Cash",
           balanceDue: roundCurrency(Number(balanceDue || 0)),
+          previousBalance: roundCurrency(Number(orderData.previousBalance || 0)),
           status: deliveryPartnerId ? "in-transit" : "pending",
           deliveryPartnerId: deliveryPartnerId || null,
           deliveryPartnerName: orderData.deliveryPartnerName || null,
@@ -1790,6 +1793,21 @@ export function OrderProvider({ children }: { children: ReactNode }) {
             oldOrderData.paymentType ||
             "Cash",
           balanceDue: roundCurrency(Number(newOrderData.balanceDue || 0)),
+          ...(newOrderData.previousBalance !== undefined
+            ? { previousBalance: roundCurrency(Number(newOrderData.previousBalance)) }
+            : oldOrderData.previousBalance !== undefined
+              ? { previousBalance: roundCurrency(Number(oldOrderData.previousBalance)) }
+              : {}),
+          ...(newOrderData.advanceAmount !== undefined
+            ? { advanceAmount: roundCurrency(Number(newOrderData.advanceAmount)) }
+            : oldOrderData.advanceAmount !== undefined
+              ? { advanceAmount: roundCurrency(Number(oldOrderData.advanceAmount)) }
+              : {}),
+          ...(newOrderData.excessAdvance !== undefined
+            ? { excessAdvance: roundCurrency(Number(newOrderData.excessAdvance)) }
+            : oldOrderData.excessAdvance !== undefined
+              ? { excessAdvance: roundCurrency(Number(oldOrderData.excessAdvance)) }
+              : {}),
           paymentStatus:
             Number(newOrderData.paidAmount || 0) >= Number(newOrderData.total || 0) &&
               Number(newOrderData.total || 0) > 0
