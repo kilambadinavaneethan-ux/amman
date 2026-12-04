@@ -3,6 +3,28 @@ import { normalizeDateValue } from '../config/firebase';
 import { CustomerShareData } from '../types/sharing';
 
 /**
+ * Maps payment method labels for share statements only.
+ * Displays "Other" as "UPI" while leaving all other methods unchanged.
+ */
+export function formatSharePaymentMethod(method?: string | null, fallback: string = 'Cash'): string {
+  const raw = String(method || fallback).trim();
+  if (!raw) return fallback;
+  return raw.toLowerCase() === 'other' ? 'UPI' : raw;
+}
+
+/**
+ * Replaces an "Other" payment method label inside a statement entry subtitle for share exports only.
+ */
+export function formatShareStatementSubtitle(subtitle?: string, method?: string | null): string | undefined {
+  if (!subtitle || !method) return subtitle;
+  const mapped = formatSharePaymentMethod(method, method);
+  if (mapped === method) return subtitle;
+  if (subtitle.startsWith(`Via ${method}`)) return `Via ${mapped}${subtitle.slice(4 + method.length)}`;
+  if (subtitle.includes(`via ${method}`)) return subtitle.replace(`via ${method}`, `via ${mapped}`);
+  return subtitle;
+}
+
+/**
  * Builds standard CustomerShareData for Customer Statement generation (WhatsApp, PDF, Image)
  * used across both Customer Profile and Customers List screens.
  */
@@ -193,10 +215,11 @@ export function buildCustomerShareData(
     const discAmt = roundCurrency(payment.discountAmount || 0);
     const totalBalanceReduction = roundCurrency(amtRec + discAmt);
 
-    let desc = `Payment: ${payment.paymentMethod || 'Cash'}`;
+    const shareMethod = formatSharePaymentMethod(payment.paymentMethod, 'Cash');
+    let desc = `Payment: ${shareMethod}`;
     if (discAmt > 0) {
       if (amtRec > 0) {
-        desc = `Payment: ${payment.paymentMethod || 'Cash'} (Disc: ₹${discAmt.toLocaleString('en-IN')})`;
+        desc = `Payment: ${shareMethod} (Disc: ₹${discAmt.toLocaleString('en-IN')})`;
       } else {
         desc = `Balance Discount: ₹${discAmt.toLocaleString('en-IN')}`;
       }

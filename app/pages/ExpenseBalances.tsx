@@ -53,6 +53,7 @@ import { WorkerContext } from "../context/WorkerContext";
 // Components
 import { CustomerShareBottomSheet } from "../../src/components/sharing/CustomerShareBottomSheet";
 import { CustomerShareData } from "../../src/types/sharing";
+import { formatSharePaymentMethod } from "../../src/utils/customerStatementHelper";
 import AnimatedCounter from "../components/AnimatedCounter";
 import EasyCalendarModal from "../components/EasyCalendarModal";
 
@@ -2260,11 +2261,16 @@ export default function ExpenseBalances() {
 
       const isOpening = entry.type === "opening" || (entry.type === "adjustment" && String(entry.id).startsWith("opening-"));
 
+      const shareSubtitle =
+        entry.type === "payment" && entry.raw?.paymentMethod
+          ? `${formatSharePaymentMethod(entry.raw.paymentMethod)}${entry.notes ? ` • ${entry.notes}` : ""}`
+          : entry.subtitle;
+
       return {
         id: entry.id || String(idx),
         date: entry.date instanceof Date ? entry.date : new Date(entry.date),
         type: isOpening ? ("opening" as const) : isCreditReduction ? ("payment" as const) : ("order" as const),
-        description: entry.title + (entry.subtitle ? `\n• ${entry.subtitle}` : ""),
+        description: entry.title + (shareSubtitle ? `\n• ${shareSubtitle}` : ""),
         notes: entry.notes || "",
         amount: isCreditReduction ? 0 : Number(entry.creditAmount || entry.incurredAmount || 0),
         paid: isCreditReduction ? Number(entry.debitAmount || entry.paidAmount || 0) : Number(entry.debitAmount || entry.paidAmount || 0),

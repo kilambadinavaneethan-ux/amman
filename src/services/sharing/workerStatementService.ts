@@ -2,6 +2,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Alert, Share } from "react-native";
+import { formatShareStatementSubtitle } from "../../utils/customerStatementHelper";
 import type {
   WorkerStatementDailyRow,
   WorkerStatementEntry,
@@ -76,8 +77,9 @@ export function formatWorkerStatementText(input: WorkerStatementExportInput): st
 
   entries.forEach((e, idx) => {
     const dtStr = `${formatDateDisplay(e.date)} ${formatTimeDisplay(e.date)}`.trim();
+    const shareSub = formatShareStatementSubtitle(e.subtitle, e.method);
     text += `${idx + 1}. [${dtStr}] *${e.title}*\n`;
-    if (e.subtitle) text += `   ${e.subtitle}\n`;
+    if (shareSub) text += `   ${shareSub}\n`;
     if (e.type === "bonus") {
       text += `   Bonus: ${formatMoney(e.bonusAmount, currencySymbol)} (Separate) | Bal: *${formatBalanceLabel(e.runningBalance, currencySymbol)}*\n`;
     } else if (e.type === "order" || e.type === "order_payment") {
@@ -113,6 +115,7 @@ export function generateWorkerStatementHtml(input: WorkerStatementExportInput): 
           .map((e, idx) => {
             const balColor =
               e.runningBalance > 0 ? "#B91C1C" : e.runningBalance < 0 ? "#047857" : "#475569";
+            const shareSub = formatShareStatementSubtitle(e.subtitle, e.method);
             const creditDisplay =
               e.creditAmount > 0
                 ? `+${formatMoney(e.creditAmount, currencySymbol)}`
@@ -131,7 +134,7 @@ export function generateWorkerStatementHtml(input: WorkerStatementExportInput): 
                 </td>
                 <td>
                   <div style="font-weight:700; color:#0F172A;">${escapeHtml(e.title)}</div>
-                  ${e.subtitle ? `<div style="font-size:10px; color:#475569;">${escapeHtml(e.subtitle)}</div>` : ""}
+                  ${shareSub ? `<div style="font-size:10px; color:#475569;">${escapeHtml(shareSub)}</div>` : ""}
                   ${e.notes ? `<div style="font-size:10px; color:#64748B; font-style:italic;">${escapeHtml(e.notes)}</div>` : ""}
                 </td>
                 <td style="text-align:right; font-weight:700; color:${e.creditAmount > 0 ? "#059669" : e.type === "bonus" ? "#D97706" : "#94A3B8"};">

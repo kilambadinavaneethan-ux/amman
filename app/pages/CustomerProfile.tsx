@@ -34,6 +34,7 @@ import { UserContext } from "../context/UserContext";
 import { useResponsive } from "../../utils/responsive";
 import { TransactionShareBottomSheet } from "../../src/components/sharing/TransactionShareBottomSheet";
 import { CustomerShareBottomSheet } from "../../src/components/sharing/CustomerShareBottomSheet";
+import { formatSharePaymentMethod } from "../../src/utils/customerStatementHelper";
 import { adaptToTransactionData } from "../../src/utils/transactionAdapter";
 import { TransactionData, CustomerShareData } from "../../src/types/sharing";
 import { PRESET_MARKINGS, getMarkingConfig, normalizeMarkings, useCustomMarkings } from "../../src/utils/markingUtils";
@@ -199,13 +200,14 @@ export default function CustomerProfile() {
   const { suppliers } = useContext(RawMaterialSupplierContext) as any;
   const {
     orders,
+    loading: ordersLoading,
     unavailableOrders,
     updateUnavailableOrderReason,
     deleteUnavailableOrder,
     editOrder,
     deleteOrder,
   } = useContext(OrderContext) as any;
-  const { payments, addPayment, refundCustomerAdvance, editPayment, deletePayment } = useContext(PaymentContext) as any;
+  const { payments, loading: paymentsLoading, addPayment, refundCustomerAdvance, editPayment, deletePayment } = useContext(PaymentContext) as any;
   const { items } = useContext(ItemContext) as any;
   const { profile: userProfile } = useContext(UserContext) as any;
 
@@ -662,6 +664,92 @@ export default function CustomerProfile() {
     [customerOrders, customerPayments, customer, partners]
   );
 
+  // Live pending balance aligned with the Transaction Ledger for standard customers
+  const livePendingBalance = React.useMemo(() => {
+    if (!customer) return 0;
+    const storedPending = roundCurrency(
+      customer.totalPending !== undefined ? customer.totalPending : (customer.balance || 0)
+    );
+    if (customer.entityType && customer.entityType !== "customer") {
+      return storedPending;
+    }
+    if (ledgerEntries.length > 0) {
+      return roundCurrency(ledgerEntries[ledgerEntries.length - 1].runningBalance);
+    }
+    if (customer.openingBalance !== undefined && customer.openingBalance !== null) {
+      return roundCurrency(customer.openingBalance);
+    }
+    return storedPending;
+  }, [customer, ledgerEntries]);
+
+  // Expected Firestore balance (only completed orders adjust stored customer.totalPending)
+  const expectedCompletedPending = React.useMemo(() => {
+    if (!customer || (customer.entityType && customer.entityType !== "customer")) {
+      return null;
+    }
+    if (customer.openingBalance === undefined || customer.openingBalance === null) {
+      return null;
+    }
+    const openBal = roundCurrency(Number(customer.openingBalance || 0));
+    const completedOrderDelta = customerOrders.reduce((sum: number, o: any) => {
+      if (o.status === "cancelled") return sum;
+      const paid = roundCurrency(o.paidAmount || 0);
+      const total = roundCurrency(o.total || 0);
+      const excess = roundCurrency(Math.max(0, paid - total));
+      if (o.status === "completed") {
+        const unpaid =
+          o.balanceDue !== undefined
+            ? roundCurrency(o.balanceDue)
+            : roundCurrency(Math.max(0, total - paid));
+        return sum + (excess > 0 ? -excess : unpaid);
+      }
+      return sum - excess;
+    }, 0);
+
+    const standalonePaymentDelta = customerPayments.reduce((sum: number, p: any) => {
+      const isOrderPayment =
+        !!p.orderId ||
+        (p.notes &&
+          (p.notes.toLowerCase().includes("order payment") ||
+            p.notes.toLowerCase().includes("payment for order") ||
+            p.notes.toLowerCase().includes("order #")));
+      if (isOrderPayment) return sum;
+      const isRefund =
+        p.type === "advance_refund" || (p.refundAmount && p.refundAmount > 0);
+      if (isRefund) {
+        return sum - roundCurrency(p.refundAmount || Math.abs(p.amountReceived || 0));
+      }
+      const amtRec = roundCurrency(
+        p.amountReceived !== undefined ? Number(p.amountReceived) : Number(p.amount || 0)
+      );
+      const discAmt = roundCurrency(Number(p.discountAmount || 0));
+      return sum + roundCurrency(amtRec + discAmt);
+    }, 0);
+
+    return roundCurrency(openBal + completedOrderDelta - standalonePaymentDelta);
+  }, [customer, customerOrders, customerPayments]);
+
+  const lastReconciledBalanceKeyRef = useRef<string>("");
+  useEffect(() => {
+    if (ordersLoading || paymentsLoading || !customer) return;
+    if (expectedCompletedPending === null) return;
+    const storedBal = roundCurrency(
+      customer.totalPending !== undefined ? customer.totalPending : (customer.balance || 0)
+    );
+    if (Math.abs(storedBal - expectedCompletedPending) <= 0.01) return;
+    const key = `${customer.id}:${storedBal}:${expectedCompletedPending}`;
+    if (lastReconciledBalanceKeyRef.current === key) return;
+    lastReconciledBalanceKeyRef.current = key;
+
+    updateCustomerDetails(customer.id, {
+      balance: expectedCompletedPending,
+      totalPending: expectedCompletedPending,
+      advanceAmount: expectedCompletedPending < 0 ? roundCurrency(Math.abs(expectedCompletedPending)) : 0,
+    }).catch(() => {
+      lastReconciledBalanceKeyRef.current = "";
+    });
+  }, [ordersLoading, paymentsLoading, customer, expectedCompletedPending, updateCustomerDetails]);
+
   // Compute daily rollup summaries for Customer Transaction Ledger
   const dailyLedgerSummary = React.useMemo(
     () => computeDailyLedgerSummary(ledgerEntries),
@@ -671,9 +759,7 @@ export default function CustomerProfile() {
 
   const customerShareData: CustomerShareData | null = useMemo(() => {
     if (!customer) return null;
-    const currentPending = roundCurrency(
-      customer.totalPending !== undefined ? customer.totalPending : (customer.balance || 0)
-    );
+    const currentPending = livePendingBalance;
     const openingEntry = (ledgerEntries || []).find((l: any) => l.type === 'opening');
     const oldBalance = openingEntry
       ? roundCurrency(openingEntry.runningBalance)
@@ -737,11 +823,24 @@ export default function CustomerProfile() {
           return '';
         })();
 
+        const shareDescription = (() => {
+          if (l.type === 'payment' && !(discAmt > 0 && basePaid <= 0) && orig.paymentMethod) {
+            const shareMethod = formatSharePaymentMethod(orig.paymentMethod, 'Cash');
+            return discAmt > 0
+              ? `Payment: ${shareMethod} (Disc: ₹${discAmt.toLocaleString('en-IN')})`
+              : `Payment: ${shareMethod}`;
+          }
+          if (l.type === 'refund' && !orig.notes && orig.paymentMethod) {
+            return `Advance Refund (${formatSharePaymentMethod(orig.paymentMethod, 'Cash')})`;
+          }
+          return l.description || (l.type === 'payment' ? 'Payment Received' : `Order #${l.id?.slice(0, 8)}`);
+        })();
+
         return {
           id: l.id || String(Math.random()),
           date: l.date || l.orderDate,
           type: l.type === 'payment' ? 'payment' : l.type === 'opening' ? 'opening' : 'order',
-          description: l.description || (l.type === 'payment' ? 'Payment Received' : `Order #${l.id?.slice(0, 8)}`),
+          description: shareDescription,
           notes: resolvedNotes,
           amount: rawAmount,
           paid: rawPaid,
@@ -761,7 +860,7 @@ export default function CustomerProfile() {
         };
       }),
     };
-  }, [customer, customerOrders, customerPayments, ledgerEntries, totalSpent]);
+  }, [customer, customerOrders, customerPayments, ledgerEntries, totalSpent, livePendingBalance]);
 
   // Filtering States for Item Totals & Ledger
   const [dateFilter, setDateFilter] = useState<"all" | "this_month" | "last_30" | "this_year" | "custom">("all");
@@ -1431,8 +1530,7 @@ export default function CustomerProfile() {
       return;
     }
     if (!customer) return;
-    const pending = Number(customer.totalPending !== undefined ? customer.totalPending : customer.balance || 0);
-    setPayAmount(pending > 0 ? String(pending) : "");
+    setPayAmount(livePendingBalance > 0 ? String(livePendingBalance) : "");
     setPayDiscount("");
     setPayMethod("Cash");
     setPayNotes("");
@@ -1455,7 +1553,7 @@ export default function CustomerProfile() {
       return;
     }
 
-    const pending = roundCurrency(customer.totalPending !== undefined ? customer.totalPending : customer.balance || 0);
+    const pending = livePendingBalance;
     if (disc > 0 && pending <= 0) {
       Alert.alert("Invalid Discount", "Discounts cannot be applied when there is no pending balance.");
       return;
@@ -4038,7 +4136,7 @@ export default function CustomerProfile() {
 
   const renderPayModal = () => {
     if (!customer) return null;
-    const currentPending = Number(customer.totalPending !== undefined ? customer.totalPending : customer.balance || 0);
+    const currentPending = livePendingBalance;
     const amtNum = parseFloat(payAmount) || 0;
     const discNum = parseFloat(payDiscount) || 0;
     const netReduction = amtNum + discNum;
@@ -4840,7 +4938,7 @@ export default function CustomerProfile() {
             </View>
 
             {/* Advance Credit Badge */}
-            {Number(customer.totalPending !== undefined ? customer.totalPending : (customer.balance || 0)) < 0 && (
+            {livePendingBalance < 0 && (
               <View
                 style={{
                   flexDirection: "row",
@@ -4858,7 +4956,7 @@ export default function CustomerProfile() {
               >
                 <MaterialIcons name="account-balance-wallet" size={15} color={colors.accent.success} />
                 <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.accent.success }}>
-                  Advance Credit: ₹{Math.abs(Number(customer.totalPending !== undefined ? customer.totalPending : (customer.balance || 0))).toLocaleString("en-IN")}
+                  Advance Credit: ₹{Math.abs(livePendingBalance).toLocaleString("en-IN")}
                 </Text>
               </View>
             )}
@@ -5190,16 +5288,16 @@ export default function CustomerProfile() {
           <Pressable style={styles.metricCard} onPress={openPayModal}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={styles.metricLabel}>
-                {Number(customer.balance || 0) < 0 ? "Advance Amount" : "Pending Balance"}
+                {livePendingBalance < 0 ? "Advance Amount" : "Pending Balance"}
               </Text>
               <MaterialIcons name="add-circle-outline" size={14} color={colors.accent.primary} />
             </View>
             <Text style={[
               styles.metricValue,
-              Number(customer.balance || 0) > 0 && { color: "#EF4444" },
-              Number(customer.balance || 0) < 0 && { color: colors.accent.success },
+              livePendingBalance > 0 && { color: "#EF4444" },
+              livePendingBalance < 0 && { color: colors.accent.success },
             ]} {...currencyKpiTextProps}>
-              ₹{Math.abs(Number(customer.balance || 0)).toLocaleString("en-IN")}
+              ₹{Math.abs(livePendingBalance).toLocaleString("en-IN")}
             </Text>
             <Text style={{ fontSize: 9.5, fontWeight: "700", color: colors.accent.primary, marginTop: 2 }} {...compactBadgeTextProps}>
               + Pay / Discount ↗
@@ -5255,11 +5353,11 @@ export default function CustomerProfile() {
               </Pressable>
             </View>
           </View>
-          {Number(customer.totalPending !== undefined ? customer.totalPending : (customer.balance || 0)) < 0 && (
+          {livePendingBalance < 0 && (
             <View style={[styles.infoBlock, { backgroundColor: colors.accent.success + "0C", paddingHorizontal: 10, borderRadius: 8, marginVertical: 2, borderBottomWidth: 1, borderBottomColor: colors.accent.success + "25" }]}>
               <Text style={[styles.infoLabel, { color: colors.accent.success, fontWeight: "700" }]}>Advance Credit Balance</Text>
               <Text style={[styles.infoVal, { color: colors.accent.success, fontWeight: "800", fontSize: 14 }]}>
-                ₹{Math.abs(Number(customer.totalPending !== undefined ? customer.totalPending : (customer.balance || 0))).toLocaleString("en-IN")} (Available with business)
+                ₹{Math.abs(livePendingBalance).toLocaleString("en-IN")} (Available with business)
               </Text>
             </View>
           )}

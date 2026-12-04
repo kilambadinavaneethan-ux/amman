@@ -16,6 +16,10 @@ export interface MaterialIntervalSummary {
   daysNumber: number | null;
 }
 
+export interface AveragePurchaseOptions {
+  strictWorkingDaysOnly?: boolean;
+}
+
 /**
  * Formats a Firestore timestamp / Date / string into a local YYYY-MM-DD key.
  */
@@ -36,7 +40,7 @@ export function formatIntervalDateKey(dateVal: DateInput): string {
 export function buildPresentedDatesSet(workerAttendance: WorkerAttendance[] = []): Set<string> {
   const dates = new Set<string>();
   (workerAttendance || []).forEach((att) => {
-    if (att.status && att.status !== "absent") {
+    if (att.status && String(att.status).trim().toLowerCase() !== "absent") {
       const key = formatIntervalDateKey(att.createdAt || att.date);
       if (key) {
         dates.add(key);
@@ -44,6 +48,21 @@ export function buildPresentedDatesSet(workerAttendance: WorkerAttendance[] = []
     }
   });
   return dates;
+}
+
+function groupPurchasesByMaterial(
+  logs: RawMaterialPurchase[] = []
+): Record<string, RawMaterialPurchase[]> {
+  const purchasesByMaterial: Record<string, RawMaterialPurchase[]> = {};
+  (logs || []).forEach((log) => {
+    if (log.type === "purchase" && log.materialId) {
+      if (!purchasesByMaterial[log.materialId]) {
+        purchasesByMaterial[log.materialId] = [];
+      }
+      purchasesByMaterial[log.materialId].push(log);
+    }
+  });
+  return purchasesByMaterial;
 }
 
 function extractSortedPurchaseTimestamps(logs: RawMaterialPurchase[] = []): number[] {
@@ -107,16 +126,7 @@ export function computePurchaseIntervalMap(
   presentedDates: Set<string>
 ): Record<string, PurchaseIntervalResult> {
   const hasAttendanceData = (workerAttendance || []).length > 0;
-  const purchasesByMaterial: Record<string, RawMaterialPurchase[]> = {};
-
-  (logs || []).forEach((log) => {
-    if (log.type === "purchase" && log.materialId) {
-      if (!purchasesByMaterial[log.materialId]) {
-        purchasesByMaterial[log.materialId] = [];
-      }
-      purchasesByMaterial[log.materialId].push(log);
-    }
-  });
+  const purchasesByMaterial = groupPurchasesByMaterial(logs);
 
   const result: Record<string, PurchaseIntervalResult> = {};
 
@@ -201,7 +211,8 @@ export function computePurchaseIntervalMap(
 export function computeMaterialAveragePurchaseDays(
   materialLogs: RawMaterialPurchase[] = [],
   workerAttendance: WorkerAttendance[] = [],
-  presentedDates: Set<string>
+  presentedDates: Set<string>,
+  options?: AveragePurchaseOptions
 ): MaterialIntervalSummary {
   const purchaseLogs = (materialLogs || []).filter((log) => log.type === "purchase");
   if (purchaseLogs.length === 0) {
@@ -224,9 +235,10 @@ export function computeMaterialAveragePurchaseDays(
   }
 
   const hasAttendanceData = (workerAttendance || []).length > 0;
+  const useAttendanceOnly = hasAttendanceData || Boolean(options?.strictWorkingDaysOnly);
 
   if (timestamps.length === 1) {
-    if (hasAttendanceData) {
+    if (useAttendanceOnly) {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       const { activeDays: presentedSince } = countActiveDaysBetween(
@@ -235,12 +247,15 @@ export function computeMaterialAveragePurchaseDays(
         true,
         presentedDates
       );
+      const isBoughtToday = formatIntervalDateKey(timestamps[0]) === formatIntervalDateKey(today);
       return {
         formatted: "1",
         unit: "Purchase",
         subtext:
           presentedSince === 0
-            ? "Bought today"
+            ? isBoughtToday
+              ? "Bought today"
+              : "0 working days ago"
             : presentedSince === 1
               ? "1 working day ago"
               : `${presentedSince} working days ago`,
@@ -264,13 +279,13 @@ export function computeMaterialAveragePurchaseDays(
   const { activeDays: totalPresentedDays, isSameDay: isSameDaySpan } = countActiveDaysBetween(
     firstPurchase,
     lastPurchase,
-    hasAttendanceData,
+    useAttendanceOnly,
     presentedDates
   );
 
   let avgDays = 0;
   if (intervalsCount > 0 && !isSameDaySpan) {
-    if (hasAttendanceData) {
+    if (useAttendanceOnly) {
       avgDays = totalPresentedDays / intervalsCount;
     } else {
       const totalSpanDays = Math.max(0, (lastPurchase - firstPurchase) / (1000 * 60 * 60 * 24));
@@ -307,10 +322,12 @@ export function computeMaterialAveragePurchaseDays(
     avgDays === 0
       ? isSameDaySpan
         ? `${timestamps.length} purchases on same day`
-        : hasAttendanceData
-          ? `0 active worker days across ${timestamps.length} purchases`
+        : useAttendanceOnly
+          ? hasAttendanceData
+            ? `0 active worker days across ${timestamps.length} purchases`
+            : `0 worker working days across ${timestamps.length} purchases`
           : `Less than 1 calendar day across ${timestamps.length} purchases`
-      : hasAttendanceData
+      : useAttendanceOnly
         ? `Avg across ${timestamps.length} purchases (${totalPresentedDays} working ${totalPresentedDays === 1 ? "day" : "days"})`
         : `Avg across ${timestamps.length} purchases`;
 
@@ -320,6 +337,30 @@ export function computeMaterialAveragePurchaseDays(
     subtext,
     daysNumber: avgDays,
   };
+}
+
+/**
+ * Computes average worker-present purchase days keyed by materialId.
+ */
+export function computeAveragePurchaseDaysMap(
+  logs: RawMaterialPurchase[] = [],
+  workerAttendance: WorkerAttendance[] = [],
+  presentedDates: Set<string>,
+  options?: AveragePurchaseOptions
+): Record<string, MaterialIntervalSummary> {
+  const purchasesByMaterial = groupPurchasesByMaterial(logs);
+  const result: Record<string, MaterialIntervalSummary> = {};
+
+  Object.keys(purchasesByMaterial).forEach((matId) => {
+    result[matId] = computeMaterialAveragePurchaseDays(
+      purchasesByMaterial[matId],
+      workerAttendance,
+      presentedDates,
+      options
+    );
+  });
+
+  return result;
 }
 
 /**

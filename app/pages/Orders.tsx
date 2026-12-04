@@ -230,7 +230,7 @@ interface OrderTimelineCardProps {
   onEditOrder: (order: any) => void;
   onDeleteRawMaterialOrder: (orderId: string, order: any) => void;
   onDeleteOrder: (orderId: string, orderData: any) => void;
-  onUpdateOrderStatus: (orderId: string, status: string) => void;
+  onUpdateOrderStatus: (orderId: string, status: string) => Promise<boolean> | void;
 }
 
 const OrderTimelineCard = React.memo(function OrderTimelineCard({
@@ -253,7 +253,18 @@ const OrderTimelineCard = React.memo(function OrderTimelineCard({
     onUpdateOrderStatus,
   }: OrderTimelineCardProps) {
     const [deliveryInputVal, setDeliveryInputVal] = useState("");
+    const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
     const statusColor = getStatusColor(order.status);
+
+    const handleStatusChange = async (newStatus: string) => {
+      if (isUpdatingStatus) return;
+      setIsUpdatingStatus(true);
+      try {
+        await onUpdateOrderStatus(order.id, newStatus);
+      } finally {
+        setIsUpdatingStatus(false);
+      }
+    };
     const thisOrderUnpaid = roundCurrency(order.balanceDue || 0);
     const oldBalanceDue = resolveOrderPreviousBalance(order, customerCurrentPending);
     const thisOrderTotal = roundCurrency(order.total || 0);
@@ -710,15 +721,17 @@ const OrderTimelineCard = React.memo(function OrderTimelineCard({
         {!order.isRawMaterialOrder && order.status !== "completed" && order.status !== "cancelled" && (
           <View style={[styles.cardActions, styles.extraActionsRow]}>
             <Pressable
-              style={[styles.actionBtn, styles.completeBtn]}
-              onPress={() => onUpdateOrderStatus(order.id, "completed")}
+              style={[styles.actionBtn, styles.completeBtn, isUpdatingStatus && { opacity: 0.6 }]}
+              disabled={isUpdatingStatus}
+              onPress={() => handleStatusChange("completed")}
             >
               <MaterialIcons name="done" size={16} color={colors.bg.card} />
               <Text style={styles.actionBtnText}>Complete</Text>
             </Pressable>
             <Pressable
-              style={[styles.actionBtn, styles.cancelBtn]}
-              onPress={() => onUpdateOrderStatus(order.id, "cancelled")}
+              style={[styles.actionBtn, styles.cancelBtn, isUpdatingStatus && { opacity: 0.6 }]}
+              disabled={isUpdatingStatus}
+              onPress={() => handleStatusChange("cancelled")}
             >
               <MaterialIcons name="close" size={16} color={colors.accent.danger} />
               <Text style={[styles.actionBtnText, styles.actionBtnDangerText]}>Cancel</Text>

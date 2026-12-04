@@ -1,4 +1,4 @@
-import React, { useContext, useState, useMemo, useEffect, useCallback } from "react";
+import React, { useContext, useState, useMemo, useCallback } from "react";
 import {
   View,
   Text,
@@ -14,10 +14,9 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import { collection, onSnapshot } from "firebase/firestore";
-import { db, normalizeDateValue } from "../src/config/firebase";
 import {
   buildPresentedDatesSet,
+  computeAveragePurchaseDaysMap,
   computePurchaseIntervalMap,
 } from "../utils/rawMaterialIntervals";
 import { useTheme } from "./context/ThemeContext";
@@ -25,6 +24,7 @@ import { ItemContext } from "./context/ItemContext";
 import { RawMaterialContext } from "./context/RawMaterialContext";
 import { RawMaterialSupplierContext } from "./context/RawMaterialSupplierContext";
 import { UserContext } from "./context/UserContext";
+import { WorkerContext } from "./context/WorkerContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 import BackButton from "./components/BackButton";
 import EasyCalendarModal from "./components/EasyCalendarModal";
@@ -40,9 +40,17 @@ const DEFAULT_INTERVAL = {
   workingDays: null,
 };
 
+const DEFAULT_AVERAGE_DAYS = {
+  formatted: "N/A",
+  unit: "",
+  subtext: "No purchases logged",
+  daysNumber: null,
+};
+
 const MaterialStockCard = React.memo(function MaterialStockCard({
   material,
   interval,
+  averageDays,
   currencySymbol,
   styles,
   colors,
@@ -86,6 +94,20 @@ const MaterialStockCard = React.memo(function MaterialStockCard({
           <Text style={styles.metricValue} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.75}>
             {currencySymbol}{Number(material.costPrice || 0).toFixed(2)}
           </Text>
+        </View>
+        <View style={styles.metricItem}>
+          <View style={styles.historyIconRow}>
+            <Text style={styles.metricLabel} numberOfLines={1} maxFontSizeMultiplier={1.15}>Avg Purchase Days</Text>
+            <MaterialIcons name="date-range" size={12} color={colors.accent.primary} />
+          </View>
+          <Text style={styles.metricValue} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.75}>
+            {averageDays.formatted}{averageDays.unit ? ` ` : ""}<Text style={styles.metricUnit}>{averageDays.unit}</Text>
+          </Text>
+          {averageDays.subtext ? (
+            <Text style={styles.metricSubtext} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+              {averageDays.subtext}
+            </Text>
+          ) : null}
         </View>
         <View style={styles.metricItem}>
           <View style={styles.historyIconRow}>
@@ -144,6 +166,7 @@ function RawMaterialStockManager() {
   const { addTransaction, logs } = useContext(RawMaterialContext);
   const { suppliers, loading: suppliersLoading } = useContext(RawMaterialSupplierContext);
   const { profile } = useContext(UserContext);
+  const { allAttendance: workerAttendance } = useContext(WorkerContext);
 
   const currencySymbol = profile?.currency || "$";
 
@@ -167,32 +190,19 @@ function RawMaterialStockManager() {
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  // Worker Attendance listener to calculate actual working/presented days
-  const [workerAttendance, setWorkerAttendance] = useState([]);
-
-  useEffect(() => {
-    const attCol = collection(db, "workerAttendance");
-    const unsubscribe = onSnapshot(
-      attCol,
-      (snapshot) => {
-        const records = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-          createdAt: normalizeDateValue(d.data().createdAt),
-        }));
-        setWorkerAttendance(records);
-      },
-      (error) => {
-        console.error("Worker attendance listener error in RawMaterialStock:", error);
-      }
-    );
-    return () => unsubscribe();
-  }, []);
-
   // Set of calendar dates (YYYY-MM-DD) where at least one worker was present (excluding absent-only days)
   const presentedDates = useMemo(
     () => buildPresentedDatesSet(workerAttendance),
     [workerAttendance]
+  );
+
+  // Calculate average purchase days across all purchases, counting only worker working days
+  const averagePurchaseDaysMap = useMemo(
+    () =>
+      computeAveragePurchaseDaysMap(logs, workerAttendance, presentedDates, {
+        strictWorkingDaysOnly: true,
+      }),
+    [logs, workerAttendance, presentedDates]
   );
 
   // Calculate days between previous purchase and latest (current) purchase, counting only worker presented days
@@ -411,13 +421,14 @@ function RawMaterialStockManager() {
       <MaterialStockCard
         material={material}
         interval={purchaseIntervalMap[material.id] || DEFAULT_INTERVAL}
+        averageDays={averagePurchaseDaysMap[material.id] || DEFAULT_AVERAGE_DAYS}
         currencySymbol={currencySymbol}
         styles={styles}
         colors={colors}
         onOpenLog={handleOpenLogModal}
       />
     ),
-    [purchaseIntervalMap, currencySymbol, styles, colors, handleOpenLogModal]
+    [purchaseIntervalMap, averagePurchaseDaysMap, currencySymbol, styles, colors, handleOpenLogModal]
   );
 
   const keyExtractor = useCallback((material) => material.id, []);
@@ -518,18 +529,33 @@ function RawMaterialStockManager() {
 
                 {(() => {
                   const activeInterval = purchaseIntervalMap[activeMaterial.id] || DEFAULT_INTERVAL;
+                  const activeAverage = averagePurchaseDaysMap[activeMaterial.id] || DEFAULT_AVERAGE_DAYS;
                   return (
                     <View style={styles.modalIntervalBanner}>
-                      <View style={styles.modalIntervalHeader}>
-                        <MaterialIcons name="history" size={15} color={colors.accent.primary} />
-                        <Text style={styles.modalIntervalTitle}>Last - Current Purchase</Text>
+                      <View style={styles.modalIntervalRow}>
+                        <View style={styles.modalIntervalHeader}>
+                          <MaterialIcons name="date-range" size={15} color={colors.accent.primary} />
+                          <Text style={styles.modalIntervalTitle}>Avg Purchase Days</Text>
+                        </View>
+                        <Text style={styles.modalIntervalValue}>
+                          {activeAverage.formatted}{activeAverage.unit ? ` ${activeAverage.unit}` : ""}
+                          {activeAverage.subtext ? (
+                            <Text style={styles.modalIntervalSubtext}> ({activeAverage.subtext})</Text>
+                          ) : null}
+                        </Text>
                       </View>
-                      <Text style={styles.modalIntervalValue}>
-                        {activeInterval.formatted}{activeInterval.unit ? ` ${activeInterval.unit}` : ""}
-                        {activeInterval.subtext ? (
-                          <Text style={styles.modalIntervalSubtext}> ({activeInterval.subtext})</Text>
-                        ) : null}
-                      </Text>
+                      <View style={styles.modalIntervalRow}>
+                        <View style={styles.modalIntervalHeader}>
+                          <MaterialIcons name="history" size={15} color={colors.accent.primary} />
+                          <Text style={styles.modalIntervalTitle}>Last - Current Purchase</Text>
+                        </View>
+                        <Text style={styles.modalIntervalValue}>
+                          {activeInterval.formatted}{activeInterval.unit ? ` ${activeInterval.unit}` : ""}
+                          {activeInterval.subtext ? (
+                            <Text style={styles.modalIntervalSubtext}> ({activeInterval.subtext})</Text>
+                          ) : null}
+                        </Text>
+                      </View>
                     </View>
                   );
                 })()}
@@ -999,8 +1025,9 @@ const getStyles = (theme) => {
     gap: 12,
   },
   metricItem: {
-    flex: 1,
-    minWidth: 92,
+    flexGrow: 1,
+    flexBasis: "45%",
+    minWidth: 120,
   },
   metricLabel: {
     fontSize: 11,
@@ -1127,9 +1154,7 @@ const getStyles = (theme) => {
     color: colors.text.primary,
   },
   modalIntervalBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+    gap: 6,
     backgroundColor: `${colors.accent.primary}10`,
     borderRadius: 8,
     paddingHorizontal: 12,
@@ -1138,6 +1163,13 @@ const getStyles = (theme) => {
     marginBottom: 14,
     borderWidth: 1,
     borderColor: `${colors.accent.primary}25`,
+  },
+  modalIntervalRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 6,
   },
   modalIntervalHeader: {
     flexDirection: "row",

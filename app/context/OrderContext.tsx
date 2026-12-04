@@ -344,6 +344,7 @@ export function OrderProvider({ children }: { children: ReactNode }) {
   const [unavailableOrders, setUnavailableOrders] = useState<UnavailableOrder[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const ordersRef = useRef<Order[]>(orders);
+  const inFlightStatusOrderIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     ordersRef.current = orders;
@@ -791,6 +792,10 @@ export function OrderProvider({ children }: { children: ReactNode }) {
 
   const updateOrderStatus = useCallback(
     async (orderId: string, status: string): Promise<boolean> => {
+      if (inFlightStatusOrderIdsRef.current.has(orderId)) {
+        return false;
+      }
+      inFlightStatusOrderIdsRef.current.add(orderId);
       try {
         const orderRef = doc(db, "orders", orderId);
         const orderSnap = await getDoc(orderRef);
@@ -818,13 +823,20 @@ export function OrderProvider({ children }: { children: ReactNode }) {
           customerName,
         } = orderData;
 
+        const effectiveBalanceDue =
+          balanceDue !== undefined
+            ? roundCurrency(Number(balanceDue))
+            : roundCurrency(
+                Math.max(0, Number(orderData.total || 0) - Number(orderData.paidAmount || 0)),
+              );
+
         // 1. If transitioning from ACTIVE -> CANCELLED
         if (status === "cancelled" && oldStatus !== "cancelled") {
-          if (oldStatus === "completed" && customerId && Number(balanceDue) > 0) {
+          if (oldStatus === "completed" && customerId && effectiveBalanceDue > 0) {
             await adjustEntityOrderBalance(
               db,
               customerId,
-              -Number(balanceDue),
+              -effectiveBalanceDue,
               orderData.customerType,
               {
                 createdAt: new Date(),
@@ -913,11 +925,11 @@ export function OrderProvider({ children }: { children: ReactNode }) {
 
         // 2. If transitioning from CANCELLED -> ACTIVE
         if (oldStatus === "cancelled" && status !== "cancelled") {
-          if (status === "completed" && customerId && Number(balanceDue) > 0) {
+          if (status === "completed" && customerId && effectiveBalanceDue > 0) {
             await adjustEntityOrderBalance(
               db,
               customerId,
-              Number(balanceDue),
+              effectiveBalanceDue,
               orderData.customerType,
               {
                 createdAt: new Date(),
@@ -1001,11 +1013,11 @@ export function OrderProvider({ children }: { children: ReactNode }) {
         // 3. Balance adjustments for transitions between non-completed and completed states
         if (oldStatus !== "cancelled" && status !== "cancelled") {
           if (status === "completed" && oldStatus !== "completed") {
-            if (customerId && Number(balanceDue) > 0) {
+            if (customerId && effectiveBalanceDue > 0) {
               await adjustEntityOrderBalance(
                 db,
                 customerId,
-                Number(balanceDue),
+                effectiveBalanceDue,
                 orderData.customerType,
                 {
                   createdAt: new Date(),
@@ -1055,11 +1067,11 @@ export function OrderProvider({ children }: { children: ReactNode }) {
               }
             }
           } else if (oldStatus === "completed" && status !== "completed") {
-            if (customerId && Number(balanceDue) > 0) {
+            if (customerId && effectiveBalanceDue > 0) {
               await adjustEntityOrderBalance(
                 db,
                 customerId,
-                -Number(balanceDue),
+                -effectiveBalanceDue,
                 orderData.customerType,
                 {
                   createdAt: new Date(),
@@ -1141,6 +1153,8 @@ export function OrderProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         console.error("Error in updateOrderStatus:", error);
         return false;
+      } finally {
+        inFlightStatusOrderIdsRef.current.delete(orderId);
       }
     },
     [],
@@ -1174,10 +1188,20 @@ export function OrderProvider({ children }: { children: ReactNode }) {
       orderData?: Partial<Order> & Record<string, any>,
     ): Promise<boolean> => {
       try {
+        const orderRef = doc(db, "orders", orderId);
+        let latestDocData: Record<string, any> | undefined;
+        try {
+          const orderSnap = await getDoc(orderRef);
+          if (orderSnap.exists()) {
+            latestDocData = orderSnap.data();
+          }
+        } catch {
+          // Offline fallback: use caller-provided or cached order data
+        }
+
         const orderPayload: Record<string, any> | undefined =
-          orderData || (ordersRef.current || []).find((o) => o.id === orderId);
+          latestDocData || orderData || (ordersRef.current || []).find((o) => o.id === orderId);
         if (!orderPayload) {
-          const orderRef = doc(db, "orders", orderId);
           await deleteDoc(orderRef);
           return true;
         }
@@ -1197,14 +1221,25 @@ export function OrderProvider({ children }: { children: ReactNode }) {
           unloadingCharge,
         } = orderPayload;
 
+        const effectiveBalanceDue =
+          balanceDue !== undefined
+            ? roundCurrency(Number(balanceDue))
+            : roundCurrency(
+                Math.max(0, Number(orderPayload.total || 0) - Number(orderPayload.paidAmount || 0)),
+              );
+        const effectiveExcessAdvance = roundCurrency(
+          Math.max(0, Number(orderPayload.excessAdvance ?? orderPayload.advanceAmount ?? 0)),
+        );
+        const effectivePaidAmount = roundCurrency(Math.max(0, Number(orderPayload.paidAmount || 0)));
+
         if (status !== "cancelled") {
-          // 1. Revert Customer balance (only if order was completed)
-          if (status === "completed" && customerId && Number(balanceDue || 0) > 0) {
+          // 1. Revert Customer / Entity balance (completed balanceDue + any excessAdvance)
+          if (status === "completed" && customerId && effectiveBalanceDue > 0) {
             try {
               await adjustEntityOrderBalance(
                 db,
                 customerId,
-                -Number(balanceDue),
+                -effectiveBalanceDue,
                 orderPayload.customerType,
                 {
                   createdAt: new Date(),
@@ -1213,6 +1248,66 @@ export function OrderProvider({ children }: { children: ReactNode }) {
             } catch (cErr) {
               console.error("Error reverting entity balance on order delete:", cErr);
             }
+          }
+
+          if (customerId && (effectiveExcessAdvance > 0 || effectivePaidAmount > 0)) {
+            const cType = orderPayload.customerType;
+            const isNonCustomer =
+              (cType && cType !== "customer") ||
+              customerId.startsWith("worker_") ||
+              customerId.startsWith("w_") ||
+              customerId.startsWith("supplier_") ||
+              customerId.startsWith("sup_") ||
+              customerId.startsWith("partner_") ||
+              customerId.startsWith("dp_");
+
+            if (!isNonCustomer) {
+              try {
+                const customerRef = doc(db, "customers", customerId);
+                const customerSnap = await getDoc(customerRef);
+                if (customerSnap.exists()) {
+                  const cData = customerSnap.data();
+                  const curBal = roundCurrency(
+                    Number(cData.totalPending !== undefined ? cData.totalPending : (cData.balance || 0)),
+                  );
+                  const newBal = roundCurrency(curBal + effectiveExcessAdvance);
+                  const curPaid = roundCurrency(Number(cData.totalPaid || 0));
+                  const newPaid = Math.max(0, roundCurrency(curPaid - effectivePaidAmount));
+                  await updateDoc(customerRef, {
+                    balance: newBal,
+                    totalPending: newBal,
+                    advanceAmount: newBal < 0 ? roundCurrency(Math.abs(newBal)) : 0,
+                    totalPaid: newPaid,
+                    lastTransactionDate: new Date(),
+                  });
+                }
+              } catch (advErr) {
+                console.error("Error reverting customer advance/paid on order delete:", advErr);
+              }
+            } else if (effectiveExcessAdvance > 0) {
+              try {
+                await adjustEntityOrderBalance(
+                  db,
+                  customerId,
+                  -effectiveExcessAdvance,
+                  cType,
+                  { createdAt: new Date() },
+                );
+              } catch (advErr) {
+                console.error("Error reverting non-customer advance on order delete:", advErr);
+              }
+            }
+          }
+
+          // Delete any payment log entries created specifically for this order
+          try {
+            const paymentsQ = query(collection(db, "payments"), where("orderId", "==", orderId));
+            const paySnap = await getDocsOfflineSafe(paymentsQ);
+            for (const payDoc of paySnap.docs) {
+              await deleteDoc(payDoc.ref);
+            }
+          } catch (payErr) {
+            console.error("Error deleting linked order payments:", payErr);
           }
 
           // 2. Revert inventory stock
@@ -1310,7 +1405,6 @@ export function OrderProvider({ children }: { children: ReactNode }) {
         }
 
         // 5. Delete the order document itself
-        const orderRef = doc(db, "orders", orderId);
         await deleteDoc(orderRef);
 
         return true;

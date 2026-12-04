@@ -2,6 +2,7 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Share, Alert, Linking } from 'react-native';
+import { formatSharePaymentMethod } from '../../utils/customerStatementHelper';
 
 export interface DeliveryTripItem {
   id: string;
@@ -245,7 +246,7 @@ export class DeliveryPartnerShareService {
     if (data.options?.includePayments !== false && data.payments.length > 0) {
       msg += `💳 *RECENT PAYMENTS (${Math.min(3, data.payments.length)} of ${data.payments.length})*\n`;
       data.payments.slice(0, 3).forEach((pm, idx) => {
-        const methodStr = pm.paymentMethod ? ` (${pm.paymentMethod})` : '';
+        const methodStr = pm.paymentMethod ? ` (${formatSharePaymentMethod(pm.paymentMethod)})` : '';
         msg += `${idx + 1}. ${formatDate(pm.createdAt)} - Paid ${formatCurrency(pm.amount)}${methodStr}\n`;
       });
       msg += `----------------------------------------\n`;
@@ -340,7 +341,7 @@ export class DeliveryPartnerShareService {
           <td style="padding: 8px 10px; border-bottom: 1px solid #E2E8F0; font-size: 11px; color: #475569;">${formatDate(pm.createdAt)}</td>
           <td style="padding: 8px 10px; border-bottom: 1px solid #E2E8F0; font-size: 11.5px; color: #0F172A;">
             <span style="font-weight: 600; color: #059669;">Payment to Partner</span>
-            ${pm.paymentMethod ? `<span style="font-size: 10px; color: #64748B; margin-left: 6px;">[${pm.paymentMethod}]</span>` : ''}
+            ${pm.paymentMethod ? `<span style="font-size: 10px; color: #64748B; margin-left: 6px;">[${formatSharePaymentMethod(pm.paymentMethod)}]</span>` : ''}
             ${pm.notes ? `<div style="font-size: 9.5px; color: #94A3B8; margin-top: 2px;">${pm.notes}</div>` : ''}
           </td>
           <td style="padding: 8px 10px; border-bottom: 1px solid #E2E8F0; font-size: 11.5px; text-align: right; font-weight: 700; color: #059669;">

@@ -2,6 +2,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Alert, Share } from "react-native";
+import { formatShareStatementSubtitle } from "../../utils/customerStatementHelper";
 import type {
   SupplierStatementDailyRow,
   SupplierStatementEntry,
@@ -75,8 +76,9 @@ export function formatSupplierStatementText(input: SupplierStatementExportInput)
 
   entries.forEach((e, idx) => {
     const dtStr = `${formatDateDisplay(e.date)} ${formatTimeDisplay(e.date)}`.trim();
+    const shareSub = formatShareStatementSubtitle(e.subtitle, e.paymentMethod);
     text += `${idx + 1}. [${dtStr}] *${e.title}*\n`;
-    if (e.subtitle) text += `   ${e.subtitle}\n`;
+    if (shareSub) text += `   ${shareSub}\n`;
     if (e.type !== "opening") {
       const parts: string[] = [];
       if (e.creditAmount > 0) parts.push(`Billed: +${formatMoney(e.creditAmount, currencySymbol)}`);
@@ -119,6 +121,7 @@ export function generateSupplierStatementHtml(input: SupplierStatementExportInpu
             const isOpening = e.type === "opening";
             const balColor =
               e.runningBalance > 0 ? "#B91C1C" : e.runningBalance < 0 ? "#047857" : "#475569";
+            const shareSub = formatShareStatementSubtitle(e.subtitle, e.paymentMethod);
 
             return `
               <tr>
@@ -129,7 +132,7 @@ export function generateSupplierStatementHtml(input: SupplierStatementExportInpu
                 </td>
                 <td>
                   <div style="font-weight:700; color:#0F172A;">${escapeHtml(e.title)}</div>
-                  ${e.subtitle ? `<div style="font-size:10px; color:#475569;">${escapeHtml(e.subtitle)}</div>` : ""}
+                  ${shareSub ? `<div style="font-size:10px; color:#475569;">${escapeHtml(shareSub)}</div>` : ""}
                   ${e.notes ? `<div style="font-size:10px; color:#64748B; font-style:italic;">${escapeHtml(e.notes)}</div>` : ""}
                 </td>
                 <td style="text-align:right; font-weight:700; color:${!isOpening && e.creditAmount > 0 ? "#DC2626" : "#94A3B8"};">
