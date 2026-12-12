@@ -76,6 +76,33 @@ const endOfDay = (d) => {
   return res;
 };
 
+const formatItemString = (obj) => {
+  if (!obj) return "";
+  if (obj.deliveredItem && String(obj.deliveredItem).trim()) return String(obj.deliveredItem).trim();
+  if (obj.deliveredItems && String(obj.deliveredItems).trim()) return String(obj.deliveredItems).trim();
+  if (Array.isArray(obj.items) && obj.items.length > 0) {
+    if (obj.items.length === 1) {
+      const itm = obj.items[0];
+      const name = itm.itemName || itm.name || "Item";
+      const qty = itm.quantity !== undefined ? itm.quantity : itm.qty;
+      return qty ? `${name} (${Number(qty).toLocaleString("en-IN")} pcs)` : name;
+    } else {
+      return obj.items
+        .map((itm) => {
+          const name = itm.itemName || itm.name || "Item";
+          const qty = itm.quantity !== undefined ? itm.quantity : itm.qty;
+          return qty ? `${name} (${Number(qty).toLocaleString("en-IN")})` : name;
+        })
+        .join(", ");
+    }
+  }
+  if (obj.itemName) {
+    const qty = obj.quantity ? Number(obj.quantity).toLocaleString("en-IN") : "";
+    return qty ? `${obj.itemName} (${qty} pcs)` : obj.itemName;
+  }
+  return "";
+};
+
 function PartnerDetailsScreen() {
   const { theme } = useTheme();
   const { colors, isDark } = theme;
@@ -434,33 +461,6 @@ function PartnerDetailsScreen() {
     if (!partner?.id) return [];
     const existingTripOrderIds = new Set(trips.map((t) => t.orderId).filter(Boolean));
     const orderByIdMap = new Map((orders || []).map((o) => [o.id, o]));
-
-    const formatItemString = (obj) => {
-      if (!obj) return "";
-      if (obj.deliveredItem && String(obj.deliveredItem).trim()) return String(obj.deliveredItem).trim();
-      if (obj.deliveredItems && String(obj.deliveredItems).trim()) return String(obj.deliveredItems).trim();
-      if (Array.isArray(obj.items) && obj.items.length > 0) {
-        if (obj.items.length === 1) {
-          const itm = obj.items[0];
-          const name = itm.itemName || itm.name || "Item";
-          const qty = itm.quantity !== undefined ? itm.quantity : itm.qty;
-          return qty ? `${name} (${Number(qty).toLocaleString("en-IN")} pcs)` : name;
-        } else {
-          return obj.items
-            .map((itm) => {
-              const name = itm.itemName || itm.name || "Item";
-              const qty = itm.quantity !== undefined ? itm.quantity : itm.qty;
-              return qty ? `${name} (${Number(qty).toLocaleString("en-IN")})` : name;
-            })
-            .join(", ");
-        }
-      }
-      if (obj.itemName) {
-        const qty = obj.quantity ? Number(obj.quantity).toLocaleString("en-IN") : "";
-        return qty ? `${obj.itemName} (${qty} pcs)` : obj.itemName;
-      }
-      return "";
-    };
 
     // Combine manual trips with orders dispatched to this partner (only completed orders)
     const orderTrips = (orders || [])
