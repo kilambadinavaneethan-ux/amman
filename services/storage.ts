@@ -1,4 +1,3 @@
-import * as FileSystem from "expo-file-system/legacy";
 import NetInfo from "@react-native-community/netinfo";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
@@ -252,52 +251,6 @@ export async function updateImage(
     await deleteImage(oldStoragePath);
   }
   return await uploadImage(newUri ? { ...options, uri: newUri } : options);
-}
-
-/**
- * Get public URL for a stored image.
- * For Firebase Storage, previously fetched download URLs are permanent tokens.
- * If a full URL is passed, return it as-is.
- * Otherwise, fetch a fresh download URL.
- */
-export async function getPublicUrl(storagePath: string): Promise<string> {
-  if (!storagePath) return "";
-  if (storagePath.startsWith("http://") || storagePath.startsWith("https://")) {
-    return storagePath;
-  }
-  try {
-    const storageRef = ref(storage, storagePath);
-    return await getDownloadURL(storageRef);
-  } catch (err) {
-    console.error("getPublicUrl error:", err);
-    return "";
-  }
-}
-
-/**
- * Download an image from Firebase Storage to local file system
- */
-export async function downloadImage(storagePath: string, localDestinationUri?: string): Promise<string> {
-  try {
-    // Get the download URL and use FileSystem to download
-    const url = await getPublicUrl(storagePath);
-    if (!url) throw new Error("Failed to get download URL.");
-
-    const filename = storagePath.split("/").pop() || "downloaded.jpg";
-    const cacheDir = (FileSystem as any).cacheDirectory || (FileSystem as any).documentDirectory || "";
-    const destPath = localDestinationUri || `${cacheDir}${filename}`;
-
-    const downloadResult = await FileSystem.downloadAsync(url, destPath);
-    return downloadResult.uri;
-  } catch (err) {
-    console.error("downloadImage error:", err);
-    // Fallback: return the download URL so the caller can use it directly
-    try {
-      return await getPublicUrl(storagePath);
-    } catch {
-      return "";
-    }
-  }
 }
 
 /**

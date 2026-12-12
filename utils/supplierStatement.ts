@@ -146,7 +146,7 @@ export function buildSupplierStatement(params: {
         subtitle:
           qty > 0
             ? `${qty} ${log.unit || "units"}${rate > 0 ? ` @ ${rate}` : ""}`
-            : log.materialName || "Material Purchase",
+            : (log.materialName ? "Direct Billed Entry" : "Material Purchase"),
         materialName: log.materialName || null,
         quantity: qty,
         unit: log.unit || "",
@@ -167,12 +167,17 @@ export function buildSupplierStatement(params: {
       });
     } else if (tType === "payment") {
       const amt = roundCurrency(Math.abs(Number(log.amount || 0)));
+      const isAdvancePayment = Boolean(
+        (log as any).isAdvance ||
+        log.materialName === "Supplier Advance" ||
+        String(log.notes || "").toLowerCase().includes("advance")
+      );
       rawEntries.push({
         id: log.id,
         source: "raw_material_logs",
         type: "payment",
-        title: "Payout Payment",
-        subtitle: log.paymentMethod ? `Via ${log.paymentMethod}` : "Direct Supplier Payout",
+        title: isAdvancePayment ? "Advance Payment" : "Balance Payment",
+        subtitle: log.paymentMethod ? `Via ${log.paymentMethod}` : (isAdvancePayment ? "Supplier Advance Credit" : "Direct Supplier Payout"),
         date: dt,
         timestamp: dt.getTime(),
         creditAmount: 0,

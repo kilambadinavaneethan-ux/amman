@@ -29,10 +29,10 @@ import {
 import { db } from "../../src/config/firebase";
 import { getDocsOfflineSafe } from "../../src/utils/offlineHelpers";
 import { useResponsive } from "../../utils/responsive";
-import AnimatedPage from "../components/AnimatedPage";
-import { BackButton } from "../components/BackButton";
-import ProtectedRoute from "../components/ProtectedRoute";
-import { useTheme } from "../context/ThemeContext";
+import AnimatedPage from "../../src/components/AnimatedPage";
+import { BackButton } from "../../src/components/BackButton";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import { useTheme } from "../../src/context/ThemeContext";
 
 // ─── Types & Configurations ──────────────────────────────────────────────────
 

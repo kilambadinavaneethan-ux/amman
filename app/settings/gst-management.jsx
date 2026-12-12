@@ -18,10 +18,10 @@ import {
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { db } from "../../src/config/firebase";
 import { useResponsive } from "../../utils/responsive";
-import BackButton from "../components/BackButton";
-import ProtectedRoute from "../components/ProtectedRoute";
-import { AlarmContext } from "../context/AlarmContext";
-import { useTheme } from "../context/ThemeContext";
+import BackButton from "../../src/components/BackButton";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import { AlarmContext } from "../../src/context/AlarmContext";
+import { useTheme } from "../../src/context/ThemeContext";
 
 // ─── GST Filing Types with standard due dates ───
 const GST_FILING_TYPES = [

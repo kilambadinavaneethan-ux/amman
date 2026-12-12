@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { View, Text, StyleSheet, Pressable, TextInput, ScrollView, Alert } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useTheme } from "../../../app/context/ThemeContext";
+import { useTheme } from "../../context/ThemeContext";
 import { SystemLog } from "../../services/firebase/firebaseConnectionService";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";

@@ -2,12 +2,12 @@ import React, { useContext, useState, useMemo } from "react";
 import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Modal, TextInput, Linking, KeyboardAvoidingView } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import { CollectorContext } from "../../context/CollectorContext";
-import { CustomerContext } from "../../context/CustomerContext";
-import { PaymentContext } from "../../context/PaymentContext";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import BackButton from "../../components/BackButton";
-import { useTheme } from "../../context/ThemeContext";
+import { CollectorContext } from "../../../src/context/CollectorContext";
+import { CustomerContext } from "../../../src/context/CustomerContext";
+import { PaymentContext } from "../../../src/context/PaymentContext";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import BackButton from "../../../src/components/BackButton";
+import { useTheme } from "../../../src/context/ThemeContext";
 import { useResponsive } from "../../../utils/responsive";
 
 function CollectorDetailsScreen() {

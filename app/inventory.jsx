@@ -1,5 +1,5 @@
-import ProtectedRoute from "./components/ProtectedRoute";
-import Inventory from "./pages/Inventory";
+import ProtectedRoute from "../src/components/ProtectedRoute";
+import Inventory from "../src/pages/Inventory";
 
 export default function InventoryRoute() {
   return (

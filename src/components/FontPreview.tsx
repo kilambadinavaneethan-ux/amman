@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { StyleSheet, Text, View, TextInput, Pressable, ScrollView } from "react-native";
-import { useTheme } from "../../app/context/ThemeContext";
+import { useTheme } from "../context/ThemeContext";
 import { MaterialIcons } from "@expo/vector-icons";
 
 const PRESET_TEXTS = [

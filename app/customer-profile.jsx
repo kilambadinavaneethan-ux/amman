@@ -1,5 +1,5 @@
-import ProtectedRoute from "./components/ProtectedRoute";
-import CustomerProfile from "./pages/CustomerProfile";
+import ProtectedRoute from "../src/components/ProtectedRoute";
+import CustomerProfile from "../src/pages/CustomerProfile";
 
 export default function CustomerProfileRoute() {
   return (

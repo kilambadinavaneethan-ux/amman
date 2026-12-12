@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { View, Text, StyleSheet, Pressable, ActivityIndicator, Alert } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useTheme } from "../../../app/context/ThemeContext";
+import { useTheme } from "../../context/ThemeContext";
 import { updateLastSyncTime, refreshUserAuthToken } from "../../services/firebase/firebaseConnectionService";
 
 interface SyncStatusCardProps {

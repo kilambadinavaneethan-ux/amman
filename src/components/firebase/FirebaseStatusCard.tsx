@@ -1,7 +1,7 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useTheme } from "../../../app/context/ThemeContext";
+import { useTheme } from "../../context/ThemeContext";
 import { LatencyResult } from "../../services/firebase/firebaseConnectionService";
 
 interface FirebaseStatusCardProps {

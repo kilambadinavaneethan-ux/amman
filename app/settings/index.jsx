@@ -1,9 +1,9 @@
 import { MaterialIcons } from "@expo/vector-icons";
+import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import React, { useContext, useState, useMemo } from "react";
 import {
     ActivityIndicator,
-    Image,
     KeyboardAvoidingView,
     Modal,
     Pressable,
@@ -13,10 +13,10 @@ import {
     View,
     Alert,
 } from "react-native";
-import ProtectedRoute from "../components/ProtectedRoute";
-import { UserContext } from "../context/UserContext";
-import { useTheme } from "../context/ThemeContext";
-import { useScrollRestoration } from "../context/ScrollContext";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import { UserContext } from "../../src/context/UserContext";
+import { useTheme } from "../../src/context/ThemeContext";
+import { useScrollRestoration } from "../../src/context/ScrollContext";
 import { useResponsive } from "../../utils/responsive";
 
 function SettingsHome() {
@@ -87,6 +87,7 @@ function SettingsHome() {
       color: theme.colors.accent.warning,
       items: [
         { label: "Business Profile & Details", icon: "business", route: "/settings/profile" },
+        { label: "Account & Security", icon: "manage-accounts", route: "/settings/account" },
         { label: "Share Transaction Management", icon: "share", route: "/settings/share-transaction" },
         { label: "Invoice Management", icon: "receipt", route: "/settings/invoice-management" },
         { label: "Font Size & Style", icon: "text-format", route: "/settings/font-settings" },
@@ -140,6 +141,9 @@ function SettingsHome() {
             <Image
               source={{ uri: userProfile.photoURL }}
               style={styles.avatar}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={150}
             />
           ) : (
             <View style={[styles.avatar, styles.avatarPlaceholder]}>

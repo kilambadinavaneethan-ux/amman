@@ -1,5 +1,5 @@
-import ProtectedRoute from "./components/ProtectedRoute";
-import ExpenseBalances from "./pages/ExpenseBalances";
+import ProtectedRoute from "../src/components/ProtectedRoute";
+import ExpenseBalances from "../src/pages/ExpenseBalances";
 
 export default function ExpenseBalancesRoute() {
   return (

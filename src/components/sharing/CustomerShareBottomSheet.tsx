@@ -17,7 +17,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
 import { CustomerShareData, ShareSettings, InvoiceTemplate, DEFAULT_SHARE_SETTINGS, DEFAULT_INVOICE_TEMPLATE, AppaEstimateBillSettings, DEFAULT_APPA_ESTIMATE_BILL_SETTINGS } from '../../types/sharing';
-import { customerShareService } from '../../services/sharing/customerShareService';
+import { customerShareService, resolvePrimaryCustomerPhone } from '../../services/sharing/customerShareService';
 import { CustomerStatementView } from './CustomerStatementView';
 import { AppaEstimateBillView, AppaBillTheme, APPA_BILL_THEMES } from './AppaEstimateBillView';
 import { shareSettingsService } from '../../services/sharing/shareSettingsService';
@@ -72,6 +72,7 @@ export function CustomerShareBottomSheet({
   const [salutation, setSalutation] = useState<'None' | 'Mr.' | 'திரு.' | 'Mrs.' | 'திருமதி' | 'Ms.' | 'M/s' | 'Dr.'>('None');
   const [useAvargal, setUseAvargal] = useState<boolean>(false);
   const [editableCustomerName, setEditableCustomerName] = useState<string>('');
+  const [directWhatsAppPrimary, setDirectWhatsAppPrimary] = useState<boolean>(false);
 
   const viewShotRef = useRef<any>(null);
 
@@ -391,6 +392,10 @@ export function CustomerShareBottomSheet({
   }, [customerData]);
 
   const isNameModified = editableCustomerName.trim() !== origCleanName;
+  const primaryPhoneInfo = useMemo(
+    () => resolvePrimaryCustomerPhone(processedData.customer),
+    [processedData.customer]
+  );
 
   useEffect(() => {
     if (visible && settings) {
@@ -407,9 +412,17 @@ export function CustomerShareBottomSheet({
   }, [processedData, visible, settings, template, statementType, customAppaSettings]);
 
   const handleShareText = async (via: 'whatsapp' | 'sms' | 'copy' | 'share') => {
+    const resolvedVia = directWhatsAppPrimary && via === 'share' ? 'whatsapp' : via;
+    if (resolvedVia === 'whatsapp' && directWhatsAppPrimary && !primaryPhoneInfo.formattedWhatsApp) {
+      Alert.alert(
+        'No Primary Phone Number',
+        'This customer has no phone number saved. Add a phone number in their profile or uncheck Direct WhatsApp to share normally.'
+      );
+      return;
+    }
     setSharing(true);
     try {
-      await customerShareService.shareCustomerAsText(processedData, company, settings, customMessage, via, statementType);
+      await customerShareService.shareCustomerAsText(processedData, company, settings, customMessage, resolvedVia, statementType);
     } finally {
       setSharing(false);
     }
@@ -420,12 +433,24 @@ export function CustomerShareBottomSheet({
       Alert.alert('Error', 'Image view not ready for capture.');
       return;
     }
+    if (directWhatsAppPrimary && !primaryPhoneInfo.formattedWhatsApp) {
+      Alert.alert(
+        'No Primary Phone Number',
+        'This customer has no phone number saved. Add a phone number in their profile or uncheck Direct WhatsApp to share normally.'
+      );
+      return;
+    }
     setSharing(true);
     try {
       const uri = await captureRef(viewShotRef, {
         format: 'png',
         quality: 0.95,
       });
+
+      if (directWhatsAppPrimary) {
+        await customerShareService.shareFileDirectToWhatsApp(uri, 'image/png', processedData);
+        return;
+      }
 
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, {
@@ -444,6 +469,13 @@ export function CustomerShareBottomSheet({
   };
 
   const handleExportPdf = async () => {
+    if (directWhatsAppPrimary && !primaryPhoneInfo.formattedWhatsApp) {
+      Alert.alert(
+        'No Primary Phone Number',
+        'This customer has no phone number saved. Add a phone number in their profile or uncheck Direct WhatsApp to share normally.'
+      );
+      return;
+    }
     setSharing(true);
     try {
       await customerShareService.shareCustomerAsPdf(
@@ -454,7 +486,8 @@ export function CustomerShareBottomSheet({
         statementType,
         appaTheme,
         billNo,
-        customAppaSettings
+        customAppaSettings,
+        directWhatsAppPrimary
       );
     } finally {
       setSharing(false);
@@ -466,6 +499,42 @@ export function CustomerShareBottomSheet({
   const subTextColor = isDark ? '#94A3B8' : '#64748B';
   const borderColor = isDark ? '#334155' : '#E2E8F0';
   const accentColor = settings.themeColor || '#2563EB';
+
+  const renderDirectWhatsAppCheckbox = (containerStyle?: any) => (
+    <Pressable
+      onPress={() => setDirectWhatsAppPrimary((prev) => !prev)}
+      hitSlop={4}
+      style={[
+        styles.directWaCheckboxRow,
+        {
+          backgroundColor: directWhatsAppPrimary
+            ? (isDark ? '#052e16' : '#f0fdf4')
+            : (isDark ? '#0F172A' : '#F8FAFC'),
+          borderColor: directWhatsAppPrimary ? '#25D366' : borderColor,
+        },
+        containerStyle,
+      ]}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: directWhatsAppPrimary }}
+    >
+      <MaterialIcons
+        name={directWhatsAppPrimary ? 'check-box' : 'check-box-outline-blank'}
+        size={18}
+        color={directWhatsAppPrimary ? '#25D366' : subTextColor}
+      />
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.directWaLabel,
+          { color: primaryPhoneInfo.raw ? textColor : '#EF4444' },
+        ]}
+      >
+        {primaryPhoneInfo.raw
+          ? `Direct WhatsApp (${primaryPhoneInfo.raw})`
+          : 'Direct WhatsApp (No number)'}
+      </Text>
+    </Pressable>
+  );
 
   if (!visible) return null;
 
@@ -1074,7 +1143,9 @@ export function CustomerShareBottomSheet({
                   ]}
                 />
 
-                <View style={styles.actionBtnRow}>
+                {renderDirectWhatsAppCheckbox({ marginTop: 10 })}
+
+                <View style={[styles.actionBtnRow, { marginTop: 8 }]}>
                   <Pressable
                     onPress={() => handleShareText('whatsapp')}
                     disabled={sharing}
@@ -1169,19 +1240,30 @@ export function CustomerShareBottomSheet({
                   </View>
                 )}
 
-                <View style={[styles.actionBtnRow, { marginTop: 16 }]}>
+                {renderDirectWhatsAppCheckbox({ marginTop: 10 })}
+
+                <View style={[styles.actionBtnRow, { marginTop: 8 }]}>
                   <Pressable
                     onPress={handleShareImage}
                     disabled={sharing}
-                    style={[styles.primaryActionBtn, { backgroundColor: statementType === 'appa_estimate' ? '#B91C1C' : accentColor }]}
+                    style={[
+                      styles.primaryActionBtn,
+                      {
+                        backgroundColor: directWhatsAppPrimary
+                          ? '#25D366'
+                          : (statementType === 'appa_estimate' ? '#B91C1C' : accentColor),
+                      },
+                    ]}
                   >
                     {sharing ? (
                       <ActivityIndicator color="#FFF" size="small" />
                     ) : (
                       <>
-                        <MaterialIcons name="share" size={20} color="#FFF" />
+                        <MaterialIcons name={directWhatsAppPrimary ? 'chat' : 'share'} size={20} color="#FFF" />
                         <Text style={styles.primaryActionText}>
-                          {statementType === 'appa_estimate' ? 'Share Appa Estimate Slip' : 'Share Statement Image'}
+                          {directWhatsAppPrimary
+                            ? (statementType === 'appa_estimate' ? 'WhatsApp Appa Estimate Slip' : 'WhatsApp Statement Image')
+                            : (statementType === 'appa_estimate' ? 'Share Appa Estimate Slip' : 'Share Statement Image')}
                         </Text>
                       </>
                     )}
@@ -1205,18 +1287,29 @@ export function CustomerShareBottomSheet({
                     : 'Generates an A4 Customer Statement with full ledger history table, itemized order records, payments, running balance, and signature.'}
                 </Text>
 
+                {renderDirectWhatsAppCheckbox({ marginTop: 12, alignSelf: 'center' })}
+
                 <Pressable
                   onPress={handleExportPdf}
                   disabled={sharing}
-                  style={[styles.primaryActionBtn, { backgroundColor: '#EF4444', width: '100%', marginTop: 20 }]}
+                  style={[
+                    styles.primaryActionBtn,
+                    {
+                      backgroundColor: directWhatsAppPrimary ? '#25D366' : '#EF4444',
+                      width: '100%',
+                      marginTop: 8,
+                    },
+                  ]}
                 >
                   {sharing ? (
                     <ActivityIndicator color="#FFF" size="small" />
                   ) : (
                     <>
-                      <MaterialIcons name="picture-as-pdf" size={20} color="#FFF" />
+                      <MaterialIcons name={directWhatsAppPrimary ? 'chat' : 'picture-as-pdf'} size={20} color="#FFF" />
                       <Text style={styles.primaryActionText}>
-                        {statementType === 'appa_estimate' ? 'Export & Share Appa Estimate PDF' : 'Export & Share PDF'}
+                        {directWhatsAppPrimary
+                          ? (statementType === 'appa_estimate' ? 'WhatsApp Appa Estimate PDF' : 'WhatsApp Statement PDF')
+                          : (statementType === 'appa_estimate' ? 'Export & Share Appa Estimate PDF' : 'Export & Share PDF')}
                       </Text>
                     </>
                   )}
@@ -1582,6 +1675,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     marginTop: 14,
+  },
+  directWaCheckboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  directWaLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    flexShrink: 1,
   },
   primaryActionBtn: {
     flex: 1,

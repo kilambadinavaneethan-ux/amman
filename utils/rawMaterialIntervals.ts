@@ -7,6 +7,8 @@ export interface PurchaseIntervalResult {
   subtext: string;
   fullSubtext: string;
   workingDays: number | null;
+  lastQty?: number | null;
+  currentQty?: number | null;
 }
 
 export interface MaterialIntervalSummary {
@@ -14,6 +16,8 @@ export interface MaterialIntervalSummary {
   unit: string;
   subtext: string;
   daysNumber: number | null;
+  lastQty?: number | null;
+  currentQty?: number | null;
 }
 
 export interface AveragePurchaseOptions {
@@ -65,21 +69,35 @@ function groupPurchasesByMaterial(
   return purchasesByMaterial;
 }
 
-function extractSortedPurchaseTimestamps(logs: RawMaterialPurchase[] = []): number[] {
+function extractSortedPurchaseEntries(
+  logs: RawMaterialPurchase[] = []
+): Array<{ ts: number; qty: number }> {
   return (logs || [])
     .filter((log) => log.type === "purchase")
     .map((log) => {
       const raw = log.date || log.createdAt;
       if (!raw) return null;
-      if (raw instanceof Date) return raw.getTime();
-      if (typeof raw === "object" && raw !== null && typeof (raw as any).toDate === "function") {
-        return (raw as any).toDate().getTime();
+      let ts: number | null = null;
+      if (raw instanceof Date) ts = raw.getTime();
+      else if (typeof raw === "object" && raw !== null && typeof (raw as any).toDate === "function") {
+        ts = (raw as any).toDate().getTime();
+      } else {
+        const d = new Date(raw as string | number);
+        ts = isNaN(d.getTime()) ? null : d.getTime();
       }
-      const d = new Date(raw as string | number);
-      return isNaN(d.getTime()) ? null : d.getTime();
+      if (ts === null || !Number.isFinite(ts)) return null;
+      const parsedQty = Number(log.quantity ?? 0);
+      return {
+        ts,
+        qty: Number.isFinite(parsedQty) ? parsedQty : 0,
+      };
     })
-    .filter((ts): ts is number => ts !== null && Number.isFinite(ts))
-    .sort((a, b) => a - b);
+    .filter((item): item is { ts: number; qty: number } => item !== null)
+    .sort((a, b) => a.ts - b.ts);
+}
+
+function extractSortedPurchaseTimestamps(logs: RawMaterialPurchase[] = []): number[] {
+  return extractSortedPurchaseEntries(logs).map((entry) => entry.ts);
 }
 
 function countActiveDaysBetween(
@@ -116,6 +134,57 @@ function countActiveDaysBetween(
   return { activeDays: safeDays, isSameDay: false };
 }
 
+function buildIntervalResultFromTimestamps(
+  startMs: number,
+  endMs: number,
+  hasAttendanceData: boolean,
+  presentedDates: Set<string>,
+  spanDescription: string
+): PurchaseIntervalResult {
+  const { activeDays, isSameDay } = countActiveDaysBetween(
+    startMs,
+    endMs,
+    hasAttendanceData,
+    presentedDates
+  );
+
+  const isZeroActiveDays = activeDays === 0;
+  const formatted = isZeroActiveDays ? (isSameDay ? "Same Day" : "0") : `${activeDays}`;
+  const unit = isZeroActiveDays
+    ? isSameDay
+      ? ""
+      : "Active Days"
+    : activeDays === 1
+      ? "Day"
+      : "Days";
+  const subtext = isZeroActiveDays
+    ? isSameDay
+      ? "Same-day purchases"
+      : hasAttendanceData
+        ? "0 active worker days"
+        : "< 1 day span"
+    : hasAttendanceData
+      ? `${activeDays} working ${activeDays === 1 ? "day" : "days"}`
+      : spanDescription;
+  const fullSubtext = isZeroActiveDays
+    ? isSameDay
+      ? "Both purchases logged on same day"
+      : hasAttendanceData
+        ? `0 worker-present days (${spanDescription.toLowerCase()})`
+        : "Purchases occurred less than 1 calendar day apart"
+    : hasAttendanceData
+      ? `${spanDescription} (${activeDays} working ${activeDays === 1 ? "day" : "days"})`
+      : spanDescription;
+
+  return {
+    formatted,
+    unit,
+    subtext,
+    fullSubtext,
+    workingDays: activeDays,
+  };
+}
+
 /**
  * Computes Last - Current purchase intervals keyed by materialId, guarded against
  * 0 worker-present days and same-day purchases.
@@ -131,73 +200,107 @@ export function computePurchaseIntervalMap(
   const result: Record<string, PurchaseIntervalResult> = {};
 
   Object.keys(purchasesByMaterial).forEach((matId) => {
-    const timestamps = extractSortedPurchaseTimestamps(purchasesByMaterial[matId]);
+    const entries = extractSortedPurchaseEntries(purchasesByMaterial[matId]);
 
-    if (timestamps.length === 0) {
+    if (entries.length === 0) {
       result[matId] = {
         formatted: "N/A",
         unit: "",
         subtext: "No purchases logged",
         fullSubtext: "No purchases logged",
         workingDays: null,
+        lastQty: null,
+        currentQty: null,
       };
       return;
     }
 
-    if (timestamps.length === 1) {
+    if (entries.length === 1) {
       result[matId] = {
         formatted: "1",
         unit: "Purchase",
         subtext: "Only 1 purchase logged",
         fullSubtext: "Only 1 purchase logged",
         workingDays: null,
+        lastQty: null,
+        currentQty: entries[0].qty,
       };
       return;
     }
 
-    const prevPurchase = timestamps[timestamps.length - 2];
-    const latestPurchase = timestamps[timestamps.length - 1];
-    const { activeDays, isSameDay } = countActiveDaysBetween(
-      prevPurchase,
-      latestPurchase,
-      hasAttendanceData,
-      presentedDates
-    );
-
-    const isZeroActiveDays = activeDays === 0;
-    const formatted = isZeroActiveDays ? (isSameDay ? "Same Day" : "0") : `${activeDays}`;
-    const unit = isZeroActiveDays
-      ? isSameDay
-        ? ""
-        : "Active Days"
-      : activeDays === 1
-        ? "Day"
-        : "Days";
-    const subtext = isZeroActiveDays
-      ? isSameDay
-        ? "Same-day purchases"
-        : hasAttendanceData
-          ? "0 active worker days"
-          : "< 1 day span"
-      : hasAttendanceData
-        ? `${activeDays} working ${activeDays === 1 ? "day" : "days"}`
-        : "Between last 2 purchases";
-    const fullSubtext = isZeroActiveDays
-      ? isSameDay
-        ? "Both purchases logged on same day"
-        : hasAttendanceData
-          ? "0 worker-present days between last 2 purchases"
-          : "Purchases occurred less than 1 calendar day apart"
-      : hasAttendanceData
-        ? `Between last 2 purchases (${activeDays} working ${activeDays === 1 ? "day" : "days"})`
-        : "Between last 2 purchases";
-
+    const prevEntry = entries[entries.length - 2];
+    const currEntry = entries[entries.length - 1];
     result[matId] = {
-      formatted,
-      unit,
-      subtext,
-      fullSubtext,
-      workingDays: activeDays,
+      ...buildIntervalResultFromTimestamps(
+        prevEntry.ts,
+        currEntry.ts,
+        hasAttendanceData,
+        presentedDates,
+        "Between last 2 purchases"
+      ),
+      lastQty: prevEntry.qty,
+      currentQty: currEntry.qty,
+    };
+  });
+
+  return result;
+}
+
+/**
+ * Computes the Before Last purchase working-day interval (between the 3rd-last
+ * and 2nd-last purchase) keyed by materialId.
+ */
+export function computeBeforeLastIntervalMap(
+  logs: RawMaterialPurchase[] = [],
+  workerAttendance: WorkerAttendance[] = [],
+  presentedDates: Set<string>
+): Record<string, PurchaseIntervalResult> {
+  const hasAttendanceData = (workerAttendance || []).length > 0;
+  const purchasesByMaterial = groupPurchasesByMaterial(logs);
+
+  const result: Record<string, PurchaseIntervalResult> = {};
+
+  Object.keys(purchasesByMaterial).forEach((matId) => {
+    const entries = extractSortedPurchaseEntries(purchasesByMaterial[matId]);
+
+    if (entries.length === 0) {
+      result[matId] = {
+        formatted: "N/A",
+        unit: "",
+        subtext: "No purchases logged",
+        fullSubtext: "No purchases logged",
+        workingDays: null,
+        lastQty: null,
+        currentQty: null,
+      };
+      return;
+    }
+
+    if (entries.length < 3) {
+      result[matId] = {
+        formatted: "N/A",
+        unit: "",
+        subtext: "Need 3+ purchases",
+        fullSubtext: "Log at least 3 purchases to compare the previous interval",
+        workingDays: null,
+        lastQty: null,
+        currentQty: null,
+      };
+      return;
+    }
+
+    const beforeLastEntry = entries[entries.length - 3];
+    const prevEntry = entries[entries.length - 2];
+    result[matId] = {
+      ...buildIntervalResultFromTimestamps(
+        beforeLastEntry.ts,
+        prevEntry.ts,
+        hasAttendanceData,
+        presentedDates,
+        "Before last interval"
+      ),
+      lastQty: beforeLastEntry.qty,
+      currentQty: prevEntry.qty,
     };
   });
 
@@ -381,28 +484,34 @@ export function computeMaterialLastPurchaseInterval(
     };
   }
 
-  const timestamps = extractSortedPurchaseTimestamps(purchaseLogs);
-  if (timestamps.length === 0) {
+  const entries = extractSortedPurchaseEntries(purchaseLogs);
+  if (entries.length === 0) {
     return {
       formatted: "N/A",
       unit: "",
       subtext: "No purchase dates",
       daysNumber: null,
+      lastQty: null,
+      currentQty: null,
     };
   }
 
-  if (timestamps.length === 1) {
+  if (entries.length === 1) {
     return {
       formatted: "1",
       unit: "Purchase",
       subtext: "Only 1 purchase logged",
       daysNumber: null,
+      lastQty: null,
+      currentQty: entries[0].qty,
     };
   }
 
   const hasAttendanceData = (workerAttendance || []).length > 0;
-  const prevPurchase = timestamps[timestamps.length - 2];
-  const latestPurchase = timestamps[timestamps.length - 1];
+  const prevEntry = entries[entries.length - 2];
+  const latestEntry = entries[entries.length - 1];
+  const prevPurchase = prevEntry.ts;
+  const latestPurchase = latestEntry.ts;
   const { activeDays: intervalDays, isSameDay } = countActiveDaysBetween(
     prevPurchase,
     latestPurchase,
@@ -444,6 +553,8 @@ export function computeMaterialLastPurchaseInterval(
     unit: unitVal,
     subtext,
     daysNumber: intervalDays,
+    lastQty: prevEntry.qty,
+    currentQty: latestEntry.qty,
   };
 }
 

@@ -2,13 +2,13 @@ import React, { useContext, useState, useMemo, useCallback } from "react";
 import { View, Text, StyleSheet, FlatList, TextInput, Pressable, ActivityIndicator, RefreshControl } from "react-native";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import { ItemContext } from "../../context/ItemContext";
-import { RawMaterialContext } from "../../context/RawMaterialContext";
-import { UserContext } from "../../context/UserContext";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import BackButton from "../../components/BackButton";
-import { useTheme } from "../../context/ThemeContext";
-import { useScrollRestoration } from "../../context/ScrollContext";
+import { ItemContext } from "../../../src/context/ItemContext";
+import { RawMaterialContext } from "../../../src/context/RawMaterialContext";
+import { UserContext } from "../../../src/context/UserContext";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import BackButton from "../../../src/components/BackButton";
+import { useTheme } from "../../../src/context/ThemeContext";
+import { useScrollRestoration } from "../../../src/context/ScrollContext";
 import { roundCurrency } from "../../../utils/currency";
 
 const MaterialSummaryCard = React.memo(function MaterialSummaryCard({

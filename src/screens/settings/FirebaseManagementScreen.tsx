@@ -15,8 +15,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialIcons } from "@expo/vector-icons";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
-import { useTheme } from "../../../app/context/ThemeContext";
-import { UserContext } from "../../../app/context/UserContext";
+import { useTheme } from "../../context/ThemeContext";
+import { UserContext } from "../../context/UserContext";
 import { auth } from "../../config/firebase";
 
 // Import Custom components

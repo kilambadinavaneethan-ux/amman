@@ -23,18 +23,18 @@ import {
     TextInput,
     View,
 } from "react-native";
-import AnimatedPage from "../../components/AnimatedPage";
-import BackButton from "../../components/BackButton";
-import EasyCalendarModal from "../../components/EasyCalendarModal";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import { ItemContext } from "../../context/ItemContext";
-import { CustomerContext } from "../../context/CustomerContext";
-import { WorkerContext } from "../../context/WorkerContext";
-import { RawMaterialContext } from "../../context/RawMaterialContext";
-import { RawMaterialSupplierContext } from "../../context/RawMaterialSupplierContext";
-import { DeliveryPartnerContext } from "../../context/DeliveryPartnerContext";
-import { useTheme } from "../../context/ThemeContext";
-import { UserContext } from "../../context/UserContext";
+import AnimatedPage from "../../../src/components/AnimatedPage";
+import BackButton from "../../../src/components/BackButton";
+import EasyCalendarModal from "../../../src/components/EasyCalendarModal";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import { ItemContext } from "../../../src/context/ItemContext";
+import { CustomerContext } from "../../../src/context/CustomerContext";
+import { WorkerContext } from "../../../src/context/WorkerContext";
+import { RawMaterialContext } from "../../../src/context/RawMaterialContext";
+import { RawMaterialSupplierContext } from "../../../src/context/RawMaterialSupplierContext";
+import { DeliveryPartnerContext } from "../../../src/context/DeliveryPartnerContext";
+import { useTheme } from "../../../src/context/ThemeContext";
+import { UserContext } from "../../../src/context/UserContext";
 import { useResponsive } from "../../../utils/responsive";
 import {
   buildItemAccountStatement,
@@ -1807,7 +1807,7 @@ function ItemDetailsScreen() {
             {/* Type Filter Pills Row */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
               {(isRawMaterialItem
-                ? ["All", "purchase", "consumption", "adjustment", "production", "rollback"]
+                ? ["All", "purchase", "consumption", "sale", "adjustment", "production", "rollback"]
                 : ["All", "production", "sale", "adjustment", "rollback"]
               ).map((typeKey) => {
                 const isSelected = logTypeFilter === typeKey;

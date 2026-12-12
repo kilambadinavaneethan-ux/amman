@@ -71,7 +71,6 @@
       ],
       "expo-image",
       "expo-sharing",
-      "expo-web-browser",
       "expo-font",
       "expo-status-bar"
     ],

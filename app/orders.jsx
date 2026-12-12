@@ -1,5 +1,5 @@
-import ProtectedRoute from "./components/ProtectedRoute";
-import Orders from "./pages/Orders";
+import ProtectedRoute from "../src/components/ProtectedRoute";
+import Orders from "../src/pages/Orders";
 
 export default function OrdersRoute() {
   return (

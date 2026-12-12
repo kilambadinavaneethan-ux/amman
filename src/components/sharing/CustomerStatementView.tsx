@@ -2,9 +2,10 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
 import { MaterialIcons } from '@expo/vector-icons';
-import { UnscaledTextContext } from '../../../app/context/ThemeContext';
+import { UnscaledTextContext } from '../../context/ThemeContext';
 import { CustomerShareData, ShareSettings, InvoiceTemplate, formatCustomerPhonesDisplay } from '../../types/sharing';
 import { getInvoiceLabels } from '../../utils/invoiceLocalization';
+import { formatCustomerAddressWithIcon, getPaymentDiscountBreakdown } from '../../utils/customerStatementHelper';
 
 interface CustomerStatementViewProps {
   data: CustomerShareData;
@@ -198,7 +199,7 @@ const CustomerStatementViewComponent: React.ForwardRefRenderFunction<any, Custom
                 );
               })()}
               {data.customer.address ? (
-                <Text style={[styles.customerMeta, { color: subTextColor }]}>📍 {data.customer.address}</Text>
+                <Text style={[styles.customerMeta, { color: subTextColor }]}>{formatCustomerAddressWithIcon(data.customer.address)}</Text>
               ) : null}
               {showGst && data.customer.gstin ? (
                 <Text style={[styles.customerMeta, { color: subTextColor }]}>🏷️ GSTIN: {data.customer.gstin}</Text>
@@ -381,13 +382,13 @@ const CustomerStatementViewComponent: React.ForwardRefRenderFunction<any, Custom
                 );
 
                 const isPayment = item.type === 'payment';
-                const disc = isPayment ? Number(item.discountAmount || 0) : 0;
-                const rawPaid = isPayment
-                  ? Number(item.paid || item.amount || 0)
-                  : Number(item.paid || 0);
-                const creditAmount = (rawPaid >= (item.paymentReceived || 0) + disc && disc > 0)
-                  ? rawPaid
-                  : (rawPaid + disc);
+                const {
+                  creditTotal: creditAmount,
+                  paidReceived,
+                  discount: disc,
+                  hasDiscount,
+                  cleanDescription,
+                } = getPaymentDiscountBreakdown(item);
                 const debitAmount = isPayment
                   ? 0
                   : (item.amount || 0);
@@ -403,8 +404,17 @@ const CustomerStatementViewComponent: React.ForwardRefRenderFunction<any, Custom
                     <Text style={[styles.td, { flex: 1.05, color: subTextColor, fontSize: 9, paddingTop: 1 }]}>{item.type === 'opening' ? '' : formatDateTime(item.date)}</Text>
                     <View style={{ flex: 2.2, paddingRight: 4 }}>
                       <Text style={[styles.td, { color: textColor, fontWeight: '700' }]}>
-                        {item.description}
+                        {isPayment ? cleanDescription : item.description}
                       </Text>
+
+                      {/* Payment + Discount Calculation Breakdown */}
+                      {isPayment && hasDiscount ? (
+                        <Text style={{ fontSize: 8.5, color: '#059669', fontWeight: '700', marginTop: 1 }}>
+                          {paidReceived > 0
+                            ? `Paid: ₹${paidReceived.toLocaleString('en-IN')} + Disc: ₹${disc.toLocaleString('en-IN')} = ₹${creditAmount.toLocaleString('en-IN')}`
+                            : `Discount Applied: ₹${disc.toLocaleString('en-IN')}`}
+                        </Text>
+                      ) : null}
 
                       {/* Transaction Notes */}
                       {item.notes ? (

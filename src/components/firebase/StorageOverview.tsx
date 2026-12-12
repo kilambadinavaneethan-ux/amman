@@ -1,7 +1,7 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import { useState } from "react";
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
-import { useTheme } from "../../../app/context/ThemeContext";
+import { useTheme } from "../../context/ThemeContext";
 import { StorageTestResult, testStorageAccess } from "../../services/firebase/firebaseConnectionService";
 
 interface StorageOverviewProps {

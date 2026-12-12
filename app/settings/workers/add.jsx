@@ -2,11 +2,11 @@ import React, { useContext, useState, useMemo } from "react";
 import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator } from "react-native";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import { WorkerContext } from "../../context/WorkerContext";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import BackButton from "../../components/BackButton";
-import ContactsModal from "../../components/ContactsModal";
-import { useTheme } from "../../context/ThemeContext";
+import { WorkerContext } from "../../../src/context/WorkerContext";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import BackButton from "../../../src/components/BackButton";
+import ContactsModal from "../../../src/components/ContactsModal";
+import { useTheme } from "../../../src/context/ThemeContext";
 
 const WORKER_ROLES = ["Labour", "Operator", "Helper", "Driver", "Supervisor", "Other"];
 const WAGE_TYPES = ["Daily", "Weekly", "Monthly"];

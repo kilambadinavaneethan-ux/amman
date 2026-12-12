@@ -3,12 +3,12 @@ import type { DateInput, InventoryItem, RawMaterialPurchase } from "../src/types
 import { roundCurrency } from "./currency";
 
 export type RawMaterialDatePreset = "all" | "today" | "week" | "month" | "year" | "custom";
-export type RawMaterialTypeFilter = "all" | "purchase" | "consumption" | "adjustment";
+export type RawMaterialTypeFilter = "all" | "purchase" | "consumption" | "sale" | "adjustment" | "rollback";
 
 export interface RawMaterialStatementEntry {
   id: string;
   source: "raw_material_logs" | "item_stock_logs" | "synthetic";
-  type: "opening" | "purchase" | "consumption" | "adjustment";
+  type: "opening" | "purchase" | "consumption" | "sale" | "adjustment" | "rollback";
   label: string;
   date: Date;
   timestamp: number;
@@ -241,7 +241,7 @@ export function buildRawMaterialStatement(params: {
     const sNotes = String(sLog.notes || "");
 
     // Skip logs mirrored from raw_material_logs or worker attendance auto-deductions
-    if (sType === "purchase" || sType === "consumption" || sType === "rollback") return;
+    if (sType === "purchase" || sType === "consumption") return;
     if (sType === "adjustment" && sNotes.includes("Auto-deduction")) return;
 
     const dt = resolveLogDate(sLog.date, sLog.createdAt);
@@ -266,6 +266,49 @@ export function buildRawMaterialStatement(params: {
         supplierId: null,
         supplierName: null,
         notes: sNotes || "Initial stock registration",
+        editable: false,
+        originalLog: sLog,
+      });
+    } else if (sType === "sale" && signedQty !== 0) {
+      const saleRate = Number((material as any).sellingRate || (material as any).sellingPrice || unitCostFallback);
+      rawEntries.push({
+        id: `stock-${sLog.id}`,
+        source: "item_stock_logs",
+        type: "sale",
+        label: "Billed Sale",
+        date: dt,
+        timestamp: dt.getTime(),
+        inQty: signedQty > 0 ? signedQty : 0,
+        outQty: signedQty < 0 ? Math.abs(signedQty) : 0,
+        stockDelta: signedQty,
+        costPerUnit: roundCurrency(saleRate),
+        totalCost: roundCurrency(Math.abs(signedQty) * saleRate),
+        amountPaid: 0,
+        remainingBalance: 0,
+        supplierId: null,
+        supplierName: null,
+        notes: sNotes || "Order sale",
+        editable: false,
+        originalLog: sLog,
+      });
+    } else if (sType === "rollback" && signedQty !== 0) {
+      rawEntries.push({
+        id: `stock-${sLog.id}`,
+        source: "item_stock_logs",
+        type: "rollback",
+        label: "Order / Stock Rollback",
+        date: dt,
+        timestamp: dt.getTime(),
+        inQty: signedQty > 0 ? signedQty : 0,
+        outQty: signedQty < 0 ? Math.abs(signedQty) : 0,
+        stockDelta: signedQty,
+        costPerUnit: roundCurrency(unitCostFallback),
+        totalCost: 0,
+        amountPaid: 0,
+        remainingBalance: 0,
+        supplierId: null,
+        supplierName: null,
+        notes: sNotes || "Order / stock rollback",
         editable: false,
         originalLog: sLog,
       });

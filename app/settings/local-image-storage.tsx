@@ -13,8 +13,8 @@ import {
   Text,
   View
 } from "react-native";
-import ProtectedRoute from "../../app/components/ProtectedRoute";
-import { useTheme } from "../../app/context/ThemeContext";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import { useTheme } from "../../src/context/ThemeContext";
 import {
   LOCAL_IMAGE_CATEGORIES,
   LocalImageFile,

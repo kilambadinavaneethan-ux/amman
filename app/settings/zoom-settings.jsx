@@ -2,10 +2,10 @@ import React, { useMemo } from "react";
 import { ScrollView, StyleSheet, Text, View, Pressable, Alert } from "react-native";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useTheme } from "../context/ThemeContext";
-import { useZoom } from "../context/ZoomContext";
-import ProtectedRoute from "../components/ProtectedRoute";
-import BackButton from "../components/BackButton";
+import { useTheme } from "../../src/context/ThemeContext";
+import { useZoom } from "../../src/context/ZoomContext";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import BackButton from "../../src/components/BackButton";
 
 const ZOOM_PRESETS = [
   { label: "75% (Min)", value: 0.75 },

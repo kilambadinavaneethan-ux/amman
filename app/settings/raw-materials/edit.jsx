@@ -5,10 +5,10 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, Tex
 import RawMaterialUnitSelector from "../../../src/components/RawMaterialUnitSelector";
 import CompulsoryNotesToggleCard from "../../../src/components/CompulsoryNotesToggleCard";
 import { createOrUpdateWastageProduct } from "../../../src/services/wastageService";
-import BackButton from "../../components/BackButton";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import { ItemContext } from "../../context/ItemContext";
-import { useTheme } from "../../context/ThemeContext";
+import BackButton from "../../../src/components/BackButton";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import { ItemContext } from "../../../src/context/ItemContext";
+import { useTheme } from "../../../src/context/ThemeContext";
 
 function EditRawMaterialScreen() {
   const { theme } = useTheme();

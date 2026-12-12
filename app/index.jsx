@@ -1,5 +1,5 @@
-import ProtectedRoute from "./components/ProtectedRoute";
-import Home from "./pages/Home";
+import ProtectedRoute from "../src/components/ProtectedRoute";
+import Home from "../src/pages/Home";
 
 export default function HomeRoute() {
   return (

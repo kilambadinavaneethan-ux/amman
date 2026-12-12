@@ -2,13 +2,15 @@ import React, { useContext, useState, useMemo } from "react";
 import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator, RefreshControl } from "react-native";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import { RawMaterialSupplierContext } from "../../../context/RawMaterialSupplierContext";
-import { RawMaterialContext } from "../../../context/RawMaterialContext";
-import { UserContext } from "../../../context/UserContext";
-import ProtectedRoute from "../../../components/ProtectedRoute";
-import BackButton from "../../../components/BackButton";
-import { useTheme } from "../../../context/ThemeContext";
-import { useScrollRestoration } from "../../../context/ScrollContext";
+import { RawMaterialSupplierContext } from "../../../../src/context/RawMaterialSupplierContext";
+import { RawMaterialContext } from "../../../../src/context/RawMaterialContext";
+import { OrderContext } from "../../../../src/context/OrderContext";
+import { UserContext } from "../../../../src/context/UserContext";
+import { buildSupplierStatement } from "../../../../utils/supplierStatement";
+import ProtectedRoute from "../../../../src/components/ProtectedRoute";
+import BackButton from "../../../../src/components/BackButton";
+import { useTheme } from "../../../../src/context/ThemeContext";
+import { useScrollRestoration } from "../../../../src/context/ScrollContext";
 
 function SuppliersHubScreen() {
   const { theme } = useTheme();
@@ -18,6 +20,7 @@ function SuppliersHubScreen() {
   const { scrollViewRef, handleScroll, handleContentSizeChange } = useScrollRestoration("/settings/raw-materials/suppliers");
   const { suppliers, loading } = useContext(RawMaterialSupplierContext);
   const { logs } = useContext(RawMaterialContext);
+  const { orders } = useContext(OrderContext) || { orders: [] };
   const { profile } = useContext(UserContext);
 
   const currencySymbol = profile?.currency || "$";
@@ -40,12 +43,23 @@ function SuppliersHubScreen() {
     return nameMatch || contactMatch || emailMatch;
   });
 
+  const reconciledBalanceById = useMemo(() => {
+    const map = {};
+    (suppliers || []).forEach((s) => {
+      const stmt = buildSupplierStatement({ supplier: s, logs, orders });
+      map[s.id] = stmt.length > 0
+        ? Number(stmt[stmt.length - 1].runningBalance || 0)
+        : Number(s.balance || 0);
+    });
+    return map;
+  }, [suppliers, logs, orders]);
+
   // Calculate overall metrics
   const totalSuppliers = suppliers.length;
-  const totalOwed = suppliers.reduce((sum, s) => sum + Number(s.balance || 0), 0);
+  const totalOwed = suppliers.reduce((sum, s) => sum + Number(reconciledBalanceById[s.id] ?? (s.balance || 0)), 0);
 
   const renderSupplierCard = (supplier) => {
-    const balance = Number(supplier.balance || 0);
+    const balance = Number(reconciledBalanceById[supplier.id] ?? (supplier.balance || 0));
 
     // Calculate total purchases and payments from logs
     const supplierLogs = logs.filter((l) => l.supplierId === supplier.id);
@@ -112,9 +126,9 @@ function SuppliersHubScreen() {
               <Text style={styles.miniColValue}>{currencySymbol}{totalPaid.toFixed(2)}</Text>
             </View>
             <View style={[styles.summaryMiniCol, styles.summaryMiniColEnd]}>
-              <Text style={styles.miniColLabel}>Balance Owed</Text>
+              <Text style={styles.miniColLabel}>{balance < 0 ? "Advance Credit" : "Balance Owed"}</Text>
               <Text style={[styles.miniColValue, balance > 0 ? styles.miniColValueDebt : styles.miniColValueClear]}>
-                {currencySymbol}{balance.toFixed(2)}
+                {currencySymbol}{Math.abs(balance).toFixed(2)}
               </Text>
             </View>
           </View>

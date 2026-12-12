@@ -17,18 +17,19 @@ import { MaterialIcons } from "@expo/vector-icons";
 import {
   buildPresentedDatesSet,
   computeAveragePurchaseDaysMap,
+  computeBeforeLastIntervalMap,
   computePurchaseIntervalMap,
 } from "../utils/rawMaterialIntervals";
-import { useTheme } from "./context/ThemeContext";
-import { ItemContext } from "./context/ItemContext";
-import { RawMaterialContext } from "./context/RawMaterialContext";
-import { RawMaterialSupplierContext } from "./context/RawMaterialSupplierContext";
-import { UserContext } from "./context/UserContext";
-import { WorkerContext } from "./context/WorkerContext";
-import ProtectedRoute from "./components/ProtectedRoute";
-import BackButton from "./components/BackButton";
-import EasyCalendarModal from "./components/EasyCalendarModal";
-import { useScrollRestoration } from "./context/ScrollContext";
+import { useTheme } from "../src/context/ThemeContext";
+import { ItemContext } from "../src/context/ItemContext";
+import { RawMaterialContext } from "../src/context/RawMaterialContext";
+import { RawMaterialSupplierContext } from "../src/context/RawMaterialSupplierContext";
+import { UserContext } from "../src/context/UserContext";
+import { WorkerContext } from "../src/context/WorkerContext";
+import ProtectedRoute from "../src/components/ProtectedRoute";
+import BackButton from "../src/components/BackButton";
+import EasyCalendarModal from "../src/components/EasyCalendarModal";
+import { useScrollRestoration } from "../src/context/ScrollContext";
 import { useResponsive } from "../utils/responsive";
 import LowStockConsumptionWarning from "../src/components/LowStockConsumptionWarning";
 
@@ -40,6 +41,14 @@ const DEFAULT_INTERVAL = {
   workingDays: null,
 };
 
+const DEFAULT_BEFORE_LAST_INTERVAL = {
+  formatted: "N/A",
+  unit: "",
+  subtext: "Need 3+ purchases",
+  fullSubtext: "Log at least 3 purchases to compare the previous interval",
+  workingDays: null,
+};
+
 const DEFAULT_AVERAGE_DAYS = {
   formatted: "N/A",
   unit: "",
@@ -47,14 +56,80 @@ const DEFAULT_AVERAGE_DAYS = {
   daysNumber: null,
 };
 
+function PurchaseIntervalRows({ averageDays, interval, beforeLastInterval, unitSuffix = "units", styles, colors }) {
+  const rows = [
+    {
+      key: "avg",
+      icon: "date-range",
+      title: "Avg Purchase Days",
+      data: averageDays,
+    },
+    {
+      key: "last",
+      icon: "history",
+      title: "Last - Current",
+      data: interval,
+    },
+    {
+      key: "beforeLast",
+      icon: "update",
+      title: "Before Last",
+      data: beforeLastInterval,
+    },
+  ];
+
+  const formatQtyValue = (val) => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return "0";
+    return Number.isInteger(num) ? num.toLocaleString("en-IN") : num.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  };
+
+  return (
+    <>
+      {rows.map((row) => {
+        const isIntervalRow = row.key === "last" || row.key === "beforeLast";
+        const hasLastQty = isIntervalRow && row.data?.lastQty !== undefined && row.data?.lastQty !== null;
+        const hasCurrentQty = isIntervalRow && row.data?.currentQty !== undefined && row.data?.currentQty !== null;
+        return (
+          <View key={row.key} style={styles.modalIntervalRow}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%", flexWrap: "wrap", gap: 6 }}>
+              <View style={styles.modalIntervalHeader}>
+                <MaterialIcons name={row.icon} size={15} color={colors.accent.primary} />
+                <Text style={styles.modalIntervalTitle}>{row.title}</Text>
+              </View>
+              <Text style={styles.modalIntervalValue}>
+                {row.data.formatted}
+                {row.data.unit ? ` ${row.data.unit}` : ""}
+                {row.data.subtext ? (
+                  <Text style={styles.modalIntervalSubtext}> ({row.data.subtext})</Text>
+                ) : null}
+              </Text>
+            </View>
+            {(hasLastQty || hasCurrentQty) && (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 21, flexWrap: "wrap" }}>
+                <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.secondary }}>
+                  {row.key === "beforeLast"
+                    ? `Qty: Before Last ${formatQtyValue(row.data.lastQty)} ${unitSuffix}  •  Last ${formatQtyValue(row.data.currentQty)} ${unitSuffix}`
+                    : hasLastQty && hasCurrentQty
+                      ? `Qty: Last ${formatQtyValue(row.data.lastQty)} ${unitSuffix}  •  Current ${formatQtyValue(row.data.currentQty)} ${unitSuffix}`
+                      : `Qty: Current ${formatQtyValue(row.data.currentQty)} ${unitSuffix}`}
+                </Text>
+              </View>
+            )}
+          </View>
+        );
+      })}
+    </>
+  );
+}
+
 const MaterialStockCard = React.memo(function MaterialStockCard({
   material,
-  interval,
-  averageDays,
   currencySymbol,
   styles,
   colors,
   onOpenLog,
+  onOpenInfo,
 }) {
   const stock = Number(
     material.openingStock !== undefined ? material.openingStock : material.stock || 0
@@ -77,8 +152,19 @@ const MaterialStockCard = React.memo(function MaterialStockCard({
           <Text style={styles.materialName}>{material.itemName}</Text>
           <Text style={styles.unitSuffix}>Unit: {material.rateType || "unit"}</Text>
         </View>
-        <View style={[styles.badge, { backgroundColor: badge.bg }]}>
-          <Text style={[styles.badgeText, { color: badge.color }]} maxFontSizeMultiplier={1.15}>{badge.text}</Text>
+        <View style={styles.headerRightGroup}>
+          <Pressable
+            onPress={() => onOpenInfo(material)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Purchase info for ${material.itemName}`}
+            style={({ pressed }) => [styles.infoBtn, pressed && styles.actionBtnPressed]}
+          >
+            <MaterialIcons name="info-outline" size={18} color={colors.accent.primary} />
+          </Pressable>
+          <View style={[styles.badge, { backgroundColor: badge.bg }]}>
+            <Text style={[styles.badgeText, { color: badge.color }]} maxFontSizeMultiplier={1.15}>{badge.text}</Text>
+          </View>
         </View>
       </View>
 
@@ -94,34 +180,6 @@ const MaterialStockCard = React.memo(function MaterialStockCard({
           <Text style={styles.metricValue} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.75}>
             {currencySymbol}{Number(material.costPrice || 0).toFixed(2)}
           </Text>
-        </View>
-        <View style={styles.metricItem}>
-          <View style={styles.historyIconRow}>
-            <Text style={styles.metricLabel} numberOfLines={1} maxFontSizeMultiplier={1.15}>Avg Purchase Days</Text>
-            <MaterialIcons name="date-range" size={12} color={colors.accent.primary} />
-          </View>
-          <Text style={styles.metricValue} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.75}>
-            {averageDays.formatted}{averageDays.unit ? ` ` : ""}<Text style={styles.metricUnit}>{averageDays.unit}</Text>
-          </Text>
-          {averageDays.subtext ? (
-            <Text style={styles.metricSubtext} numberOfLines={1} maxFontSizeMultiplier={1.15}>
-              {averageDays.subtext}
-            </Text>
-          ) : null}
-        </View>
-        <View style={styles.metricItem}>
-          <View style={styles.historyIconRow}>
-            <Text style={styles.metricLabel} numberOfLines={1} maxFontSizeMultiplier={1.15}>Last - Current</Text>
-            <MaterialIcons name="history" size={12} color={colors.accent.primary} />
-          </View>
-          <Text style={styles.metricValue} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.75}>
-            {interval.formatted}{interval.unit ? ` ` : ""}<Text style={styles.metricUnit}>{interval.unit}</Text>
-          </Text>
-          {interval.subtext ? (
-            <Text style={styles.metricSubtext} numberOfLines={1} maxFontSizeMultiplier={1.15}>
-              {interval.subtext}
-            </Text>
-          ) : null}
         </View>
       </View>
 
@@ -172,6 +230,7 @@ function RawMaterialStockManager() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeMaterial, setActiveMaterial] = useState(null);
+  const [infoMaterial, setInfoMaterial] = useState(null);
   const [logType, setLogType] = useState(null); // "in" | "out"
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
@@ -208,6 +267,12 @@ function RawMaterialStockManager() {
   // Calculate days between previous purchase and latest (current) purchase, counting only worker presented days
   const purchaseIntervalMap = useMemo(
     () => computePurchaseIntervalMap(logs, workerAttendance, presentedDates),
+    [logs, workerAttendance, presentedDates]
+  );
+
+  // Calculate days between the 3rd-last purchase and 2nd-last (previous) purchase
+  const beforeLastIntervalMap = useMemo(
+    () => computeBeforeLastIntervalMap(logs, workerAttendance, presentedDates),
     [logs, workerAttendance, presentedDates]
   );
 
@@ -416,19 +481,26 @@ function RawMaterialStockManager() {
     }
   };
 
+  const handleOpenInfoModal = useCallback((material) => {
+    setInfoMaterial(material);
+  }, []);
+
+  const handleCloseInfoModal = useCallback(() => {
+    setInfoMaterial(null);
+  }, []);
+
   const renderMaterialItem = useCallback(
     ({ item: material }) => (
       <MaterialStockCard
         material={material}
-        interval={purchaseIntervalMap[material.id] || DEFAULT_INTERVAL}
-        averageDays={averagePurchaseDaysMap[material.id] || DEFAULT_AVERAGE_DAYS}
         currencySymbol={currencySymbol}
         styles={styles}
         colors={colors}
         onOpenLog={handleOpenLogModal}
+        onOpenInfo={handleOpenInfoModal}
       />
     ),
-    [purchaseIntervalMap, averagePurchaseDaysMap, currencySymbol, styles, colors, handleOpenLogModal]
+    [currencySymbol, styles, colors, handleOpenLogModal, handleOpenInfoModal]
   );
 
   const keyExtractor = useCallback((material) => material.id, []);
@@ -529,33 +601,18 @@ function RawMaterialStockManager() {
 
                 {(() => {
                   const activeInterval = purchaseIntervalMap[activeMaterial.id] || DEFAULT_INTERVAL;
+                  const activeBeforeLast = beforeLastIntervalMap[activeMaterial.id] || DEFAULT_BEFORE_LAST_INTERVAL;
                   const activeAverage = averagePurchaseDaysMap[activeMaterial.id] || DEFAULT_AVERAGE_DAYS;
                   return (
                     <View style={styles.modalIntervalBanner}>
-                      <View style={styles.modalIntervalRow}>
-                        <View style={styles.modalIntervalHeader}>
-                          <MaterialIcons name="date-range" size={15} color={colors.accent.primary} />
-                          <Text style={styles.modalIntervalTitle}>Avg Purchase Days</Text>
-                        </View>
-                        <Text style={styles.modalIntervalValue}>
-                          {activeAverage.formatted}{activeAverage.unit ? ` ${activeAverage.unit}` : ""}
-                          {activeAverage.subtext ? (
-                            <Text style={styles.modalIntervalSubtext}> ({activeAverage.subtext})</Text>
-                          ) : null}
-                        </Text>
-                      </View>
-                      <View style={styles.modalIntervalRow}>
-                        <View style={styles.modalIntervalHeader}>
-                          <MaterialIcons name="history" size={15} color={colors.accent.primary} />
-                          <Text style={styles.modalIntervalTitle}>Last - Current Purchase</Text>
-                        </View>
-                        <Text style={styles.modalIntervalValue}>
-                          {activeInterval.formatted}{activeInterval.unit ? ` ${activeInterval.unit}` : ""}
-                          {activeInterval.subtext ? (
-                            <Text style={styles.modalIntervalSubtext}> ({activeInterval.subtext})</Text>
-                          ) : null}
-                        </Text>
-                      </View>
+                      <PurchaseIntervalRows
+                        averageDays={activeAverage}
+                        interval={activeInterval}
+                        beforeLastInterval={activeBeforeLast}
+                        unitSuffix={activeMaterial.rateType || "units"}
+                        styles={styles}
+                        colors={colors}
+                      />
                     </View>
                   );
                 })()}
@@ -879,6 +936,49 @@ function RawMaterialStockManager() {
         </KeyboardAvoidingView>
       </Modal>
 
+      {/* Purchase Working Days Info Popup */}
+      <Modal
+        visible={Boolean(infoMaterial)}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={handleCloseInfoModal}
+      >
+        <View style={styles.infoModalOverlay}>
+          <Pressable style={styles.infoModalBackdrop} onPress={handleCloseInfoModal} />
+          {infoMaterial ? (
+            <View style={styles.infoModalCard}>
+              <View style={styles.infoModalHeader}>
+                <View style={styles.infoModalTitleWrap}>
+                  <Text style={styles.infoModalTitle} numberOfLines={2}>
+                    {infoMaterial.itemName}
+                  </Text>
+                  <Text style={styles.infoModalSubtitle}>Purchase Working Days</Text>
+                </View>
+                <Pressable
+                  onPress={handleCloseInfoModal}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close info popup"
+                  style={styles.infoModalCloseBtn}
+                >
+                  <MaterialIcons name="close" size={20} color={colors.text.muted} />
+                </Pressable>
+              </View>
+              <View style={[styles.modalIntervalBanner, { marginTop: 0, marginBottom: 0 }]}>
+                <PurchaseIntervalRows
+                  averageDays={averagePurchaseDaysMap[infoMaterial.id] || DEFAULT_AVERAGE_DAYS}
+                  interval={purchaseIntervalMap[infoMaterial.id] || DEFAULT_INTERVAL}
+                  beforeLastInterval={beforeLastIntervalMap[infoMaterial.id] || DEFAULT_BEFORE_LAST_INTERVAL}
+                  unitSuffix={infoMaterial.rateType || "units"}
+                  styles={styles}
+                  colors={colors}
+                />
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
+
       {/* Date Picker Modal */}
       <EasyCalendarModal
         visible={isDatePickerOpen}
@@ -1010,6 +1110,21 @@ const getStyles = (theme) => {
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
+  },
+  headerRightGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  infoBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: `${colors.accent.primary}12`,
+    borderWidth: 1,
+    borderColor: `${colors.accent.primary}28`,
   },
   badgeText: {
     fontSize: 10,
@@ -1163,6 +1278,54 @@ const getStyles = (theme) => {
     marginBottom: 14,
     borderWidth: 1,
     borderColor: `${colors.accent.primary}25`,
+  },
+  infoModalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 20,
+  },
+  infoModalBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  infoModalCard: {
+    width: "100%",
+    maxWidth: 360,
+    backgroundColor: colors.bg.card,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  infoModalHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 10,
+    marginBottom: 12,
+  },
+  infoModalTitleWrap: {
+    flex: 1,
+  },
+  infoModalTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: colors.text.primary,
+  },
+  infoModalSubtitle: {
+    fontSize: 11.5,
+    color: colors.text.muted,
+    marginTop: 2,
+  },
+  infoModalCloseBtn: {
+    padding: 4,
+    borderRadius: 8,
   },
   modalIntervalRow: {
     flexDirection: "row",

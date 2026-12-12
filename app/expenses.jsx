@@ -1,5 +1,5 @@
-import ProtectedRoute from "./components/ProtectedRoute";
-import Expenses from "./pages/Expenses";
+import ProtectedRoute from "../src/components/ProtectedRoute";
+import Expenses from "../src/pages/Expenses";
 
 export default function ExpensesRoute() {
   return (

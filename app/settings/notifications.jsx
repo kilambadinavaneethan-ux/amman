@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useContext } from "react";
-import { useTheme } from "../context/ThemeContext";
-import { NotificationContext } from "../context/NotificationContext";
+import { useTheme } from "../../src/context/ThemeContext";
+import { NotificationContext } from "../../src/context/NotificationContext";
 import {
   View,
   Text,
@@ -16,8 +16,8 @@ import {
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import ProtectedRoute from "../components/ProtectedRoute";
-import BackButton from "../components/BackButton";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import BackButton from "../../src/components/BackButton";
 
 function NotificationSettings() {
   const { theme } = useTheme();

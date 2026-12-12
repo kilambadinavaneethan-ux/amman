@@ -1,5 +1,5 @@
 import React from "react";
-import ProtectedRoute from "../components/ProtectedRoute";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
 import FirebaseManagementScreen from "../../src/screens/settings/FirebaseManagementScreen";
 
 export default function FirebaseManagementRoute() {

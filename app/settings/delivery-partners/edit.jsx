@@ -2,11 +2,11 @@ import React, { useContext, useState, useEffect, useMemo } from "react";
 import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import { DeliveryPartnerContext } from "../../context/DeliveryPartnerContext";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import BackButton from "../../components/BackButton";
-import ContactsModal from "../../components/ContactsModal";
-import { useTheme } from "../../context/ThemeContext";
+import { DeliveryPartnerContext } from "../../../src/context/DeliveryPartnerContext";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import BackButton from "../../../src/components/BackButton";
+import ContactsModal from "../../../src/components/ContactsModal";
+import { useTheme } from "../../../src/context/ThemeContext";
 
 const VEHICLE_TYPES = ["Mini Truck", "Pickup", "Tractor", "Lorry", "Other"];
 

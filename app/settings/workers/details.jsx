@@ -24,14 +24,14 @@ import {
   printWorkerStatement,
   shareWorkerStatementText,
 } from "../../../src/services/sharing/workerStatementService";
-import BackButton from "../../components/BackButton";
-import EasyCalendarModal from "../../components/EasyCalendarModal";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import { ItemContext } from "../../context/ItemContext";
-import { OrderContext } from "../../context/OrderContext";
-import { useTheme } from "../../context/ThemeContext";
-import { UserContext } from "../../context/UserContext";
-import { WorkerContext } from "../../context/WorkerContext";
+import BackButton from "../../../src/components/BackButton";
+import EasyCalendarModal from "../../../src/components/EasyCalendarModal";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import { ItemContext } from "../../../src/context/ItemContext";
+import { OrderContext } from "../../../src/context/OrderContext";
+import { useTheme } from "../../../src/context/ThemeContext";
+import { UserContext } from "../../../src/context/UserContext";
+import { WorkerContext } from "../../../src/context/WorkerContext";
 
 const WORKER_STMT_TYPE_CONFIG = {
   attendance: { label: "Shift", icon: "how-to-reg", color: "#4f46e5", bg: "#e0e7ff" },

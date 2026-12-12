@@ -5,10 +5,10 @@ import { useContext, useMemo, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { changeUserPassword, deleteCurrentUserAccount, logout, normalizeDateValue } from "../../src/config/firebase";
 import { useResponsive } from "../../utils/responsive";
-import BackButton from "../components/BackButton";
-import ProtectedRoute from "../components/ProtectedRoute";
-import { useTheme } from "../context/ThemeContext";
-import { UserContext } from "../context/UserContext";
+import BackButton from "../../src/components/BackButton";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import { useTheme } from "../../src/context/ThemeContext";
+import { UserContext } from "../../src/context/UserContext";
 
 function AccountScreen() {
   const { theme } = useTheme();

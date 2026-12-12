@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useContext } from "react";
-import { useTheme } from "../context/ThemeContext";
-import { AlarmContext } from "../context/AlarmContext";
-import { CustomerContext } from "../context/CustomerContext";
+import { useTheme } from "../../src/context/ThemeContext";
+import { AlarmContext } from "../../src/context/AlarmContext";
+import { CustomerContext } from "../../src/context/CustomerContext";
 import {
   View,
   Text,
@@ -19,8 +19,8 @@ import {
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import ProtectedRoute from "../components/ProtectedRoute";
-import BackButton from "../components/BackButton";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import BackButton from "../../src/components/BackButton";
 import { useResponsive } from "../../utils/responsive";
 
 const ALARM_CATEGORIES = {

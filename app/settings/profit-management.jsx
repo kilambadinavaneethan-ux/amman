@@ -1,13 +1,13 @@
 import React, { useState, useMemo, useContext, useEffect } from "react";
-import { useTheme } from "../context/ThemeContext";
-import { ProfitContext } from "../context/ProfitContext";
-import { CustomerContext } from "../context/CustomerContext";
-import { ItemContext } from "../context/ItemContext";
-import { OrderContext } from "../context/OrderContext";
-import { ExpenseContext } from "../context/ExpenseContext";
-import { DeliveryPartnerContext } from "../context/DeliveryPartnerContext";
-import { WorkerContext } from "../context/WorkerContext";
-import { PaymentContext } from "../context/PaymentContext";
+import { useTheme } from "../../src/context/ThemeContext";
+import { ProfitContext } from "../../src/context/ProfitContext";
+import { CustomerContext } from "../../src/context/CustomerContext";
+import { ItemContext } from "../../src/context/ItemContext";
+import { OrderContext } from "../../src/context/OrderContext";
+import { ExpenseContext } from "../../src/context/ExpenseContext";
+import { DeliveryPartnerContext } from "../../src/context/DeliveryPartnerContext";
+import { WorkerContext } from "../../src/context/WorkerContext";
+import { PaymentContext } from "../../src/context/PaymentContext";
 import { db, normalizeDateValue } from "../../src/config/firebase";
 import {
   collection,
@@ -31,8 +31,8 @@ import {
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import ProtectedRoute from "../components/ProtectedRoute";
-import BackButton from "../components/BackButton";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import BackButton from "../../src/components/BackButton";
 import { useResponsive } from "../../utils/responsive";
 
 function ProfitManagementScreen() {

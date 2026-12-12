@@ -1,13 +1,13 @@
 import React, { useState, useContext, useMemo } from "react";
-import { useTheme } from "../context/ThemeContext";
+import { useTheme } from "../../src/context/ThemeContext";
 import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator } from "react-native";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
 import { collection, addDoc } from "firebase/firestore";
 import { db } from "../../src/config/firebase";
-import { AuthContext } from "../context/AuthContext";
-import ProtectedRoute from "../components/ProtectedRoute";
-import BackButton from "../components/BackButton";
+import { AuthContext } from "../../src/context/AuthContext";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import BackButton from "../../src/components/BackButton";
 
 const FAQS = [
   {

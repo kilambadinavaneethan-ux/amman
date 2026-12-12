@@ -22,14 +22,14 @@ import {
   filterRawMaterialStatement,
 } from "../../../utils/rawMaterialStatement";
 import { useResponsive } from "../../../utils/responsive";
-import BackButton from "../../components/BackButton";
-import EasyCalendarModal from "../../components/EasyCalendarModal";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import { ItemContext } from "../../context/ItemContext";
-import { RawMaterialContext } from "../../context/RawMaterialContext";
-import { RawMaterialSupplierContext } from "../../context/RawMaterialSupplierContext";
-import { useTheme } from "../../context/ThemeContext";
-import { UserContext } from "../../context/UserContext";
+import BackButton from "../../../src/components/BackButton";
+import EasyCalendarModal from "../../../src/components/EasyCalendarModal";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import { ItemContext } from "../../../src/context/ItemContext";
+import { RawMaterialContext } from "../../../src/context/RawMaterialContext";
+import { RawMaterialSupplierContext } from "../../../src/context/RawMaterialSupplierContext";
+import { useTheme } from "../../../src/context/ThemeContext";
+import { UserContext } from "../../../src/context/UserContext";
 
 const MaterialStatementRow = React.memo(function MaterialStatementRow({
   entry,
@@ -43,6 +43,7 @@ const MaterialStatementRow = React.memo(function MaterialStatementRow({
   const isOpening = entry.type === "opening";
   const isPurchase = entry.type === "purchase";
   const isConsumption = entry.type === "consumption";
+  const isSale = entry.type === "sale";
   const isIn = entry.stockDelta > 0;
   const isOut = entry.stockDelta < 0;
 
@@ -149,14 +150,16 @@ const MaterialStatementRow = React.memo(function MaterialStatementRow({
               {
                 color: isPurchase
                   ? colors.text.primary
-                  : isConsumption
-                    ? colors.text.muted
-                    : colors.text.muted,
+                  : isSale
+                    ? "#2563eb"
+                    : isConsumption
+                      ? colors.text.muted
+                      : colors.text.muted,
               },
             ]}
             numberOfLines={1}
           >
-            {isPurchase
+            {isPurchase || (isSale && Number(entry.totalCost || 0) > 0)
               ? `${currencySymbol}${Number(entry.totalCost || 0).toLocaleString("en-IN")}`
               : "—"}
           </Text>
@@ -1171,6 +1174,8 @@ function RawMaterialDetailsScreen() {
             { key: "all", label: "All Types" },
             { key: "purchase", label: "Purchases (+)" },
             { key: "consumption", label: "Used (-)" },
+            { key: "sale", label: "Orders / Sales (-)" },
+            { key: "rollback", label: "Rollbacks (+)" },
             { key: "adjustment", label: "Adjustments" },
           ].map((t) => {
             const active = stmtTypeFilter === t.key;

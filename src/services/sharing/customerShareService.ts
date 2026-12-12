@@ -1,9 +1,50 @@
-import { Share, Linking, Alert, Clipboard, Platform } from 'react-native';
+import { Share, Linking, Alert, Clipboard, Platform, NativeModules } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import * as Print from 'expo-print';
 import * as FileSystem from 'expo-file-system/legacy';
 import { CustomerShareData, ShareSettings, InvoiceTemplate, DEFAULT_CUSTOMER_MESSAGE_TEMPLATE, formatCustomerPhonesDisplay, formatCustomerPhoneNumbers, AppaEstimateBillSettings, DEFAULT_APPA_ESTIMATE_BILL_SETTINGS } from '../../types/sharing';
 import { getInvoiceLabels } from '../../utils/invoiceLocalization';
+import { formatCustomerAddressWithIcon, getPaymentDiscountBreakdown } from '../../utils/customerStatementHelper';
+
+export function resolvePrimaryCustomerPhone(customer?: {
+  phone?: string;
+  phoneNumbers?: string[];
+}): { raw: string; digits: string; formattedWhatsApp: string } {
+  const rawCandidate = (customer?.phone || customer?.phoneNumbers?.[0] || '').trim();
+  const raw = rawCandidate.split(/[,/|]+/)[0].trim();
+  const digits = raw.replace(/[^0-9]/g, '');
+  let formattedWhatsApp = digits;
+  if (digits.length === 10) {
+    formattedWhatsApp = `91${digits}`;
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    formattedWhatsApp = `91${digits.slice(1)}`;
+  }
+  return { raw, digits, formattedWhatsApp };
+}
+
+async function openWhatsAppChat(formattedPhone: string, text?: string): Promise<boolean> {
+  const queryParts: string[] = [];
+  if (formattedPhone) queryParts.push(`phone=${formattedPhone}`);
+  if (text) queryParts.push(`text=${encodeURIComponent(text)}`);
+  const query = queryParts.join('&');
+
+  const nativeUrl = query ? `whatsapp://send?${query}` : 'whatsapp://send';
+  try {
+    const canOpen = await Linking.canOpenURL(nativeUrl);
+    if (canOpen) {
+      await Linking.openURL(nativeUrl);
+      return true;
+    }
+  } catch {
+    // Fall back to universal WhatsApp link
+  }
+
+  const webUrl = query
+    ? `https://api.whatsapp.com/send?${query}`
+    : 'https://api.whatsapp.com/send';
+  await Linking.openURL(webUrl);
+  return true;
+}
 
 function formatCurrency(amount: number): string {
   if (isNaN(amount) || amount === undefined || amount === null) return '₹0.00';
@@ -27,6 +68,31 @@ function formatTime(dateVal: Date | string): string {
     (d.getHours() === 5 && d.getMinutes() === 30 && d.getSeconds() === 0);
   if (isMidnight) return '';
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+async function inlineLocalImageUri(uri?: string): Promise<string> {
+  if (!uri || typeof uri !== 'string') return '';
+  const trimmed = uri.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('file://') || trimmed.startsWith('content://')) {
+    try {
+      const base64 = await FileSystem.readAsStringAsync(trimmed, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      const lower = trimmed.toLowerCase();
+      const mime = lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+        ? 'image/jpeg'
+        : lower.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/png';
+      return `data:${mime};base64,${base64}`;
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
 }
 
 export const customerShareService = {
@@ -53,6 +119,7 @@ export const customerShareService = {
       const compAddress = company.address || cfg.customAddress?.trim() || '';
       const custName = data.customer.name.endsWith('அவர்கள்') ? data.customer.name : `${data.customer.name} அவர்கள்`;
       const netDue = data.summary.netBalanceDue;
+      const isPaid = (netDue || 0) <= 0;
       const invocation = cfg.invocationText || '|| ஸ்ரீ சொக்கநாச்சி அம்மன் துணை ||';
       const rawTitle = (cfg.titleEnglish || '').trim();
       const estTitle = (!rawTitle || rawTitle.toUpperCase() === 'ESTEEMATE') ? 'ESTIMATE' : rawTitle;
@@ -64,7 +131,7 @@ export const customerShareService = {
       if (compAddress) msg += `📍 ${compAddress}\n`;
       msg += `━━━━━━━━━━━━━━━━━━━━━━\n`;
       msg += `👤 *திரு. ${custName}*\n`;
-      if (data.customer.address) msg += `📍 ${data.customer.address}\n`;
+      if (data.customer.address) msg += `${formatCustomerAddressWithIcon(data.customer.address)}\n`;
       msg += `📅 தேதி: ${formatDate(new Date())}\n`;
       msg += `━━━━━━━━━━━━━━━━━━━━━━\n`;
       msg += `📋 *கணக்கு விவரங்கள் (பற்று - வரவு):*\n\n`;
@@ -88,11 +155,19 @@ export const customerShareService = {
           }
           msg += `   🔴 பற்று: +${formatCurrency(l.amount)} | பாக்கி: ${formatCurrency(l.balance)}\n\n`;
         } else if (l.type === 'payment') {
-          msg += `${idx + 1}. [${dmy}] 💳 ${l.description || 'ரொக்கம் வரவு'}\n`;
+          const bd = getPaymentDiscountBreakdown(l);
+          msg += `${idx + 1}. [${dmy}] 💳 ${bd.cleanDescription || 'ரொக்கம் வரவு'}\n`;
+          if (bd.hasDiscount) {
+            if (bd.paidReceived > 0) {
+              msg += `   • Paid: ${formatCurrency(bd.paidReceived)} + Disc: ${formatCurrency(bd.discount)} = ${formatCurrency(bd.creditTotal)}\n`;
+            } else {
+              msg += `   • Discount Applied: ${formatCurrency(bd.discount)}\n`;
+            }
+          }
           if (l.notes) {
             msg += `   📝 notes: ${l.notes}\n`;
           }
-          msg += `   🟢 வரவு: -${formatCurrency(l.paid)} | பாக்கி: ${formatCurrency(l.balance)}\n\n`;
+          msg += `   🟢 வரவு: -${formatCurrency(bd.creditTotal)} | பாக்கி: ${formatCurrency(l.balance)}\n\n`;
         } else if (l.type === 'opening') {
           msg += `${idx + 1}. 📌 *${l.description || 'முந்தைய பாக்கி (Old Balance Due)'}:* +${formatCurrency(l.amount)}\n`;
           if (l.notes) {
@@ -117,7 +192,7 @@ export const customerShareService = {
       msg += `💰 *இறுதி பாக்கி:* ${netDue > 0 ? formatCurrency(netDue) : netDue < 0 ? `+${formatCurrency(Math.abs(netDue))} (முன்பணம் வரவு)` : 'கணக்கு முடிந்தது ✅'}\n`;
       msg += `━━━━━━━━━━━━━━━━━━━━━━\n`;
 
-      const showBank = (cfg.showBankDetails !== false) && (settings?.includeBankDetails !== false);
+      const showBank = (cfg.showBankDetails !== false) && (settings?.includeBankDetails !== false) && !isPaid;
       const activeBankAcc = settings?.bankAccounts?.find((a: any) => a.id === settings.selectedBankAccountId) || settings?.bankAccounts?.[0];
       const bankName = settings?.bankName || activeBankAcc?.bankName || template?.bankName || company?.bankName || '';
       const accountNo = settings?.accountNo || activeBankAcc?.accountNo || template?.accountNo || company?.accountNo || '';
@@ -245,27 +320,10 @@ export const customerShareService = {
   ): Promise<boolean> {
     try {
       const text = this.formatCustomerShareText(data, company, settings, customTemplate, undefined, formatType);
-      const primaryPhoneRaw = (data.customer.phoneNumbers?.[0] || data.customer.phone || '').split(/[,/|]+/)[0].trim();
-      const cleanPhone = primaryPhoneRaw.replace(/[^0-9]/g, '');
+      const { digits: cleanPhone, formattedWhatsApp } = resolvePrimaryCustomerPhone(data.customer);
 
       if (via === 'whatsapp') {
-        const formattedPhone = cleanPhone ? (cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone) : '';
-        const url = formattedPhone
-          ? `whatsapp://send?phone=${formattedPhone}&text=${encodeURIComponent(text)}`
-          : `whatsapp://send?text=${encodeURIComponent(text)}`;
-
-        const canOpen = await Linking.canOpenURL(url);
-        if (canOpen) {
-          await Linking.openURL(url);
-          return true;
-        } else {
-          // Fallback to web WhatsApp link
-          const webUrl = formattedPhone
-            ? `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(text)}`
-            : `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-          await Linking.openURL(webUrl);
-          return true;
-        }
+        return await openWhatsAppChat(formattedWhatsApp, text);
       }
 
       if (via === 'sms') {
@@ -336,15 +394,22 @@ export const customerShareService = {
     `).join('');
 
     const ledgerRows = (data.ledger || []).map((l, idx) => {
-      const creditVal = l.type === 'payment' ? (l.paid || l.amount || 0) : (l.paid || 0);
+      const bd = getPaymentDiscountBreakdown(l);
+      const creditVal = l.type === 'payment' ? bd.creditTotal : (l.paid || 0);
       const debitVal = l.type === 'payment' ? 0 : (l.amount || 0);
+      const paymentDiscHtml = l.type === 'payment' && bd.hasDiscount
+        ? bd.paidReceived > 0
+          ? `<div style="font-size: 9.5px; color: #059669; font-weight: 700; margin-top: 1px;">Paid: ₹${bd.paidReceived.toLocaleString('en-IN')} + Disc: ₹${bd.discount.toLocaleString('en-IN')} = ₹${bd.creditTotal.toLocaleString('en-IN')}</div>`
+          : `<div style="font-size: 9.5px; color: #059669; font-weight: 700; margin-top: 1px;">Discount Applied: ₹${bd.discount.toLocaleString('en-IN')}</div>`
+        : '';
 
       return `
           <td style="padding: 10px; border-bottom: 1px solid #E2E8F0; font-size: 12px; color: #475569; vertical-align: top;">
             ${l.type === 'opening' ? '' : `<div>${formatDate(l.date)}</div>${formatTime(l.date) ? `<div style="font-size: 10px; color: #94A3B8; margin-top: 2px;">🕒 ${formatTime(l.date)}</div>` : ''}`}
           </td>
           <td style="padding: 10px; border-bottom: 1px solid #E2E8F0; font-size: 12px; font-weight: 600; color: #0F172A; vertical-align: top;">
-            <div>${l.description}</div>
+            <div>${l.type === 'payment' ? bd.cleanDescription : l.description}</div>
+            ${paymentDiscHtml}
             ${l.notes ? `<div style="font-size: 10px; color: #64748B; font-weight: 400; font-style: italic; margin-top: 2px;">📝 notes: ${l.notes}</div>` : ''}
           </td>
           <td style="padding: 10px; border-bottom: 1px solid #E2E8F0; font-size: 12px; text-align: center; vertical-align: top;">
@@ -430,7 +495,7 @@ export const customerShareService = {
               <div class="info-title">${isTamil ? labels.customerDetails : 'Statement For (Client Profile)'}</div>
               <div class="info-name">${data.customer.name.endsWith('அவர்கள்') ? `${data.customer.name.replace(/\s+அவர்கள்$/, '')} <span style="font-size: 11px; font-weight: 500; color: #64748B;">அவர்கள்</span>` : data.customer.name} ${data.customer.isSpecial ? '⭐ (Special Client)' : ''}</div>
               ${formatCustomerPhonesDisplay(data.customer.phone, data.customer.phoneNumbers) ? `<div class="info-text">📞 ${labels.phone}: ${formatCustomerPhonesDisplay(data.customer.phone, data.customer.phoneNumbers)}</div>` : ''}
-              ${data.customer.address ? `<div class="info-text">📍 ${labels.address}: ${data.customer.address}</div>` : ''}
+              ${data.customer.address ? `<div class="info-text">${formatCustomerAddressWithIcon(data.customer.address, labels.address)}</div>` : ''}
               ${showGst && data.customer.gstin ? `<div class="info-text">🏷️ GSTIN: ${data.customer.gstin}</div>` : ''}
             </div>
           </div>
@@ -581,13 +646,9 @@ export const customerShareService = {
     const totalDebit = ledger
       .filter((l) => l.type === 'order' || l.type === 'opening')
       .reduce((sum, l) => sum + (l.amount || 0), 0);
-    const totalCredit = ledger.reduce((sum, l) => {
-      const isPay = l.type === 'payment';
-      const raw = Number(l.paid || 0);
-      const d = isPay ? Number(l.discountAmount || 0) : 0;
-      const c = (raw >= (l.paymentReceived || 0) + d && d > 0) ? raw : (raw + d);
-      return sum + c;
-    }, 0);
+    const totalCredit = ledger.reduce((sum, l) => sum + getPaymentDiscountBreakdown(l).creditTotal, 0);
+    const totalPaymentDiscount = ledger.reduce((sum, l) => sum + getPaymentDiscountBreakdown(l).discount, 0);
+    const totalCashPaid = Math.max(0, totalCredit - totalPaymentDiscount);
     const netDue = data.summary.netBalanceDue;
     const isPaid = (netDue || 0) <= 0;
 
@@ -625,7 +686,7 @@ export const customerShareService = {
       : `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(upiPayload)}`;
 
     // Bank Details setup
-    const showBank = (cfg.showBankDetails !== false) && (settings?.includeBankDetails !== false);
+    const showBank = (cfg.showBankDetails !== false) && (settings?.includeBankDetails !== false) && !isPaid;
     const activeBankAcc = settings?.bankAccounts?.find((a: any) => a.id === settings.selectedBankAccountId) || settings?.bankAccounts?.[0];
     const bankName = settings?.bankName || activeBankAcc?.bankName || template?.bankName || company?.bankName || '';
     const accountNo = settings?.accountNo || activeBankAcc?.accountNo || template?.accountNo || company?.accountNo || '';
@@ -649,17 +710,29 @@ export const customerShareService = {
       const dmy = !isNaN(d.getTime()) ? `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getFullYear()).slice(-2)}` : '';
 
       const debitVal = (isOrder || isOpening) ? Number(item.amount || 0) : 0;
-      const rawPaid = Number(item.paid || 0);
-      const disc = isPayment ? Number(item.discountAmount || 0) : 0;
-      const creditVal = (rawPaid >= (item.paymentReceived || 0) + disc && disc > 0)
-        ? rawPaid
-        : (rawPaid + disc);
+      const {
+        creditTotal: creditVal,
+        paidReceived,
+        discount: disc,
+        hasDiscount,
+        cleanDescription,
+      } = getPaymentDiscountBreakdown(item);
 
       let particulars = '';
       if (isOpening) {
         particulars = `<span style="color: ${t.highlightColor}; font-weight: 800;">${item.description || 'முந்தைய பாக்கி (Old Balance)'}</span>`;
       } else if (isPayment) {
-        particulars = `<span style="color: #047857; font-weight: 800;">💳 ${item.description || 'ரொக்கம் வரவு'}</span>${item.notes ? ` <span style="font-size: 11px; color: ${t.subTextColor}; font-style: italic;">(notes: ${item.notes})</span>` : ''}`;
+        const payIcon = cleanDescription.toLowerCase().includes('order')
+          ? '📦'
+          : cleanDescription.toLowerCase().includes('adjustment') || (hasDiscount && paidReceived <= 0)
+          ? '⚖️'
+          : '💳';
+        const discLinesHtml = hasDiscount
+          ? paidReceived > 0
+            ? `<div style="font-size: 9.5px; color: ${t.subTextColor}; font-weight: 700; margin-top: 1px;">Paid: ₹${paidReceived.toLocaleString('en-IN')} + Disc: ₹${disc.toLocaleString('en-IN')} = ₹${creditVal.toLocaleString('en-IN')}</div>`
+            : `<div style="font-size: 9.5px; color: #047857; font-weight: 700; margin-top: 1px;">Discount Applied: ₹${disc.toLocaleString('en-IN')}</div>`
+          : '';
+        particulars = `<span style="color: #047857; font-weight: 800; font-size: 11px;">${payIcon} ${cleanDescription || 'ரொக்கம் வரவு'}</span>${discLinesHtml}${item.notes ? ` <div style="font-size: 9.5px; color: ${t.subTextColor}; font-style: italic; margin-top: 1px;">notes: ${item.notes}</div>` : ''}`;
       } else {
         if (item.items && item.items.length > 0) {
           particulars = item.items.map(it => {
@@ -680,14 +753,18 @@ export const customerShareService = {
         }
       }
 
+      const cellPad = isPayment ? '3.5px 6px' : '5px 6px';
+      const particPad = isPayment ? '3.5px 8px' : '5px 8px';
+      const smallPad = isPayment ? '3.5px 4px' : '5px 4px';
+
       return `
         <tr style="border-bottom: 1px solid ${t.gridLineColor}; font-size: 12px; ${index % 2 === 1 ? `background-color: ${t.headerBg}30;` : ''}">
-          <td style="padding: 7px 4px; text-align: center; border-right: 1px solid ${t.gridLineColor}; font-weight: 700;">${isOpening ? '-' : (ledger.slice(0, index).filter(x => x.type !== 'opening').length + 1)}</td>
-          <td style="padding: 7px 4px; text-align: center; border-right: 1px solid ${t.gridLineColor}; white-space: nowrap; font-size: 11px;">${isOpening ? '' : dmy}</td>
-          <td style="padding: 7px 8px; border-right: 1px solid ${t.gridLineColor};">${particulars}</td>
-          <td style="padding: 7px 6px; text-align: right; border-right: 1px solid ${t.gridLineColor}; color: ${debitVal ? '#64748B' : t.subTextColor}; font-weight: ${debitVal ? '700' : '400'}; white-space: nowrap;">${debitVal ? formatCurrency(debitVal) : '-'}</td>
-          <td style="padding: 7px 6px; text-align: right; border-right: 1px solid ${t.gridLineColor}; color: ${creditVal ? '#047857' : t.subTextColor}; font-weight: ${creditVal ? '800' : '400'}; white-space: nowrap;">${creditVal ? formatCurrency(creditVal) : '-'}</td>
-          <td style="padding: 7px 6px; text-align: right; color: ${item.balance ? t.highlightColor : t.inkColor}; font-weight: 700; white-space: nowrap;">${item.balance !== undefined ? formatCurrency(item.balance) : '-'}</td>
+          <td style="padding: ${smallPad}; text-align: center; border-right: 1px solid ${t.gridLineColor}; font-weight: 700;">${isOpening ? '-' : (ledger.slice(0, index).filter(x => x.type !== 'opening').length + 1)}</td>
+          <td style="padding: ${smallPad}; text-align: center; border-right: 1px solid ${t.gridLineColor}; white-space: nowrap; font-size: 11px;">${isOpening ? '' : dmy}</td>
+          <td style="padding: ${particPad}; border-right: 1px solid ${t.gridLineColor};">${particulars}</td>
+          <td style="padding: ${cellPad}; text-align: right; border-right: 1px solid ${t.gridLineColor}; color: ${debitVal ? '#64748B' : t.subTextColor}; font-weight: ${debitVal ? '700' : '400'}; white-space: nowrap;">${debitVal ? formatCurrency(debitVal) : '-'}</td>
+          <td style="padding: ${cellPad}; text-align: right; border-right: 1px solid ${t.gridLineColor}; color: ${creditVal ? '#047857' : t.subTextColor}; font-weight: ${creditVal ? '800' : '400'}; white-space: nowrap;">${creditVal ? formatCurrency(creditVal) : '-'}</td>
+          <td style="padding: ${cellPad}; text-align: right; color: ${item.balance ? t.highlightColor : t.inkColor}; font-weight: 700; white-space: nowrap;">${item.balance !== undefined ? formatCurrency(item.balance) : '-'}</td>
         </tr>
       `;
     }).join('');
@@ -699,14 +776,16 @@ export const customerShareService = {
         <meta charset="utf-8" />
         <title>ESTIMATE - ${customerName}</title>
         <style>
-          @page { size: A4; margin: 12mm; }
-          body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: ${t.inkColor}; margin: 0; padding: 10px; background: #FFFFFF; }
-          .outer-frame { border: 2.5px solid ${t.lineColor}; border-radius: 8px; padding: 3px; background: ${t.paperBg}; }
+          @page { size: A4; margin: 10mm; }
+          body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: ${t.inkColor}; margin: 0; padding: 4px; background: #FFFFFF; }
+          .outer-frame { border: 2.5px solid ${t.lineColor}; border-radius: 8px; padding: 3px; background: ${t.paperBg}; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+          .inner-frame { padding: 8px 10px; }
           .top-bar { position: relative; text-align: center; margin-bottom: 6px; min-height: 24px; }
           .top-logo { position: absolute; left: 0; top: 0; }
           .logo-img { max-width: 75px; max-height: 68px; object-fit: contain; border-radius: 6px; }
           .invocation { color: ${invocationColor}; font-weight: 900; font-size: ${cfg.invocationFontSize || 15}px; letter-spacing: 0.6px; display: inline-block; }
           .top-phones { position: absolute; right: 0; top: 0; font-size: 13px; font-weight: 800; color: ${t.inkColor}; text-align: right; }
+          .company-block { text-align: center; margin-bottom: 4px; }
           .company-name { font-size: ${cfg.companyNameFontSize || 21}px; font-weight: 900; color: ${cfg.companyNameColor || t.inkColor}; margin: 0 0 2px 0; }
           .company-address { font-size: ${cfg.companyAddressFontSize || 12}px; color: ${cfg.companyAddressColor || t.subTextColor}; line-height: 1.4; }
           .title-row { margin-bottom: 8px; text-align: center; }
@@ -716,14 +795,17 @@ export const customerShareService = {
           .stamp-title { font-size: 13px; font-weight: 900; color: ${t.stampColor}; letter-spacing: 1px; }
           .stamp-sub { font-size: 9px; font-weight: 800; color: ${t.stampColor}; }
           .meta-row { display: flex; justify-content: space-between; border-top: 1px solid ${t.lineColor}; border-bottom: 1px solid ${t.lineColor}; padding: 6px 8px; margin-bottom: 10px; font-size: 13px; font-weight: 800; background: ${t.headerBg}40; border-radius: 4px; }
-          .customer-box { border-bottom: 1px solid ${t.gridLineColor}; padding-bottom: 8px; margin-bottom: 12px; font-size: 13px; }
+          .customer-box { border-bottom: 1px solid ${t.gridLineColor}; padding-bottom: 8px; margin-bottom: 10px; font-size: 13px; }
           .customer-name { font-size: 16px; font-weight: 900; color: ${t.inkColor}; }
-          table { width: 100%; border-collapse: collapse; border: 1.5px solid ${t.lineColor}; margin-bottom: 8px; border-radius: 4px; overflow: hidden; }
-          th { background: ${t.headerBg}; color: ${t.inkColor}; font-size: 12px; font-weight: 900; padding: 8px 4px; border-bottom: 1.5px solid ${t.lineColor}; border-right: 1px solid ${t.lineColor}; text-align: center; }
+          table { width: 100%; border-collapse: collapse; border: 1.5px solid ${t.lineColor}; margin-bottom: 8px; border-radius: 4px; }
+          thead { display: table-header-group; }
+          tr { page-break-inside: avoid; break-inside: avoid; }
+          th { background: ${t.headerBg}; color: ${t.inkColor}; font-size: 12px; font-weight: 900; padding: 7px 4px; border-bottom: 1.5px solid ${t.lineColor}; border-right: 1px solid ${t.lineColor}; text-align: center; }
           th:last-child { border-right: none; }
           .total-row { background: ${t.totalRowBg}; font-weight: 900; border-top: 1.5px solid ${t.lineColor}; font-size: 13px; }
-          .total-row td { padding: 8px 6px; border-right: 1px solid ${t.lineColor}; }
+          .total-row td { padding: 7px 6px; border-right: 1px solid ${t.lineColor}; }
           .total-row td:last-child { border-right: none; }
+          .summary-footer-block { page-break-inside: avoid; break-inside: avoid; }
           .double-line { border-top: 1px solid ${t.lineColor}; border-bottom: 1px solid ${t.lineColor}; height: 3px; margin: 2px 0 8px 0; }
           .net-due-box { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: 6px; margin-bottom: 16px; font-size: 15px; font-weight: 900; background: ${netDue > 0 ? t.dueBg : '#ECFDF5'}; color: ${netDue > 0 ? t.dueColor : '#047857'}; border: 1.5px solid ${netDue > 0 ? t.dueColor : '#10B981'}; }
           .footer-box { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 14px; }
@@ -746,7 +828,7 @@ export const customerShareService = {
             <div class="top-bar">
               ${showLogo && effectiveLogoUri ? `
                 <div class="top-logo">
-                  <img src="${effectiveLogoUri}" class="logo-img" />
+                  <img src="${effectiveLogoUri}" class="logo-img" onerror="this.style.display='none'" />
                 </div>
               ` : ''}
               <div class="invocation">${effectiveInvocation}</div>
@@ -767,7 +849,7 @@ export const customerShareService = {
             </div>
             <div class="customer-box">
               <div class="customer-name">${customerNameHtml}</div>
-              ${customerAddress ? `<div style="margin-top: 3px; color: ${t.subTextColor};">📍 ${customerAddress}</div>` : ''}
+              ${customerAddress ? `<div style="margin-top: 3px; color: ${t.subTextColor};">${formatCustomerAddressWithIcon(customerAddress)}</div>` : ''}
               ${customerPhones ? `<div style="margin-top: 3px; color: ${t.subTextColor};">📱 ${customerPhones}</div>` : ''}
             </div>
             <table>
@@ -784,7 +866,10 @@ export const customerShareService = {
               <tbody>
                 ${rowsHtml}
                 <tr class="total-row">
-                  <td colspan="3" style="text-align: center;">மொத்தம் (ACCOUNT TOTALS)</td>
+                  <td colspan="3" style="text-align: center;">
+                    <div>மொத்தம் (ACCOUNT TOTALS)</div>
+                    ${totalPaymentDiscount > 0 ? `<div style="font-size: 10px; color: #047857; font-weight: 700; margin-top: 2px;">Paid: ₹${totalCashPaid.toLocaleString('en-IN')} + Disc: ₹${totalPaymentDiscount.toLocaleString('en-IN')} = ₹${totalCredit.toLocaleString('en-IN')}</div>` : ''}
+                  </td>
                   <td style="text-align: right; color: #64748B; font-weight: 800; white-space: nowrap;">${formatCurrency(totalDebit)}</td>
                   <td style="text-align: right; color: #047857; white-space: nowrap;">${formatCurrency(totalCredit)}</td>
                   <td style="text-align: right; color: ${t.highlightColor}; font-weight: 900; white-space: nowrap;">${formatCurrency(netDue)}</td>
@@ -792,6 +877,7 @@ export const customerShareService = {
               </tbody>
             </table>
 
+            <div class="summary-footer-block">
             <div class="double-line"></div>
 
             <div class="net-due-box">
@@ -828,8 +914,8 @@ export const customerShareService = {
                 ` : ''}
                 ${cfg.showGoodsAcknowledgment !== false ? (
                   cfg.footerNotes ? (
-                    cfg.footerNotes.split('\n').filter(Boolean).map(line =>
-                      `<div class="footer-note" style="margin-bottom: 2px;">${line.trim().startsWith('•') ? line.trim() : `• ${line.trim()}`}</div>`
+                    cfg.footerNotes.split('\n').map(l => l.trim()).filter(Boolean).map(line =>
+                      `<div class="footer-note" style="margin-bottom: 2px;">${line.startsWith('•') ? line : `• ${line}`}</div>`
                     ).join('')
                   ) : `
                     <div class="footer-note">• சரக்குகள் சரியான முறையில் கிடைக்கப்பெற்றது.</div>
@@ -841,7 +927,7 @@ export const customerShareService = {
 
                 ${effectiveSignatureUri ? `
                   <div style="text-align: center; margin-bottom: 2px;">
-                    <img src="${effectiveSignatureUri}" style="max-height: 44px; max-width: 130px; object-fit: contain;" />
+                    <img src="${effectiveSignatureUri}" style="max-height: 44px; max-width: 130px; object-fit: contain;" onerror="this.style.display='none'" />
                   </div>
                 ` : ''}
                 <div class="sig-line"></div>
@@ -849,11 +935,120 @@ export const customerShareService = {
                 <div style="font-size: 8.5px; color: ${t.subTextColor};">Authorized Signatory</div>
               </div>
             </div>
+            </div>
           </div>
         </div>
       </body>
       </html>
     `;
+  },
+
+  /**
+   * Share an Image or PDF file directly to the customer's primary WhatsApp chat.
+   */
+  async shareFileDirectToWhatsApp(
+    fileUri: string,
+    mimeType: 'image/png' | 'application/pdf',
+    data: CustomerShareData,
+    captionText?: string
+  ): Promise<boolean> {
+    const { raw, formattedWhatsApp } = resolvePrimaryCustomerPhone(data.customer);
+    if (!formattedWhatsApp) {
+      Alert.alert(
+        'No Primary Phone Number',
+        'This customer has no phone number saved. Add a phone number in their profile or uncheck Direct WhatsApp to share normally.'
+      );
+      return false;
+    }
+
+    if (Platform.OS === 'android' && NativeModules.WhatsAppShare?.sendFileToWhatsApp) {
+      try {
+        let uriForIntent = fileUri;
+        if (fileUri.startsWith('file://')) {
+          try {
+            uriForIntent = await FileSystem.getContentUriAsync(fileUri);
+          } catch {
+            uriForIntent = fileUri;
+          }
+        }
+        await NativeModules.WhatsAppShare.sendFileToWhatsApp(
+          uriForIntent,
+          mimeType,
+          formattedWhatsApp,
+          captionText || ''
+        );
+        return true;
+      } catch (err: any) {
+        if (err?.code === 'WHATSAPP_NOT_INSTALLED') {
+          Alert.alert(
+            'WhatsApp Not Found',
+            'WhatsApp is not installed on this device. Opening System Share instead.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'System Share',
+                onPress: () => {
+                  Sharing.shareAsync(fileUri, {
+                    mimeType,
+                    UTI: mimeType === 'application/pdf' ? 'com.adobe.pdf' : 'public.png',
+                  });
+                },
+              },
+            ]
+          );
+          return false;
+        }
+        console.warn('Native WhatsAppShare failed, using fallback:', err);
+      }
+    }
+
+    // Fallback when native WhatsAppShare module is unavailable (e.g., before APK rebuild, iOS, or web)
+    if (mimeType === 'image/png' && Platform.OS !== 'web') {
+      let savedToGallery = false;
+      try {
+        const MediaLibrary = await import('expo-media-library');
+        const perm = await MediaLibrary.requestPermissionsAsync();
+        if (perm.granted) {
+          await MediaLibrary.createAssetAsync(fileUri);
+          savedToGallery = true;
+        }
+      } catch (mediaErr) {
+        console.warn('MediaLibrary fallback save skipped:', mediaErr);
+      }
+
+      if (savedToGallery) {
+        await openWhatsAppChat(formattedWhatsApp, captionText);
+        return true;
+      }
+    }
+
+    if (Platform.OS === 'web') {
+      await openWhatsAppChat(formattedWhatsApp, captionText);
+      return true;
+    }
+
+    Alert.alert(
+      'Direct WhatsApp Chat',
+      `Opening WhatsApp chat for ${raw || formattedWhatsApp} requires rebuilding the Android app once for direct file attachment. Choose an option below:`,
+      [
+        {
+          text: 'Open WhatsApp Chat',
+          onPress: () => {
+            openWhatsAppChat(formattedWhatsApp, captionText);
+          },
+        },
+        {
+          text: 'System Share File',
+          onPress: () => {
+            Sharing.shareAsync(fileUri, {
+              mimeType,
+              UTI: mimeType === 'application/pdf' ? 'com.adobe.pdf' : 'public.png',
+            });
+          },
+        },
+      ]
+    );
+    return false;
   },
 
   /**
@@ -867,12 +1062,57 @@ export const customerShareService = {
     formatType: 'standard' | 'appa_estimate' = 'standard',
     billTheme: string = 'classic',
     billNo: string = '1',
-    customAppaSettings?: Partial<AppaEstimateBillSettings>
+    customAppaSettings?: Partial<AppaEstimateBillSettings>,
+    directToWhatsApp: boolean = false
   ): Promise<boolean> {
     try {
+      const [
+        inlinedCompanyLogo,
+        inlinedCompanySig,
+        inlinedTemplateSig,
+        inlinedAppaLogo,
+        inlinedAppaSig,
+        inlinedCustomLogo,
+        inlinedCustomSig,
+      ] = await Promise.all([
+        inlineLocalImageUri(company?.logoUrl),
+        inlineLocalImageUri(company?.signatureUrl),
+        inlineLocalImageUri((template as any)?.signatureImageUri),
+        inlineLocalImageUri(template?.appaBillSettings?.companyLogoUri),
+        inlineLocalImageUri(template?.appaBillSettings?.signatureImageUri),
+        inlineLocalImageUri(customAppaSettings?.companyLogoUri),
+        inlineLocalImageUri(customAppaSettings?.signatureImageUri),
+      ]);
+
+      const resolvedCompany = {
+        ...(company || {}),
+        logoUrl: inlinedCompanyLogo || company?.logoUrl,
+        signatureUrl: inlinedCompanySig || company?.signatureUrl,
+      };
+      const resolvedTemplate = template
+        ? {
+            ...template,
+            signatureImageUri: inlinedTemplateSig || (template as any)?.signatureImageUri,
+            appaBillSettings: template.appaBillSettings
+              ? {
+                  ...template.appaBillSettings,
+                  companyLogoUri: inlinedAppaLogo || template.appaBillSettings.companyLogoUri,
+                  signatureImageUri: inlinedAppaSig || template.appaBillSettings.signatureImageUri,
+                }
+              : template.appaBillSettings,
+          }
+        : template;
+      const resolvedCustomAppa = customAppaSettings
+        ? {
+            ...customAppaSettings,
+            companyLogoUri: inlinedCustomLogo || customAppaSettings.companyLogoUri,
+            signatureImageUri: inlinedCustomSig || customAppaSettings.signatureImageUri,
+          }
+        : customAppaSettings;
+
       const html = formatType === 'appa_estimate'
-        ? this.generateAppaEstimateHtml(data, company, settings, template, billNo, billTheme, customAppaSettings)
-        : this.generateCustomerStatementHtml(data, company, settings, template);
+        ? this.generateAppaEstimateHtml(data, resolvedCompany, settings, resolvedTemplate, billNo, billTheme, resolvedCustomAppa)
+        : this.generateCustomerStatementHtml(data, resolvedCompany, settings, resolvedTemplate);
       const printResult = await Print.printToFileAsync({
         html,
         base64: true,
@@ -902,6 +1142,10 @@ export const customerShareService = {
             console.warn('Fallback copyAsync failed, using raw URI:', copyErr);
           }
         }
+      }
+
+      if (directToWhatsApp) {
+        return await this.shareFileDirectToWhatsApp(shareUri, 'application/pdf', data);
       }
 
       if (await Sharing.isAvailableAsync()) {

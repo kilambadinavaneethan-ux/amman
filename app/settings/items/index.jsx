@@ -4,12 +4,12 @@ import { useRouter, useLocalSearchParams } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
 import { collection, onSnapshot } from "firebase/firestore";
 import { db } from "../../../src/config/firebase";
-import { ItemContext } from "../../context/ItemContext";
-import { UserContext } from "../../context/UserContext";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import BackButton from "../../components/BackButton";
-import { useTheme } from "../../context/ThemeContext";
-import { useScrollRestoration } from "../../context/ScrollContext";
+import { ItemContext } from "../../../src/context/ItemContext";
+import { UserContext } from "../../../src/context/UserContext";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import BackButton from "../../../src/components/BackButton";
+import { useTheme } from "../../../src/context/ThemeContext";
+import { useScrollRestoration } from "../../../src/context/ScrollContext";
 
 const RATE_TYPE_FILTERS = [
   { label: "All Items", value: "All" },

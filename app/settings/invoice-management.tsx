@@ -18,9 +18,9 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { listLocalImages, saveImageToLocalFolder, LocalImageFile } from '../../src/services/localImageStorageService';
-import { useTheme } from '../context/ThemeContext';
-import { UserContext } from '../context/UserContext';
-import ProtectedRoute from '../components/ProtectedRoute';
+import { useTheme } from '../../src/context/ThemeContext';
+import { UserContext } from '../../src/context/UserContext';
+import ProtectedRoute from '../../src/components/ProtectedRoute';
 import { useResponsive } from '../../utils/responsive';
 import {
   DEFAULT_INVOICE_TEMPLATE,

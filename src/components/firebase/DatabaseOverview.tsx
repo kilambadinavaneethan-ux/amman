@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { View, Text, StyleSheet, ActivityIndicator, Pressable, TextInput } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useTheme } from "../../../app/context/ThemeContext";
+import { useTheme } from "../../context/ThemeContext";
 import { DatabaseStats } from "../../services/firebase/firebaseStatsService";
 import { CollectionCategory } from "../../services/backupService";
 

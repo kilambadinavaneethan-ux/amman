@@ -40,16 +40,16 @@ import {
   type UnifiedProductionLog,
 } from '../../src/services/sharing/productionReportService';
 import { useResponsive } from '../../utils/responsive';
-import { BackButton } from '../components/BackButton';
-import EasyCalendarModal from '../components/EasyCalendarModal';
-import ProtectedRoute from '../components/ProtectedRoute';
-import { ItemContext } from '../context/ItemContext';
-import { OrderContext } from '../context/OrderContext';
-import { RawMaterialContext } from '../context/RawMaterialContext';
-import { useScrollRestoration } from '../context/ScrollContext';
-import { useTheme } from '../context/ThemeContext';
-import { UserContext } from '../context/UserContext';
-import { WorkerContext } from '../context/WorkerContext';
+import { BackButton } from '../../src/components/BackButton';
+import EasyCalendarModal from '../../src/components/EasyCalendarModal';
+import ProtectedRoute from '../../src/components/ProtectedRoute';
+import { ItemContext } from '../../src/context/ItemContext';
+import { OrderContext } from '../../src/context/OrderContext';
+import { RawMaterialContext } from '../../src/context/RawMaterialContext';
+import { useScrollRestoration } from '../../src/context/ScrollContext';
+import { useTheme } from '../../src/context/ThemeContext';
+import { UserContext } from '../../src/context/UserContext';
+import { WorkerContext } from '../../src/context/WorkerContext';
 
 const PERIOD_OPTIONS: {
   id: ReportPeriod;

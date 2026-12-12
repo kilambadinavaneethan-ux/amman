@@ -25,9 +25,9 @@ import {
 } from "react-native";
 import { db, normalizeDateValue } from "../../../src/config/firebase";
 import { useResponsive } from "../../../utils/responsive";
-import BackButton from "../../components/BackButton";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import { useTheme } from "../../context/ThemeContext";
+import BackButton from "../../../src/components/BackButton";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import { useTheme } from "../../../src/context/ThemeContext";
 
 const CARD_CATEGORIES = [
   { id: "All", label: "All Cards", icon: "badge" },

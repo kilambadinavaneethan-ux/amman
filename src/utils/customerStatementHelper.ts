@@ -24,6 +24,73 @@ export function formatShareStatementSubtitle(subtitle?: string, method?: string 
   return subtitle;
 }
 
+export interface PaymentDiscountBreakdown {
+  creditTotal: number;
+  paidReceived: number;
+  discount: number;
+  hasDiscount: boolean;
+  cleanDescription: string;
+}
+
+/**
+ * Computes consistent paid, discount, and total credit amounts for a ledger payment row
+ * and strips inline "(Disc: ...)" text when displaying explicit breakdown lines.
+ */
+export function getPaymentDiscountBreakdown(item: any): PaymentDiscountBreakdown {
+  const isPayment = item?.type === 'payment';
+  const discount = isPayment ? roundCurrency(Number(item?.discountAmount || 0)) : 0;
+  const rawPaid = roundCurrency(
+    isPayment
+      ? Number(item?.paid ?? item?.amount ?? 0)
+      : Number(item?.paid ?? 0)
+  );
+  const hasExplicitReceived = item?.paymentReceived !== undefined && item?.paymentReceived !== null;
+  const explicitReceived = hasExplicitReceived ? roundCurrency(Number(item.paymentReceived || 0)) : null;
+
+  let creditTotal = rawPaid;
+  if (isPayment && discount > 0) {
+    if (explicitReceived !== null) {
+      creditTotal = rawPaid >= roundCurrency(explicitReceived + discount)
+        ? rawPaid
+        : roundCurrency(explicitReceived + discount);
+    } else {
+      creditTotal = roundCurrency(rawPaid + discount);
+    }
+  }
+
+  const paidReceived = discount > 0
+    ? roundCurrency(Math.max(0, creditTotal - discount))
+    : creditTotal;
+
+  const rawDesc = String(item?.description || '').trim();
+  const strippedDesc = rawDesc.replace(/\s*\(Disc:\s*[^)]+\)\s*$/i, '').trim();
+  const cleanDescription = discount > 0
+    ? (paidReceived > 0 ? (strippedDesc || 'Payment') : (strippedDesc || 'Balance Discount'))
+    : rawDesc;
+
+  return {
+    creditTotal,
+    paidReceived,
+    discount,
+    hasDiscount: isPayment && discount > 0,
+    cleanDescription,
+  };
+}
+
+/**
+ * Formats a customer address or entity role fallback with an appropriate icon:
+ * location pin is used only for actual addresses, while role labels get role icons.
+ */
+export function formatCustomerAddressWithIcon(address?: string | null, addressLabel?: string): string {
+  const trimmed = String(address || '').trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'delivery partner') return `🚚 ${trimmed}`;
+  if (lower === 'worker') return `👷 ${trimmed}`;
+  if (lower === 'supplier') return `🏭 ${trimmed}`;
+  return addressLabel ? `📍 ${addressLabel}: ${trimmed}` : `📍 ${trimmed}`;
+}
+
 /**
  * Builds standard CustomerShareData for Customer Statement generation (WhatsApp, PDF, Image)
  * used across both Customer Profile and Customers List screens.

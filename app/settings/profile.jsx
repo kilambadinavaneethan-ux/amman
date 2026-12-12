@@ -15,11 +15,11 @@ import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import { UserContext } from "../context/UserContext";
-import { useTheme } from "../context/ThemeContext";
+import { UserContext } from "../../src/context/UserContext";
+import { useTheme } from "../../src/context/ThemeContext";
 import { useResponsive } from "../../utils/responsive";
-import ProtectedRoute from "../components/ProtectedRoute";
-import BackButton from "../components/BackButton";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import BackButton from "../../src/components/BackButton";
 import { saveImageToLocalFolder } from "../../src/services/localImageStorageService";
 
 function ProfileSettings() {

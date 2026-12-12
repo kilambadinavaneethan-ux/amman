@@ -124,30 +124,34 @@ export function buildItemAccountStatement(params: {
       materialLogs: scopedRawMaterialLogs,
       itemStockLogs: scopedStockLogs,
     });
-    return rmEntries.map((e) => ({
-      id: e.id,
-      source: e.source,
-      type: e.type,
-      label: e.label,
-      date: e.date,
-      timestamp: e.timestamp,
-      inQty: e.inQty,
-      outQty: e.outQty,
-      stockDelta: e.stockDelta,
-      previousStock: e.previousStock,
-      runningStock: e.runningStock,
-      unitValue: e.costPerUnit || costPrice,
-      totalValue: e.totalCost || roundCurrency(Math.abs(e.stockDelta) * costPrice),
-      costPerUnit: e.costPerUnit,
-      totalCost: e.totalCost,
-      amountPaid: e.amountPaid,
-      remainingBalance: e.remainingBalance,
-      supplierName: e.supplierName || null,
-      createdBy: e.originalLog?.createdBy || null,
-      notes: e.notes,
-      editable: false,
-      originalLog: e.originalLog,
-    }));
+    return rmEntries.map((e) => {
+      const isSale = e.type === "sale";
+      const fallbackRate = isSale ? (sellingRate || costPrice) : costPrice;
+      return {
+        id: e.id,
+        source: e.source,
+        type: e.type,
+        label: e.label,
+        date: e.date,
+        timestamp: e.timestamp,
+        inQty: e.inQty,
+        outQty: e.outQty,
+        stockDelta: e.stockDelta,
+        previousStock: e.previousStock,
+        runningStock: e.runningStock,
+        unitValue: e.costPerUnit || fallbackRate,
+        totalValue: e.totalCost || roundCurrency(Math.abs(e.stockDelta) * fallbackRate),
+        costPerUnit: e.costPerUnit,
+        totalCost: e.totalCost,
+        amountPaid: e.amountPaid,
+        remainingBalance: e.remainingBalance,
+        supplierName: e.supplierName || null,
+        createdBy: e.originalLog?.createdBy || null,
+        notes: e.notes,
+        editable: false,
+        originalLog: e.originalLog,
+      };
+    });
   }
 
   const rawEntries: Omit<ItemStatementEntry, "previousStock" | "runningStock">[] = [];

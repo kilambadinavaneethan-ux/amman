@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { UnscaledTextContext } from '../../../app/context/ThemeContext';
+import { UnscaledTextContext } from '../../context/ThemeContext';
 import {
   AppaBillTheme,
   AppaEstimateBillSettings,
@@ -11,6 +11,7 @@ import {
   ShareSettings,
   formatCustomerPhonesDisplay,
 } from '../../types/sharing';
+import { formatCustomerAddressWithIcon, getPaymentDiscountBreakdown } from '../../utils/customerStatementHelper';
 
 export type { AppaBillTheme };
 
@@ -233,12 +234,12 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
       .filter((l) => l.type === 'order' || l.type === 'opening')
       .reduce((sum, l) => sum + (l.amount || 0), 0);
     const totalCredit = ledger.reduce((sum, l) => {
-      const isPay = l.type === 'payment';
-      const raw = Number(l.paid || 0);
-      const d = isPay ? Number(l.discountAmount || 0) : 0;
-      const c = (raw >= (l.paymentReceived || 0) + d && d > 0) ? raw : (raw + d);
-      return sum + c;
+      return sum + getPaymentDiscountBreakdown(l).creditTotal;
     }, 0);
+    const totalPaymentDiscount = ledger.reduce((sum, l) => {
+      return sum + getPaymentDiscountBreakdown(l).discount;
+    }, 0);
+    const totalCashPaid = Math.max(0, totalCredit - totalPaymentDiscount);
     const netDue = data.summary.netBalanceDue;
     const isPaid = (netDue || 0) <= 0;
 
@@ -256,7 +257,7 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
       : `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(upiPayload)}`;
 
     // Bank Details setup
-    const showBank = (cfg.showBankDetails !== false) && (settings?.includeBankDetails !== false);
+    const showBank = (cfg.showBankDetails !== false) && (settings?.includeBankDetails !== false) && !isPaid;
     const activeBankAcc = settings?.bankAccounts?.find(a => a.id === settings.selectedBankAccountId) || settings?.bankAccounts?.[0];
     const bankName = settings?.bankName || activeBankAcc?.bankName || template?.bankName || company?.bankName || '';
     const accountNo = settings?.accountNo || activeBankAcc?.accountNo || template?.accountNo || company?.accountNo || '';
@@ -408,7 +409,7 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
                 </View>
                 {customerAddress ? (
                   <Text style={[styles.customerAddressText, { color: theme.subTextColor }]}>
-                    📍 {customerAddress}
+                    {formatCustomerAddressWithIcon(customerAddress)}
                   </Text>
                 ) : null}
                 {customerPhones ? (
@@ -463,17 +464,20 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
 
                     const dmy = formatDateDMY(item.date);
                     const debitVal = isOrder || isOpening ? Number(item.amount || 0) : 0;
-                    const rawPaid = Number(item.paid || 0);
-                    const disc = isPayment ? Number(item.discountAmount || 0) : 0;
-                    const creditVal = (rawPaid >= (item.paymentReceived || 0) + disc && disc > 0)
-                      ? rawPaid
-                      : (rawPaid + disc);
+                    const {
+                      creditTotal: creditVal,
+                      paidReceived,
+                      discount: disc,
+                      hasDiscount,
+                      cleanDescription,
+                    } = getPaymentDiscountBreakdown(item);
 
                     return (
                       <View
                         key={item.id || index}
                         style={[
                           styles.tableRow,
+                          isPayment && { paddingVertical: 3, minHeight: 26 },
                           { borderBottomColor: theme.gridLineColor },
                           index % 2 === 1 && { backgroundColor: theme.headerBg + '25' },
                         ]}
@@ -505,15 +509,26 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
                           ) : isPayment ? (
                             <View>
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                                <Text style={{ fontSize: 11, color: '#047857' }}>
-                                  {item.description?.toLowerCase().includes('order') ? '📦' : item.description?.toLowerCase().includes('adjustment') ? '⚖️' : '💳'}
+                                <Text style={{ fontSize: 10.5, color: '#047857' }}>
+                                  {cleanDescription.toLowerCase().includes('order')
+                                    ? '📦'
+                                    : cleanDescription.toLowerCase().includes('adjustment') || (hasDiscount && paidReceived <= 0)
+                                    ? '⚖️'
+                                    : '💳'}
                                 </Text>
-                                <Text style={[styles.rowCellText, { color: '#047857', fontWeight: '800' }]}>
-                                  {item.description || 'ரொக்கம் வரவு (Payment)'}
+                                <Text style={[styles.rowCellText, { fontSize: 10.5, lineHeight: 14, color: '#047857', fontWeight: '800' }]}>
+                                  {cleanDescription || 'ரொக்கம் வரவு (Payment)'}
                                 </Text>
                               </View>
+                              {hasDiscount ? (
+                                <Text style={{ fontSize: 9.5, lineHeight: 13, color: theme.subTextColor, fontWeight: '700', marginTop: 1 }}>
+                                  {paidReceived > 0
+                                    ? `Paid: ₹${paidReceived.toLocaleString('en-IN')} + Disc: ₹${disc.toLocaleString('en-IN')} = ₹${creditVal.toLocaleString('en-IN')}`
+                                    : `Discount Applied: ₹${disc.toLocaleString('en-IN')}`}
+                                </Text>
+                              ) : null}
                               {item.notes ? (
-                                <Text style={{ fontSize: 10, color: theme.subTextColor, fontStyle: 'italic', marginTop: 1 }}>
+                                <Text style={{ fontSize: 9.5, lineHeight: 13, color: theme.subTextColor, fontStyle: 'italic', marginTop: 1 }}>
                                   notes: {item.notes}
                                 </Text>
                               ) : null}
@@ -613,6 +628,11 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
                     <Text style={[styles.totalTitleText, { color: theme.inkColor, textAlign: 'center' }]}>
                       மொத்தம் (ACCOUNT TOTALS)
                     </Text>
+                    {totalPaymentDiscount > 0 ? (
+                      <Text style={{ fontSize: 9.5, color: '#047857', fontWeight: '700', textAlign: 'center', marginTop: 1 }}>
+                        Paid: ₹{totalCashPaid.toLocaleString('en-IN')} + Disc: ₹{totalPaymentDiscount.toLocaleString('en-IN')} = ₹{totalCredit.toLocaleString('en-IN')}
+                      </Text>
+                    ) : null}
                   </View>
                   <View style={[styles.colDebit, { borderRightColor: theme.lineColor }]}>
                     <Text

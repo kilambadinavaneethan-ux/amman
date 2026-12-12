@@ -1,7 +1,7 @@
 import React, { useMemo } from "react";
 import { View, Text, StyleSheet, Switch } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useTheme } from "../../app/context/ThemeContext";
+import { useTheme } from "../context/ThemeContext";
 
 interface CompulsoryNotesToggleCardProps {
   value: boolean;

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, Pressable, TextInput } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useTheme } from "../../app/context/ThemeContext";
+import { useTheme } from "../context/ThemeContext";
 
 export const RAW_MATERIAL_UNITS = [
   { label: "Bag", value: "bag" },

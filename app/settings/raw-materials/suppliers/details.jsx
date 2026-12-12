@@ -1,6 +1,6 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useResponsive } from "../../../../utils/responsive";
 import {
@@ -14,15 +14,15 @@ import {
   printSupplierStatement,
   shareSupplierStatementText,
 } from "../../../../src/services/sharing/supplierStatementService";
-import BackButton from "../../../components/BackButton";
-import EasyCalendarModal from "../../../components/EasyCalendarModal";
-import ProtectedRoute from "../../../components/ProtectedRoute";
-import { ItemContext } from "../../../context/ItemContext";
-import { OrderContext } from "../../../context/OrderContext";
-import { RawMaterialContext } from "../../../context/RawMaterialContext";
-import { RawMaterialSupplierContext } from "../../../context/RawMaterialSupplierContext";
-import { useTheme } from "../../../context/ThemeContext";
-import { UserContext } from "../../../context/UserContext";
+import BackButton from "../../../../src/components/BackButton";
+import EasyCalendarModal from "../../../../src/components/EasyCalendarModal";
+import ProtectedRoute from "../../../../src/components/ProtectedRoute";
+import { ItemContext } from "../../../../src/context/ItemContext";
+import { OrderContext } from "../../../../src/context/OrderContext";
+import { RawMaterialContext } from "../../../../src/context/RawMaterialContext";
+import { RawMaterialSupplierContext } from "../../../../src/context/RawMaterialSupplierContext";
+import { useTheme } from "../../../../src/context/ThemeContext";
+import { UserContext } from "../../../../src/context/UserContext";
 
 const STMT_TYPE_CONFIG = {
   opening: { label: "Opening Bal.", icon: "account-balance-wallet", color: "#4f46e5", bg: "#e0e7ff" },
@@ -52,10 +52,10 @@ function SupplierDetailsScreen() {
   const { id } = useLocalSearchParams();
 
   const { suppliers, deleteSupplier, updateSupplier } = useContext(RawMaterialSupplierContext);
-  const { logs, addTransaction, deleteTransaction, updateTransaction } = useContext(RawMaterialContext);
+  const { logs, loading: logsLoading, addTransaction, deleteTransaction, updateTransaction } = useContext(RawMaterialContext);
   const { profile } = useContext(UserContext);
   const { items } = useContext(ItemContext);
-  const { orders } = useContext(OrderContext) || { orders: [] };
+  const { orders, loading: ordersLoading } = useContext(OrderContext) || { orders: [], loading: false };
 
   const currencySymbol = profile?.currency || "$";
 
@@ -63,14 +63,24 @@ function SupplierDetailsScreen() {
   const [deleteSupplierModal, setDeleteSupplierModal] = useState(false);
   const [paymentModal, setPaymentModal] = useState(false);
   const [purchaseModal, setPurchaseModal] = useState(false);
+  const [billedModal, setBilledModal] = useState(false);
   const [deleteLogModal, setDeleteLogModal] = useState(false);
   const [editBalanceModal, setEditBalanceModal] = useState(false);
 
   // Direct payment form states
+  const [paymentMode, setPaymentMode] = useState("balance"); // "balance" | "advance"
   const [paymentAmt, setPaymentAmt] = useState("");
   const [paymentNotes, setPaymentNotes] = useState("");
   const [paymentDate, setPaymentDate] = useState(new Date());
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+
+  // Add Billed (+) form states
+  const [billedTitle, setBilledTitle] = useState("");
+  const [billedAmt, setBilledAmt] = useState("");
+  const [billedPaidNow, setBilledPaidNow] = useState("");
+  const [billedNotes, setBilledNotes] = useState("");
+  const [billedDate, setBilledDate] = useState(new Date());
+  const [isBilledCalendarOpen, setIsBilledCalendarOpen] = useState(false);
 
   // Purchase form states (for editing purchases)
   const [txQty, setTxQty] = useState("");
@@ -138,7 +148,20 @@ function SupplierDetailsScreen() {
     });
   }, [supplier, ledgerLogs, orders]);
 
-  const balance = Number(supplier?.balance || 0);
+  const balance = useMemo(() => {
+    if (chronologicalStatement.length > 0) {
+      return Number(chronologicalStatement[chronologicalStatement.length - 1].runningBalance || 0);
+    }
+    return Number(supplier?.balance || 0);
+  }, [chronologicalStatement, supplier?.balance]);
+
+  useEffect(() => {
+    if (logsLoading || ordersLoading || !supplier?.id || chronologicalStatement.length === 0) return;
+    const storedBal = Number(supplier.balance || 0);
+    if (Math.abs(storedBal - balance) > 0.01) {
+      updateSupplier(supplier.id, { balance });
+    }
+  }, [logsLoading, ordersLoading, supplier?.id, supplier?.balance, chronologicalStatement.length, balance, updateSupplier]);
 
   const {
     filteredChronological,
@@ -316,6 +339,7 @@ function SupplierDetailsScreen() {
 
   const handleOpenPayment = () => {
     setEditingLog(null);
+    setPaymentMode("balance");
     setPaymentAmt("");
     setPaymentNotes("");
     setPaymentDate(new Date());
@@ -325,6 +349,7 @@ function SupplierDetailsScreen() {
 
   const handleOpenAdvancePayment = () => {
     setEditingLog(null);
+    setPaymentMode("advance");
     setPaymentAmt("");
     setPaymentNotes("Advance Payment to Supplier");
     setPaymentDate(new Date());
@@ -343,10 +368,88 @@ function SupplierDetailsScreen() {
     setEditingLog(null);
   };
 
+  const handleOpenAddBilled = () => {
+    setBilledTitle(supplier?.materialType || "");
+    setBilledAmt("");
+    setBilledPaidNow("");
+    setBilledNotes("");
+    setBilledDate(new Date());
+    setErrorMsg("");
+    setBilledModal(true);
+  };
+
+  const handleCloseBilled = () => {
+    setBilledModal(false);
+    setIsBilledCalendarOpen(false);
+  };
+
+  const handleSaveBilled = async () => {
+    setErrorMsg("");
+    const totalVal = parseFloat(billedAmt);
+    if (isNaN(totalVal) || totalVal <= 0) {
+      setErrorMsg("Billed amount must be a valid positive number.");
+      return;
+    }
+
+    const paidVal = billedPaidNow.trim() ? parseFloat(billedPaidNow) : 0;
+    if (isNaN(paidVal) || paidVal < 0 || paidVal > totalVal) {
+      setErrorMsg(`Paid now must be between 0 and ${currencySymbol}${totalVal.toFixed(2)}.`);
+      return;
+    }
+
+    const remainingVal = totalVal - paidVal;
+    const billName = billedTitle.trim() || supplier?.materialType || "Supplier Bill";
+    const finalNotes = billedNotes.trim() || `Direct Billed (+Due) from ${supplier.name}`;
+
+    const now = new Date();
+    const saveDate = new Date(billedDate);
+    if (
+      saveDate.getFullYear() === now.getFullYear() &&
+      saveDate.getMonth() === now.getMonth() &&
+      saveDate.getDate() === now.getDate()
+    ) {
+      saveDate.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+    }
+
+    setLoggingTx(true);
+    try {
+      const success = await addTransaction({
+        materialId: null,
+        materialName: billName,
+        type: "purchase",
+        quantity: 0,
+        costPerUnit: totalVal,
+        totalCost: totalVal,
+        amountPaid: paidVal,
+        remainingBalance: remainingVal,
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        notes: finalNotes,
+        date: saveDate,
+      });
+
+      if (success) {
+        setBilledModal(false);
+      } else {
+        setErrorMsg("Failed to record billed entry in database.");
+      }
+    } catch (e) {
+      setErrorMsg(e.message || "An unexpected error occurred.");
+    } finally {
+      setLoggingTx(false);
+    }
+  };
+
   const handleOpenEditLog = (log) => {
     setEditingLog(log);
     setErrorMsg("");
     if (log.type === "payment") {
+      const isAdv = Boolean(
+        log.isAdvance ||
+        log.materialName === "Supplier Advance" ||
+        String(log.notes || "").toLowerCase().includes("advance")
+      );
+      setPaymentMode(isAdv ? "advance" : "balance");
       setPaymentAmt(String(log.amount || ""));
       setPaymentNotes(log.notes || "");
       setPaymentDate(log.date ? new Date(log.date) : new Date());
@@ -369,8 +472,22 @@ function SupplierDetailsScreen() {
       return;
     }
 
-    const isAdvance = amount > Math.max(0, balance);
-    const defaultNotes = isAdvance ? `Advance Payment to ${supplier.name}` : `Paid to ${supplier.name}`;
+    const isAdvanceMode = paymentMode === "advance";
+    if (!isAdvanceMode) {
+      const maxAllowed = editingLog
+        ? Math.max(0, balance) + Number(editingLog.amount || 0)
+        : Math.max(0, balance);
+      if (amount > maxAllowed + 0.01) {
+        setErrorMsg(
+          `Amount exceeds outstanding balance (${currencySymbol}${maxAllowed.toFixed(2)}). Use 'Pay Advance' for excess amounts.`
+        );
+        return;
+      }
+    }
+
+    const defaultNotes = isAdvanceMode
+      ? `Advance Payment to ${supplier.name}`
+      : `Balance Payment to ${supplier.name}`;
     const finalNotes = paymentNotes.trim() || defaultNotes;
 
     const now = new Date();
@@ -389,14 +506,17 @@ function SupplierDetailsScreen() {
       if (editingLog) {
         success = await updateTransaction(editingLog.id, {
           amount: amount,
+          materialName: isAdvanceMode ? "Supplier Advance" : "Supplier Balance Payment",
+          isAdvance: isAdvanceMode,
           notes: finalNotes,
           date: saveDate,
         });
       } else {
         success = await addTransaction({
           materialId: null,
-          materialName: "Supplier Payment",
+          materialName: isAdvanceMode ? "Supplier Advance" : "Supplier Balance Payment",
           type: "payment",
+          isAdvance: isAdvanceMode,
           quantity: 0,
           amount: amount,
           supplierId: supplier.id,
@@ -685,11 +805,15 @@ function SupplierDetailsScreen() {
         </View>
       </View>
 
-      {/* Payment & Advance Action Row */}
-      <View style={{ flexDirection: "row", gap: 10, marginBottom: spacing.lg }}>
+      {/* Payment, Advance & Add Billed Action Row */}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: spacing.lg }}>
         {balance > 0 ? (
           <Pressable
-            style={({ pressed }) => [styles.recordPaymentBtnFull, { flex: 1, marginBottom: 0 }, pressed && styles.buttonPressed]}
+            style={({ pressed }) => [
+              styles.recordPaymentBtnFull,
+              { flex: 1, minWidth: "46%", marginBottom: 0 },
+              pressed && styles.buttonPressed,
+            ]}
             onPress={handleOpenPayment}
           >
             <MaterialIcons name="payment" size={18} color={colors.bg.card} style={{ marginRight: 6 }} />
@@ -700,13 +824,25 @@ function SupplierDetailsScreen() {
         <Pressable
           style={({ pressed }) => [
             styles.recordPaymentBtnFull,
-            { flex: 1, marginBottom: 0, backgroundColor: colors.accent.success, borderColor: colors.accent.success },
+            { flex: 1, minWidth: "46%", marginBottom: 0, backgroundColor: colors.accent.success, borderColor: colors.accent.success },
             pressed && styles.buttonPressed
           ]}
           onPress={handleOpenAdvancePayment}
         >
           <MaterialIcons name="add-circle-outline" size={18} color="#ffffff" style={{ marginRight: 6 }} />
           <Text style={[styles.recordPaymentBtnTextFull, { color: "#ffffff" }]}>Pay Advance</Text>
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [
+            styles.recordPaymentBtnFull,
+            { flex: 1, minWidth: "46%", marginBottom: 0, backgroundColor: colors.accent.danger, borderColor: colors.accent.danger },
+            pressed && styles.buttonPressed
+          ]}
+          onPress={handleOpenAddBilled}
+        >
+          <MaterialIcons name="add-shopping-cart" size={18} color="#ffffff" style={{ marginRight: 6 }} />
+          <Text style={[styles.recordPaymentBtnTextFull, { color: "#ffffff" }]}>Add Billed (+)</Text>
         </Pressable>
       </View>
 
@@ -1338,7 +1474,15 @@ function SupplierDetailsScreen() {
         <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
           <View style={[styles.modalContent, styles.logModalContent]}>
             <View style={styles.logModalHeader}>
-              <Text style={styles.logModalTitle}>{editingLog ? "Edit Payout Payment" : "Record Supplier Payout"}</Text>
+              <Text style={styles.logModalTitle}>
+                {editingLog
+                  ? paymentMode === "advance"
+                    ? "Edit Advance Payment"
+                    : "Edit Balance Payment"
+                  : paymentMode === "advance"
+                    ? "Pay Advance to Supplier"
+                    : "Pay Supplier Balance"}
+              </Text>
               <Pressable onPress={() => !loggingPayment && handleClosePayment()}>
                 <MaterialIcons name="close" size={24} color={colors.text.muted} />
               </Pressable>
@@ -1352,12 +1496,90 @@ function SupplierDetailsScreen() {
             ) : null}
 
             <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalInputLabel}>Amount to Pay ({currencySymbol}) *</Text>
+              {paymentMode === "balance" ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    backgroundColor: `${colors.accent.primary}10`,
+                    borderWidth: 1,
+                    borderColor: `${colors.accent.primary}30`,
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    marginBottom: 12,
+                  }}
+                >
+                  <View>
+                    <Text style={{ fontSize: 11, fontWeight: "600", color: colors.text.secondary }}>
+                      Outstanding Owed
+                    </Text>
+                    <Text style={{ fontSize: 15, fontWeight: "800", color: colors.accent.danger }}>
+                      {currencySymbol}{Math.max(0, balance).toFixed(2)}
+                    </Text>
+                  </View>
+                  {!editingLog && balance > 0 ? (
+                    <Pressable
+                      style={({ pressed }) => [
+                        {
+                          backgroundColor: colors.accent.primary,
+                          paddingHorizontal: 12,
+                          paddingVertical: 6,
+                          borderRadius: 8,
+                        },
+                        pressed && styles.buttonPressed,
+                      ]}
+                      onPress={() => setPaymentAmt(Math.max(0, balance).toFixed(2))}
+                      disabled={loggingPayment}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: "#ffffff" }}>Pay Full</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    backgroundColor: `${colors.accent.success}12`,
+                    borderWidth: 1,
+                    borderColor: `${colors.accent.success}35`,
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    marginBottom: 12,
+                  }}
+                >
+                  <MaterialIcons name="add-circle-outline" size={18} color={colors.accent.success} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.success }}>
+                      Advance Payment
+                    </Text>
+                    <Text style={{ fontSize: 11, color: colors.text.secondary }}>
+                      {balance < 0
+                        ? `Current Advance Credit: ${currencySymbol}${Math.abs(balance).toFixed(2)}`
+                        : "Credited to supplier for upcoming purchases"}
+                    </Text>
+                  </View>
+                </View>
+              )}
+
+              <Text style={styles.modalInputLabel}>
+                {paymentMode === "advance" ? `Advance Amount (${currencySymbol}) *` : `Amount to Pay (${currencySymbol}) *`}
+              </Text>
               <TextInput
                 style={styles.modalTextInput}
                 value={paymentAmt}
                 onChangeText={setPaymentAmt}
-                placeholder={editingLog ? `Original: ${currencySymbol}${editingLog.amount}` : `Max available: ${currencySymbol}${balance.toFixed(2)}`}
+                placeholder={
+                  editingLog
+                    ? `Original: ${currencySymbol}${editingLog.amount}`
+                    : paymentMode === "advance"
+                      ? "Enter advance amount"
+                      : `Max due: ${currencySymbol}${Math.max(0, balance).toFixed(2)}`
+                }
                 placeholderTextColor={colors.text.muted}
                 keyboardType="numeric"
                 editable={!loggingPayment}
@@ -1393,14 +1615,25 @@ function SupplierDetailsScreen() {
               />
 
               <Pressable
-                style={({ pressed }) => [styles.submitLogBtn, pressed && styles.buttonPressed, loggingPayment && styles.disabledBtn]}
+                style={({ pressed }) => [
+                  styles.submitLogBtn,
+                  paymentMode === "advance" && { backgroundColor: colors.accent.success },
+                  pressed && styles.buttonPressed,
+                  loggingPayment && styles.disabledBtn,
+                ]}
                 onPress={handleSavePayment}
                 disabled={loggingPayment}
               >
                 {loggingPayment ? (
                   <ActivityIndicator size="small" color={colors.bg.card} />
                 ) : (
-                  <Text style={styles.submitLogBtnText}>{editingLog ? "Save Changes" : "Log Payout Payment"}</Text>
+                  <Text style={styles.submitLogBtnText}>
+                    {editingLog
+                      ? "Save Changes"
+                      : paymentMode === "advance"
+                        ? "Pay Advance"
+                        : "Pay Balance"}
+                  </Text>
                 )}
               </Pressable>
             </ScrollView>
@@ -1514,6 +1747,149 @@ function SupplierDetailsScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
+
+      {/* Modal 2.6: Add Billed (+) */}
+      <Modal
+        visible={billedModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !loggingTx && handleCloseBilled()}
+      >
+        <KeyboardAvoidingView behavior={kavBehavior} style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
+          <View style={[styles.modalContent, styles.logModalContent]}>
+            <View style={styles.logModalHeader}>
+              <Text style={styles.logModalTitle}>Add Billed (+Due)</Text>
+              <Pressable onPress={() => !loggingTx && handleCloseBilled()}>
+                <MaterialIcons name="close" size={24} color={colors.text.muted} />
+              </Pressable>
+            </View>
+
+            {errorMsg ? (
+              <View style={styles.modalError}>
+                <MaterialIcons name="error-outline" size={16} color={colors.accent.danger} />
+                <Text style={styles.modalErrorText}>{errorMsg}</Text>
+              </View>
+            ) : null}
+
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  backgroundColor: `${colors.accent.danger}12`,
+                  borderWidth: 1,
+                  borderColor: `${colors.accent.danger}35`,
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  marginBottom: 12,
+                }}
+              >
+                <MaterialIcons name="add-shopping-cart" size={18} color={colors.accent.danger} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.danger }}>
+                    Direct Billed Entry (+Due)
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.text.secondary }}>
+                    Adds directly to Total Billed & Supplier Balance without changing stock
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.modalInputLabel}>Bill / Material Title</Text>
+              <TextInput
+                style={styles.modalTextInput}
+                value={billedTitle}
+                onChangeText={setBilledTitle}
+                placeholder={supplier?.materialType ? `e.g. ${supplier.materialType} or Bill #102` : "e.g. Cement, Sand, Bill #102"}
+                placeholderTextColor={colors.text.muted}
+                editable={!loggingTx}
+              />
+
+              <Text style={styles.modalInputLabel}>Billed Amount ({currencySymbol}) *</Text>
+              <TextInput
+                style={styles.modalTextInput}
+                value={billedAmt}
+                onChangeText={setBilledAmt}
+                placeholder="Enter total billed amount"
+                placeholderTextColor={colors.text.muted}
+                keyboardType="numeric"
+                editable={!loggingTx}
+              />
+
+              <Text style={styles.modalInputLabel}>Paid Now ({currencySymbol}) (Optional)</Text>
+              <TextInput
+                style={styles.modalTextInput}
+                value={billedPaidNow}
+                onChangeText={setBilledPaidNow}
+                placeholder="0 (leave blank for full credit)"
+                placeholderTextColor={colors.text.muted}
+                keyboardType="numeric"
+                editable={!loggingTx}
+              />
+
+              <Text style={styles.modalInputLabel}>Bill Date</Text>
+              <Pressable
+                style={styles.datePickerBtn}
+                onPress={() => !loggingTx && setIsBilledCalendarOpen(true)}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <MaterialIcons name="event" size={18} color={colors.accent.primary} />
+                  <Text style={styles.datePickerBtnText}>
+                    {billedDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                  </Text>
+                </View>
+                <View style={styles.datePickerChangeChip}>
+                  <MaterialIcons name="edit-calendar" size={13} color={colors.accent.primary} />
+                  <Text style={styles.datePickerChangeChipText}>Change Date</Text>
+                </View>
+              </Pressable>
+
+              <Text style={styles.modalInputLabel}>Notes / Ref ID</Text>
+              <TextInput
+                style={[styles.modalTextInput, styles.modalTextArea]}
+                value={billedNotes}
+                onChangeText={setBilledNotes}
+                placeholder="e.g. Invoice #405, lorry load"
+                placeholderTextColor={colors.text.muted}
+                multiline
+                numberOfLines={2}
+                editable={!loggingTx}
+              />
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.submitLogBtn,
+                  { backgroundColor: colors.accent.danger },
+                  pressed && styles.buttonPressed,
+                  loggingTx && styles.disabledBtn,
+                ]}
+                onPress={handleSaveBilled}
+                disabled={loggingTx}
+              >
+                {loggingTx ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <Text style={[styles.submitLogBtnText, { color: "#ffffff" }]}>Add Billed (+)</Text>
+                )}
+              </Pressable>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Billed Date Calendar Modal */}
+      <EasyCalendarModal
+        visible={isBilledCalendarOpen}
+        date={billedDate}
+        onSelectDate={(d) => {
+          setBilledDate(d);
+          setIsBilledCalendarOpen(false);
+        }}
+        onClose={() => setIsBilledCalendarOpen(false)}
+        title="Select Bill Date"
+      />
 
       {/* Modal 3: Delete Log/Rollback Confirmation */}
       <Modal

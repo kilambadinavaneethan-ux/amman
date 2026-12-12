@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { UnscaledTextContext } from '../../../app/context/ThemeContext';
+import { UnscaledTextContext } from '../../context/ThemeContext';
 import { DEFAULT_INVOICE_TEMPLATE, formatCustomerPhonesDisplay, InvoiceTemplate, ShareSettings, TransactionData } from '../../types/sharing';
 import { getInvoiceLabels, getLocalizedInvoiceTitle } from '../../utils/invoiceLocalization';
+import { formatCustomerAddressWithIcon } from '../../utils/customerStatementHelper';
 
 interface Props {
   transaction: TransactionData;
@@ -273,7 +274,7 @@ const TransactionReceiptViewComponent: React.ForwardRefRenderFunction<any, Props
               );
             })()}
             {tpl.showCustomerAddress && settings?.includeCustomerAddress && customer.address && (
-              <Text style={[styles.customerSub, { color: subTextColor, fontSize: baseSize - 1 }]}>📍 {customer.address}</Text>
+              <Text style={[styles.customerSub, { color: subTextColor, fontSize: baseSize - 1 }]}>{formatCustomerAddressWithIcon(customer.address)}</Text>
             )}
             {tpl.showCustomerGst && settings?.includeGst && customer.gstNo && (
               <Text style={[styles.customerSub, { color: subTextColor, fontSize: baseSize - 1 }]}>GSTIN: {customer.gstNo}</Text>

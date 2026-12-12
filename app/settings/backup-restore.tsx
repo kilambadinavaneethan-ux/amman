@@ -20,10 +20,10 @@ import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system/legacy";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { auth, db, currentConfig } from "../../src/config/firebase";
-import AnimatedPage from "../components/AnimatedPage";
-import { BackButton } from "../components/BackButton";
-import ProtectedRoute from "../components/ProtectedRoute";
-import { useTheme } from "../context/ThemeContext";
+import AnimatedPage from "../../src/components/AnimatedPage";
+import { BackButton } from "../../src/components/BackButton";
+import ProtectedRoute from "../../src/components/ProtectedRoute";
+import { useTheme } from "../../src/context/ThemeContext";
 import { useResponsive } from "../../utils/responsive";
 
 import {

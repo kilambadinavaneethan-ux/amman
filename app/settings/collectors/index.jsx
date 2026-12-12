@@ -2,12 +2,12 @@ import React, { useContext, useState, useMemo } from "react";
 import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, ActivityIndicator, RefreshControl } from "react-native";
 import { useRouter } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
-import { CollectorContext } from "../../context/CollectorContext";
-import { CustomerContext } from "../../context/CustomerContext";
-import ProtectedRoute from "../../components/ProtectedRoute";
-import BackButton from "../../components/BackButton";
-import { useTheme } from "../../context/ThemeContext";
-import { useScrollRestoration } from "../../context/ScrollContext";
+import { CollectorContext } from "../../../src/context/CollectorContext";
+import { CustomerContext } from "../../../src/context/CustomerContext";
+import ProtectedRoute from "../../../src/components/ProtectedRoute";
+import BackButton from "../../../src/components/BackButton";
+import { useTheme } from "../../../src/context/ThemeContext";
+import { useScrollRestoration } from "../../../src/context/ScrollContext";
 
 const STATUS_FILTERS = [
   { label: "All Collectors", value: "All" },

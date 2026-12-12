@@ -1,6 +1,6 @@
 import React from "react";
 import { StyleSheet, Text, View, Pressable } from "react-native";
-import { useTheme } from "../../app/context/ThemeContext";
+import { useTheme } from "../context/ThemeContext";
 import { fontSizes, FontSizeKey } from "../theme/fontScale";
 
 export default function FontSlider() {

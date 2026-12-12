@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { StyleSheet, Text, View, Pressable, TextInput, ScrollView } from "react-native";
-import { useTheme } from "../../app/context/ThemeContext";
+import { useTheme } from "../context/ThemeContext";
 import { fontStyles } from "../theme/fonts";
 import * as Font from "expo-font";
 import { MaterialIcons } from "@expo/vector-icons";

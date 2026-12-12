@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { captureRef } from 'react-native-view-shot';
-import { useTheme } from '../../../app/context/ThemeContext';
+import { useTheme } from '../../context/ThemeContext';
 import {
   DeliveryBonusItem,
   DeliveryPartnerPurchasedOrderItem,
