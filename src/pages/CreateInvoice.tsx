@@ -63,7 +63,7 @@ export default function CreateInvoice() {
 
 
 
-  const { addOrder, addUnavailableOrder } = useContext(OrderContext) as any;
+  const { orders, addOrder, addUnavailableOrder } = useContext(OrderContext) as any;
   const { customers, updateCustomerDetails } = useContext(CustomerContext) as any;
   const { allPresets: allMarkingPresets, addCustomMarking, removeCustomMarking } = useCustomMarkings(customers);
   const { items } = useContext(ItemContext) as any;
@@ -332,6 +332,101 @@ export default function CreateInvoice() {
     () => (selectedCustomerEntity ? normalizeMarkings(selectedCustomerEntity) : []),
     [selectedCustomerEntity]
   );
+
+  // Latest previous selling rate for the selected existing customer and product
+  const customerPreviousProductRate = useMemo(() => {
+    if (isNewCustomer || !selectedCustomerId || !selectedItemId) return null;
+
+    const candidateCustomerIds = new Set<string>([
+      selectedCustomerId,
+      `partner_${selectedCustomerId}`,
+      `dp_${selectedCustomerId}`,
+    ]);
+
+    const selectedPhoneDigits = String(selectedCustomerEntity?.phone || "")
+      .replace(/[^\d]/g, "")
+      .slice(-10);
+    const cleanSelectedName = String(
+      selectedCustomerEntity?.displayName || selectedCustomerEntity?.name || ""
+    )
+      .replace(/\s*\((Worker|Supplier|Delivery Partner)\)\s*$/i, "")
+      .trim()
+      .toLowerCase();
+
+    (customers || []).forEach((c: any) => {
+      if (!c?.id) return;
+      const cPhone = String(c.phone || "").replace(/[^\d]/g, "").slice(-10);
+      const cName = String(c.name || "").trim().toLowerCase();
+      if (
+        (selectedPhoneDigits.length >= 10 && cPhone === selectedPhoneDigits) ||
+        (cleanSelectedName && cName === cleanSelectedName)
+      ) {
+        candidateCustomerIds.add(c.id);
+      }
+    });
+
+    const targetItemName = String(selectedItemName || "").trim().toLowerCase();
+    const getOrderTime = (o: any): number => {
+      const raw = o?.createdAt || o?.date || o?.updatedAt;
+      if (!raw) return 0;
+      if (raw instanceof Date) return raw.getTime();
+      if (typeof raw?.toDate === "function") return raw.toDate().getTime();
+      if (typeof raw?.seconds === "number") return raw.seconds * 1000;
+      const parsed = new Date(raw).getTime();
+      return isNaN(parsed) ? 0 : parsed;
+    };
+
+    const matchingOrders = (orders || [])
+      .filter((o: any) => {
+        if (!o || o.status === "cancelled") return false;
+        const oid = String(o.customerId || "");
+        if (oid && candidateCustomerIds.has(oid)) return true;
+        const oPhone = String(o.customerPhone || o.phone || "")
+          .replace(/[^\d]/g, "")
+          .slice(-10);
+        if (selectedPhoneDigits.length >= 10 && oPhone === selectedPhoneDigits) return true;
+        return false;
+      })
+      .sort((a: any, b: any) => getOrderTime(b) - getOrderTime(a));
+
+    for (const ord of matchingOrders) {
+      if (Array.isArray(ord.items) && ord.items.length > 0) {
+        const matchedItem = ord.items.find(
+          (itm: any) =>
+            itm?.itemId === selectedItemId ||
+            (targetItemName &&
+              String(itm?.itemName || "").trim().toLowerCase() === targetItemName)
+        );
+        if (matchedItem) {
+          const prevRate = Number(
+            matchedItem.rate ?? matchedItem.sellingRate ?? matchedItem.price
+          );
+          if (!isNaN(prevRate) && prevRate >= 0) {
+            return { rate: prevRate };
+          }
+        }
+      } else if (
+        ord.itemId === selectedItemId ||
+        (targetItemName &&
+          String(ord.itemName || "").trim().toLowerCase() === targetItemName)
+      ) {
+        const prevRate = Number(ord.rate ?? ord.sellingRate ?? ord.price);
+        if (!isNaN(prevRate) && prevRate >= 0) {
+          return { rate: prevRate };
+        }
+      }
+    }
+
+    return null;
+  }, [
+    isNewCustomer,
+    selectedCustomerId,
+    selectedCustomerEntity,
+    selectedItemId,
+    selectedItemName,
+    customers,
+    orders,
+  ]);
 
   const handleOpenMarkingModal = () => {
     if (!selectedCustomerId || !selectedCustomerEntity) {
@@ -1500,6 +1595,43 @@ export default function CreateInvoice() {
                 keyboardType="numeric"
                 style={styles.input}
               />
+              {customerPreviousProductRate !== null && (
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.prevRateBtn,
+                    Number(rate) === customerPreviousProductRate.rate &&
+                      rate.trim() !== "" &&
+                      styles.prevRateBtnApplied,
+                    pressed && { opacity: 0.8 },
+                  ]}
+                  onPress={() => setRate(String(customerPreviousProductRate.rate))}
+                >
+                  <MaterialIcons
+                    name={
+                      Number(rate) === customerPreviousProductRate.rate && rate.trim() !== ""
+                        ? "check-circle"
+                        : "history"
+                    }
+                    size={13}
+                    color={
+                      Number(rate) === customerPreviousProductRate.rate && rate.trim() !== ""
+                        ? colors.accent.success
+                        : colors.accent.primary
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.prevRateBtnText,
+                      Number(rate) === customerPreviousProductRate.rate &&
+                        rate.trim() !== "" &&
+                        styles.prevRateBtnTextApplied,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Prev Rate: ₹{customerPreviousProductRate.rate.toLocaleString("en-IN")}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           </View>
 
@@ -3079,6 +3211,31 @@ const getStyles = (theme: any) => {
   },
   flexRow: {
     flexDirection: "row",
+  },
+  prevRateBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 5,
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: `${colors.accent.primary}14`,
+    borderWidth: 1,
+    borderColor: `${colors.accent.primary}40`,
+  },
+  prevRateBtnApplied: {
+    backgroundColor: `${colors.accent.success}14`,
+    borderColor: `${colors.accent.success}50`,
+  },
+  prevRateBtnText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: colors.accent.primary,
+  },
+  prevRateBtnTextApplied: {
+    color: colors.accent.success,
   },
   calcRow: {
     flexDirection: "row",

@@ -812,8 +812,9 @@ export function computeDeliveryFinancialsMap(params: {
   deliveryTrips: DeliveryTrip[];
   deliveryPayments: DeliveryPayment[];
   orders: Order[];
+  payments?: any[];
 }): Map<string, DeliveryFinancialSummary> {
-  const { deliveryPartners, deliveryTrips, deliveryPayments, orders } = params;
+  const { deliveryPartners, deliveryTrips, deliveryPayments, orders, payments } = params;
   const map = new Map<string, DeliveryFinancialSummary>();
 
   (deliveryPartners || []).forEach((partner) => {
@@ -858,7 +859,7 @@ export function computeDeliveryFinancialsMap(params: {
         String(o.customerId) === `partner_${pId}` ||
         String(o.customerId) === `dp_${pId}`
     );
-    const productOrderDue = roundCurrency(
+    const rawOrderDue = roundCurrency(
       productOrders.reduce((sum, o) => {
         const balDue =
           o.balanceDue !== undefined && o.balanceDue !== null
@@ -867,6 +868,23 @@ export function computeDeliveryFinancialsMap(params: {
         return sum + balDue;
       }, 0)
     );
+
+    // Direct customer payments without orderId reduce the partner's product order due
+    const unlinkedCustomerPaid = roundCurrency(
+      (payments || [])
+        .filter(
+          (p) =>
+            !p.orderId &&
+            (String(p.customerId) === pId ||
+              String(p.customerId) === `partner_${pId}` ||
+              String(p.customerId) === `dp_${pId}`)
+        )
+        .reduce(
+          (sum, p) => sum + Number(p.amountReceived ?? p.amount ?? 0) + Number(p.discountAmount || 0),
+          0
+        )
+    );
+    const productOrderDue = Math.max(0, roundCurrency(rawOrderDue - unlinkedCustomerPaid));
 
     const pending = roundCurrency(totalEarned - totalPaid - productOrderDue);
     const isAdvance = pending < 0;

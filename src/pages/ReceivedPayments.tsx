@@ -229,6 +229,7 @@ export default function ReceivedPayments() {
     editPayment,
     deletePayment,
     refundCustomerAdvance,
+    getLastPaymentError,
   } = (useContext(PaymentContext) as any) || { payments: [], loading: false };
   const { customers } = (useContext(CustomerContext) as any) || { customers: [] };
   const { collectors } = (useContext(CollectorContext) as any) || { collectors: [] };
@@ -533,7 +534,8 @@ export default function ReceivedPayments() {
         setIsAddPaymentModalOpen(false);
         Alert.alert("Success", "Payment & balance receipt logged successfully.");
       } else {
-        Alert.alert("Error", "Could not complete payment transaction.");
+        const reason = getLastPaymentError?.();
+        Alert.alert("Error", reason || "Could not complete payment transaction.");
       }
     } catch {
       Alert.alert("Error", "Unexpected transaction failure.");

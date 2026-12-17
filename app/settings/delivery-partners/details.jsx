@@ -675,6 +675,36 @@ function PartnerDetailsScreen() {
     };
   }, [filteredPartnerCustomerOrders]);
 
+  // Allocate unlinked direct customer payments (no orderId) oldest-first across unpaid orders
+  const effectiveOrderDueMap = useMemo(() => {
+    const map = new Map();
+    let remainingCredit = allPartnerCustomerPayments
+      .filter((p) => !p.orderId)
+      .reduce(
+        (sum, p) => sum + Number(p.amountReceived ?? p.amount ?? 0) + Number(p.discountAmount || 0),
+        0
+      );
+    const sortedOrders = [...allPartnerCustomerOrders].sort((a, b) => {
+      const da = a.createdAt instanceof Date ? a.createdAt.getTime() : new Date(a.createdAt || 0).getTime();
+      const dbTime = b.createdAt instanceof Date ? b.createdAt.getTime() : new Date(b.createdAt || 0).getTime();
+      return da - dbTime;
+    });
+    sortedOrders.forEach((o) => {
+      const rawDue =
+        o.balanceDue !== undefined && o.balanceDue !== null
+          ? Number(o.balanceDue)
+          : Math.max(0, Number(o.total || 0) - Number(o.paidAmount || 0));
+      if (rawDue > 0 && remainingCredit > 0) {
+        const applied = Math.min(rawDue, remainingCredit);
+        map.set(o.id, Math.max(0, rawDue - applied));
+        remainingCredit = Math.max(0, remainingCredit - applied);
+      } else {
+        map.set(o.id, Math.max(0, rawDue));
+      }
+    });
+    return map;
+  }, [allPartnerCustomerOrders, allPartnerCustomerPayments]);
+
   // Consolidated Chronological ALL Activity Ledger (Everything included!)
   const activityLedger = useMemo(() => {
     const entries = [];
@@ -770,6 +800,9 @@ function PartnerDetailsScreen() {
           ? ord.items.reduce((s, itm) => s + Number(itm.quantity || 0), 0)
           : Number(ord.quantity || 0);
 
+      const effectiveDue = effectiveOrderDueMap.has(ord.id)
+        ? effectiveOrderDueMap.get(ord.id)
+        : Number(ord.balanceDue || 0);
       entries.push({
         id: `order-${ord.id}`,
         type: "order",
@@ -780,8 +813,8 @@ function PartnerDetailsScreen() {
         amount: Number(ord.total || 0),
         amountPrefix: "",
         amountColor: colors.text.primary,
-        status: ord.balanceDue > 0 ? `Due: ₹${Number(ord.balanceDue).toLocaleString("en-IN")}` : "Fully Paid",
-        isPaid: ord.balanceDue <= 0,
+        status: effectiveDue > 0 ? `Due: ₹${Number(effectiveDue).toLocaleString("en-IN")}` : "Fully Paid",
+        isPaid: effectiveDue <= 0,
         raw: ord,
       });
     });
@@ -808,7 +841,7 @@ function PartnerDetailsScreen() {
     // Sort descending by date
     entries.sort((a, b) => b.date.getTime() - a.date.getTime());
     return entries;
-  }, [partnerTrips, partnerBonuses, partnerPayments, filteredPartnerCustomerOrders, partnerCustomerPayments, colors.text.primary]);
+  }, [partnerTrips, partnerBonuses, partnerPayments, filteredPartnerCustomerOrders, partnerCustomerPayments, effectiveOrderDueMap, colors.text.primary]);
 
   const checkedSet = useMemo(() => new Set(checkedLogIds), [checkedLogIds]);
 
@@ -1000,8 +1033,12 @@ function PartnerDetailsScreen() {
   }, [periodTripEarnings, periodPaymentBreakdown.netPaid]);
 
   const periodProductOrderDue = useMemo(() => {
-    return filteredPartnerCustomerOrders.reduce((sum, o) => sum + Number(o.balanceDue || 0), 0);
-  }, [filteredPartnerCustomerOrders]);
+    const rawDue = filteredPartnerCustomerOrders.reduce((sum, o) => sum + Number(o.balanceDue || 0), 0);
+    const unlinkedPaid = partnerCustomerPayments
+      .filter((p) => !p.orderId)
+      .reduce((sum, p) => sum + Number(p.amountReceived ?? p.amount ?? 0) + Number(p.discountAmount || 0), 0);
+    return Math.max(0, rawDue - unlinkedPaid);
+  }, [filteredPartnerCustomerOrders, partnerCustomerPayments]);
 
   const periodFinalSettlementDue = useMemo(() => {
     return periodNetDeliveryWage - periodProductOrderDue;
@@ -1029,7 +1066,11 @@ function PartnerDetailsScreen() {
     });
     const netPaid = grossDisbursed - grossRepaid;
     const netDeliveryWage = tripEarnings - netPaid;
-    const productOrderDue = allPartnerCustomerOrders.reduce((sum, o) => sum + Number(o.balanceDue || 0), 0);
+    const rawProductOrderDue = allPartnerCustomerOrders.reduce((sum, o) => sum + Number(o.balanceDue || 0), 0);
+    const unlinkedCustomerPaid = allPartnerCustomerPayments
+      .filter((p) => !p.orderId)
+      .reduce((sum, p) => sum + Number(p.amountReceived ?? p.amount ?? 0) + Number(p.discountAmount || 0), 0);
+    const productOrderDue = Math.max(0, rawProductOrderDue - unlinkedCustomerPaid);
     const finalSettlement = netDeliveryWage - productOrderDue;
 
     return {
@@ -1046,7 +1087,7 @@ function PartnerDetailsScreen() {
       productOrderDue,
       finalSettlement,
     };
-  }, [allCombinedTrips, allPartnerBonuses, allPartnerPayments, allPartnerCustomerOrders]);
+  }, [allCombinedTrips, allPartnerBonuses, allPartnerPayments, allPartnerCustomerOrders, allPartnerCustomerPayments]);
 
   // Is Firestore partner document desynchronized from the actual ledger?
   const isBalanceDesynced = useMemo(() => {

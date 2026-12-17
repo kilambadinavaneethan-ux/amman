@@ -74,7 +74,7 @@ export default function Customers() {
   const { profile: userProfile } = useContext(UserContext) as any;
   const { collectors } = useContext(CollectorContext) as any;
   const { orders } = useContext(OrderContext) as any;
-  const { payments, addPayment, refundCustomerAdvance } = useContext(PaymentContext) as any;
+  const { payments, addPayment, refundCustomerAdvance, getLastPaymentError } = useContext(PaymentContext) as any;
   const { workers } = useContext(WorkerContext) as any;
   const { suppliers } = useContext(RawMaterialSupplierContext) as any;
   const { partners } = useContext(DeliveryPartnerContext) as any;
@@ -369,6 +369,7 @@ export default function Customers() {
     const result = await addPayment({
       customerId: (selectedCustomer as any).id,
       customerName: (selectedCustomer as any).name,
+      entityType: (selectedCustomer as any).entityType || "customer",
       amountReceived: amountNum,
       discountAmount: discountNum,
       paymentMethod: payMethod,
@@ -386,7 +387,11 @@ export default function Customers() {
       setSelectedCustomer(null);
       Alert.alert("Success", "Payment & balance discount logged successfully.");
     } else {
-      Alert.alert("Transaction Failed", "Could not complete payment transaction. Please try again.");
+      const reason = getLastPaymentError?.();
+      Alert.alert(
+        "Transaction Failed",
+        reason || "Could not complete payment transaction. Please try again.",
+      );
     }
   };
 

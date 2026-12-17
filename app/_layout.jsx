@@ -46,18 +46,18 @@ LogBox.ignoreLogs([
 if (__DEV__) {
 const originalConsoleError = console.error;
 console.error = (...args) => {
-  // Fast-path: if first arg is a string that doesn't match any known pattern, skip expensive processing
-  const first = args[0];
-  if (typeof first === "string" &&
-    !first.includes("Firestore") &&
-    !first.includes("permissions") &&
-    !first.includes("Permission") &&
-    !first.includes("Failed migrating") &&
-    !first.includes("Migration runner") &&
-    !first.includes("Backend didn") &&
-    !first.includes("offline mode") &&
-    !first.includes("React state update") &&
-    !first.includes("hasn't mounted")) {
+  // Fast-path: check all string arguments so multi-arg loggers (e.g. @firebase/logger) aren't missed
+  const stringPreview = args.filter((a) => typeof a === "string").join(" ");
+  if (args.every((a) => typeof a === "string") &&
+    !stringPreview.includes("Firestore") &&
+    !stringPreview.includes("permissions") &&
+    !stringPreview.includes("Permission") &&
+    !stringPreview.includes("Failed migrating") &&
+    !stringPreview.includes("Migration runner") &&
+    !stringPreview.includes("Backend didn") &&
+    !stringPreview.includes("offline mode") &&
+    !stringPreview.includes("React state update") &&
+    !stringPreview.includes("hasn't mounted")) {
     originalConsoleError(...args);
     return;
   }

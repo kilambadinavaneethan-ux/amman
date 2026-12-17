@@ -1,11 +1,16 @@
+import NetInfo from "@react-native-community/netinfo";
 import {
   collection,
   doc,
   getDoc,
+  getDocFromCache,
   onSnapshot,
   orderBy,
   query,
   writeBatch,
+  type DocumentData,
+  type DocumentReference,
+  type DocumentSnapshot,
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import {
@@ -24,6 +29,7 @@ import { roundCurrency } from "../../utils/currency";
 export interface PaymentContextType {
   payments: PaymentRecord[];
   loading: boolean;
+  getLastPaymentError: () => string | null;
   addPayment: (paymentData: Partial<PaymentRecord> & Record<string, any>) => Promise<string | null>;
   refundCustomerAdvance: (
     refundData: Partial<PaymentRecord> & Record<string, any>,
@@ -39,6 +45,7 @@ export interface PaymentContextType {
 export const PaymentContext = createContext<PaymentContextType>({
   payments: [],
   loading: true,
+  getLastPaymentError: () => null,
   addPayment: async () => null,
   refundCustomerAdvance: async () => null,
   editPayment: async () => false,
@@ -65,9 +72,196 @@ function isDateOnly(d: Date): boolean {
   return isLocalMidnight || isUtcMidnight || isIstUtcMidnight;
 }
 
+function isOfflineFirestoreError(error: any): boolean {
+  const code = String(error?.code || "").toLowerCase();
+  const message = String(error?.message || "").toLowerCase();
+  return (
+    code === "unavailable" ||
+    code.includes("unavailable") ||
+    message.includes("offline") ||
+    message.includes("network")
+  );
+}
+
+/** Read a Firestore document from server, falling back to local cache when offline. */
+async function getDocWithCacheFallback<T = DocumentData>(
+  docRef: DocumentReference<T>,
+): Promise<DocumentSnapshot<T>> {
+  try {
+    return await getDoc(docRef);
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) {
+      return await getDocFromCache(docRef);
+    }
+    throw error;
+  }
+}
+
+/** Commit a Firestore batch with an explicit offline check and timeout guard. */
+async function commitBatchWithTimeout(
+  batch: ReturnType<typeof writeBatch>,
+  timeoutMs = 15000,
+): Promise<void> {
+  const netState = await NetInfo.fetch();
+  if (netState.isConnected === false || netState.isInternetReachable === false) {
+    throw new Error("No internet connection. Please check your network and try again.");
+  }
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      batch.commit(),
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error("Request timed out. Please check your connection and try again."));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+type AccountEntityType = "customer" | "worker" | "supplier" | "delivery_partner";
+
+const ENTITY_COLLECTION_MAP: Record<AccountEntityType, string> = {
+  customer: "customers",
+  worker: "workers",
+  supplier: "raw_material_suppliers",
+  delivery_partner: "deliveryPartners",
+};
+
+interface ResolvedAccountDoc {
+  docRef: DocumentReference<DocumentData>;
+  docSnap: DocumentSnapshot<DocumentData>;
+  entityType: AccountEntityType;
+}
+
+/** Resolve an account document across customers, workers, suppliers, and deliveryPartners. */
+async function resolveAccountDoc(
+  accountId: string,
+  preferredEntityType?: string,
+): Promise<ResolvedAccountDoc | null> {
+  const preferred: AccountEntityType =
+    preferredEntityType && preferredEntityType in ENTITY_COLLECTION_MAP
+      ? (preferredEntityType as AccountEntityType)
+      : "customer";
+
+  const order: AccountEntityType[] = [
+    preferred,
+    ...(["customer", "delivery_partner", "worker", "supplier"] as AccountEntityType[]).filter(
+      (t) => t !== preferred,
+    ),
+  ];
+
+  for (const entityType of order) {
+    const ref = doc(db, ENTITY_COLLECTION_MAP[entityType], accountId);
+    const snap = await getDocWithCacheFallback(ref);
+    if (snap.exists()) {
+      return { docRef: ref, docSnap: snap, entityType };
+    }
+  }
+  return null;
+}
+
+function buildAccountBalanceUpdate(
+  accountData: DocumentData,
+  entityType: AccountEntityType,
+  amtRec: number,
+  discAmt: number,
+  isReversal = false,
+): {
+  pendingBefore: number;
+  pendingAfter: number;
+  advanceAmount: number;
+  updatePayload: Record<string, any>;
+} {
+  const totalReduction = roundCurrency(amtRec + discAmt);
+  const sign = isReversal ? -1 : 1;
+
+  if (entityType === "customer") {
+    const pendingBefore = roundCurrency(
+      Number(
+        accountData.totalPending !== undefined
+          ? accountData.totalPending
+          : accountData.balance || 0,
+      ),
+    );
+    const totalPaidBefore = roundCurrency(Number(accountData.totalPaid || 0));
+    const pendingAfter = roundCurrency(pendingBefore - sign * totalReduction);
+    const totalPaidAfter = Math.max(0, roundCurrency(totalPaidBefore + sign * amtRec));
+    const advanceAmount = pendingAfter < 0 ? roundCurrency(Math.abs(pendingAfter)) : 0;
+    return {
+      pendingBefore,
+      pendingAfter,
+      advanceAmount,
+      updatePayload: {
+        balance: pendingAfter,
+        totalPending: pendingAfter,
+        advanceAmount,
+        totalPaid: totalPaidAfter,
+        lastTransactionDate: new Date(),
+      },
+    };
+  }
+
+  if (entityType === "supplier") {
+    const rawBal = roundCurrency(Number(accountData.balance || 0));
+    const pendingBefore = rawBal < 0 ? Math.abs(rawBal) : 0;
+    const nextBal = roundCurrency(rawBal + sign * totalReduction);
+    const pendingAfter = nextBal < 0 ? Math.abs(nextBal) : 0;
+    return {
+      pendingBefore,
+      pendingAfter,
+      advanceAmount: 0,
+      updatePayload: {
+        balance: nextBal,
+        lastTransactionDate: new Date(),
+      },
+    };
+  }
+
+  // worker or delivery_partner: negative totalPending means advance/balance owed to business
+  const rawPending = roundCurrency(
+    accountData.totalPending !== undefined
+      ? Number(accountData.totalPending)
+      : Number(accountData.totalWages || accountData.totalPayable || 0) -
+          Number(accountData.totalPaid || 0),
+  );
+  const totalPaidBefore = roundCurrency(Number(accountData.totalPaid || 0));
+  const pendingBefore = rawPending < 0 ? Math.abs(rawPending) : 0;
+  const nextRawPending = roundCurrency(rawPending + sign * totalReduction);
+  const nextTotalPaid = Math.max(0, roundCurrency(totalPaidBefore - sign * amtRec));
+  const pendingAfter = nextRawPending < 0 ? Math.abs(nextRawPending) : 0;
+  return {
+    pendingBefore,
+    pendingAfter,
+    advanceAmount: 0,
+    updatePayload: {
+      totalPending: nextRawPending,
+      totalPaid: nextTotalPaid,
+      lastTransactionDate: new Date(),
+    },
+  };
+}
+
+function formatPaymentError(error: any): string {
+  if (!error) return "Could not complete payment transaction. Please try again.";
+  if (isOfflineFirestoreError(error)) {
+    return "You appear to be offline or have a weak connection. Please check your network and try again.";
+  }
+  const code = String(error?.code || "").toLowerCase();
+  if (code === "permission-denied") {
+    return "Permission denied. Please sign in again and retry.";
+  }
+  return error?.message || "Could not complete payment transaction. Please try again.";
+}
+
 export function PaymentProvider({ children }: { children: ReactNode }) {
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const lastPaymentErrorRef = useRef<string | null>(null);
+  const getLastPaymentError = useCallback(() => lastPaymentErrorRef.current, []);
 
   const isInitialLoadRef = useRef<boolean>(false);
 
@@ -149,10 +343,12 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
     async (
       paymentData: Partial<PaymentRecord> & Record<string, any>,
     ): Promise<string | null> => {
+      lastPaymentErrorRef.current = null;
       try {
         const {
           customerId,
           customerName,
+          entityType: requestedEntityType,
           amountReceived,
           discountAmount,
           paymentMethod,
@@ -163,30 +359,17 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
           throw new Error("Customer ID is required.");
         }
 
-        // Read customer doc (serves from cache when offline)
-        const customerRef = doc(db, "customers", customerId);
-        const customerDoc = await getDoc(customerRef);
-        if (!customerDoc.exists()) {
+        const resolved = await resolveAccountDoc(customerId, requestedEntityType);
+        if (!resolved) {
           throw new Error("Customer record does not exist.");
         }
 
-        const customerData = customerDoc.data();
-        const pendingBefore = roundCurrency(
-          Number(
-            customerData.totalPending !== undefined
-              ? customerData.totalPending
-              : customerData.balance || 0,
-          ),
-        );
-        const totalPaidBefore = roundCurrency(Number(customerData.totalPaid || 0));
-
+        const { docRef: customerRef, docSnap: customerDoc, entityType } = resolved;
+        const customerData = customerDoc.data() || {};
         const amtRec = roundCurrency(Number(amountReceived || 0));
         const discAmt = roundCurrency(Number(discountAmount || 0));
-        const totalBalanceReduction = roundCurrency(amtRec + discAmt);
-
-        const pendingAfter = roundCurrency(pendingBefore - totalBalanceReduction);
-        const totalPaidAfter = roundCurrency(totalPaidBefore + amtRec);
-        const advanceAmount = pendingAfter < 0 ? roundCurrency(Math.abs(pendingAfter)) : 0;
+        const { pendingBefore, pendingAfter, advanceAmount, updatePayload } =
+          buildAccountBalanceUpdate(customerData, entityType, amtRec, discAmt, false);
 
         // Batch write (queued offline, synced when back online)
         const batch = writeBatch(db);
@@ -195,13 +378,7 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
         const paymentDocRef = doc(paymentColRef);
         const paymentId = paymentDocRef.id;
 
-        batch.update(customerRef, {
-          balance: pendingAfter,
-          totalPending: pendingAfter,
-          advanceAmount,
-          totalPaid: totalPaidAfter,
-          lastTransactionDate: new Date(),
-        });
+        batch.update(customerRef, updatePayload);
 
         let paymentDate = normalizeDateValue(
           paymentData.createdAt ||
@@ -223,6 +400,7 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
         batch.set(paymentDocRef, {
           customerId,
           customerName,
+          entityType,
           pendingBefore,
           amountReceived: amtRec,
           discountAmount: discAmt,
@@ -237,9 +415,11 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
           collectorName: customerData.collectorName || null,
         });
 
-        await batch.commit();
+        await commitBatchWithTimeout(batch);
         return paymentId;
-      } catch {
+      } catch (error: any) {
+        console.error("addPayment error:", error);
+        lastPaymentErrorRef.current = formatPaymentError(error);
         return null;
       }
     },
@@ -248,9 +428,8 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
 
   const deletePayment = useCallback(async (paymentId: string): Promise<boolean> => {
     try {
-      // Read payment doc (serves from cache when offline)
       const paymentRef = doc(db, "payments", paymentId);
-      const paymentDoc = await getDoc(paymentRef);
+      const paymentDoc = await getDocWithCacheFallback(paymentRef);
       if (!paymentDoc.exists()) {
         throw new Error("Payment record does not exist.");
       }
@@ -267,45 +446,47 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
       // Order payments created via Order page Pay button use addDoc directly
       // and never modified the customer balance, so we must not reverse it.
       if (!orderId && customerId && typeof customerId === "string" && customerId.trim() !== "") {
-        const customerRef = doc(db, "customers", customerId);
-        const customerDoc = await getDoc(customerRef);
-        if (customerDoc.exists()) {
-          const customerData = customerDoc.data();
-          const pendingBefore = roundCurrency(
-            Number(
-              customerData.totalPending !== undefined
-                ? customerData.totalPending
-                : customerData.balance || 0,
-            ),
-          );
-          const totalPaidBefore = roundCurrency(Number(customerData.totalPaid || 0));
-
-          let pendingAfter: number;
-          let totalPaidAfter: number;
-          if (paymentData.type === "advance_refund") {
+        const resolved = await resolveAccountDoc(customerId, paymentData.entityType);
+        if (resolved) {
+          const { docRef: accountRef, docSnap: accountDoc, entityType } = resolved;
+          const accountData = accountDoc.data() || {};
+          if (paymentData.type === "advance_refund" && entityType === "customer") {
+            const pendingBefore = roundCurrency(
+              Number(
+                accountData.totalPending !== undefined
+                  ? accountData.totalPending
+                  : accountData.balance || 0,
+              ),
+            );
+            const totalPaidBefore = roundCurrency(Number(accountData.totalPaid || 0));
             const refundAmt = roundCurrency(
               Number(paymentData.refundAmount || Math.abs(paymentData.amountReceived || 0)),
             );
-            pendingAfter = roundCurrency(pendingBefore - refundAmt);
-            totalPaidAfter = roundCurrency(totalPaidBefore + refundAmt);
+            const pendingAfter = roundCurrency(pendingBefore - refundAmt);
+            const totalPaidAfter = roundCurrency(totalPaidBefore + refundAmt);
+            const advanceAmount = pendingAfter < 0 ? roundCurrency(Math.abs(pendingAfter)) : 0;
+            batch.update(accountRef, {
+              balance: pendingAfter,
+              totalPending: pendingAfter,
+              advanceAmount,
+              totalPaid: totalPaidAfter,
+              lastTransactionDate: new Date(),
+            });
           } else {
-            pendingAfter = roundCurrency(pendingBefore + totalBalanceReduction);
-            totalPaidAfter = Math.max(0, roundCurrency(totalPaidBefore - amtRec));
+            const { updatePayload } = buildAccountBalanceUpdate(
+              accountData,
+              entityType,
+              amtRec,
+              discAmt,
+              true,
+            );
+            batch.update(accountRef, updatePayload);
           }
-          const advanceAmount = pendingAfter < 0 ? roundCurrency(Math.abs(pendingAfter)) : 0;
-
-          batch.update(customerRef, {
-            balance: pendingAfter,
-            totalPending: pendingAfter,
-            advanceAmount,
-            totalPaid: totalPaidAfter,
-            lastTransactionDate: new Date(),
-          });
         }
       }
 
       batch.delete(paymentRef);
-      await batch.commit();
+      await commitBatchWithTimeout(batch);
 
       return true;
     } catch (error) {
@@ -332,7 +513,7 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
         }
 
         const customerRef = doc(db, "customers", customerId);
-        const customerDoc = await getDoc(customerRef);
+        const customerDoc = await getDocWithCacheFallback(customerRef);
         if (!customerDoc.exists()) {
           throw new Error("Customer record does not exist.");
         }
@@ -398,7 +579,7 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
           collectorName: customerData.collectorName || null,
         });
 
-        await batch.commit();
+        await commitBatchWithTimeout(batch);
         return paymentId;
       } catch (error) {
         console.error("refundCustomerAdvance error:", error);
@@ -431,10 +612,9 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
         let finalPendingAfter: number | null = null;
         let finalAdvanceAmount: number | null = null;
 
-        // Read customer doc (serves from cache when offline)
         if (customerId && typeof customerId === "string" && customerId.trim() !== "") {
           const customerRef = doc(db, "customers", customerId);
-          const customerDoc = await getDoc(customerRef);
+          const customerDoc = await getDocWithCacheFallback(customerRef);
           if (customerDoc.exists()) {
             const customerData = customerDoc.data();
             const pendingBefore = roundCurrency(
@@ -528,7 +708,7 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
 
         batch.update(paymentRef, paymentUpdateData);
 
-        await batch.commit();
+        await commitBatchWithTimeout(batch);
 
         setPayments((prev) =>
           prev.map((p) =>
@@ -549,12 +729,21 @@ export function PaymentProvider({ children }: { children: ReactNode }) {
     () => ({
       payments,
       loading,
+      getLastPaymentError,
       addPayment,
       refundCustomerAdvance,
       editPayment,
       deletePayment,
     }),
-    [payments, loading, addPayment, refundCustomerAdvance, editPayment, deletePayment],
+    [
+      payments,
+      loading,
+      getLastPaymentError,
+      addPayment,
+      refundCustomerAdvance,
+      editPayment,
+      deletePayment,
+    ],
   );
 
   return (

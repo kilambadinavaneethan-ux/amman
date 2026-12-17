@@ -106,7 +106,7 @@ export default function Home() {
   const { totalBalance, customers } = useContext(CustomerContext) as any;
   const { expenses, expensePayments, addExpense, deleteExpense, undoExpensePayment } = useContext(ExpenseContext) as any;
   const { items, updateItem } = useContext(ItemContext) as any;
-  const { payments, addPayment, deletePayment, editPayment } = useContext(PaymentContext) as any;
+  const { payments, addPayment, deletePayment, editPayment, getLastPaymentError } = useContext(PaymentContext) as any;
   const { logs: rawLogs, deleteTransaction: deleteRawTransaction } = useContext(RawMaterialContext) as any;
 
   const { workers, todayAttendance, allAttendance, bulkLogAttendance, editTodayAttendance, deleteWorkerPayment } = useContext(WorkerContext) as any;
@@ -1080,9 +1080,10 @@ export default function Home() {
         onRefresh();
       }, 1600);
     } else {
+      const reason = getLastPaymentError?.();
       Alert.alert(
         "Transaction Failed",
-        "Could not complete payment transaction. Please try again.",
+        reason || "Could not complete payment transaction. Please try again.",
       );
     }
   };

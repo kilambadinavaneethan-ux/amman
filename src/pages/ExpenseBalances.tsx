@@ -45,6 +45,7 @@ import {
 import { DeliveryPartnerContext } from "../context/DeliveryPartnerContext";
 import { ExpenseContext } from "../context/ExpenseContext";
 import { OrderContext } from "../context/OrderContext";
+import { PaymentContext } from "../context/PaymentContext";
 import { RawMaterialContext } from "../context/RawMaterialContext";
 import { RawMaterialSupplierContext } from "../context/RawMaterialSupplierContext";
 import { UserContext } from "../context/UserContext";
@@ -907,6 +908,7 @@ export default function ExpenseBalances() {
   const { suppliers, loading: suppliersLoading } = useContext(RawMaterialSupplierContext) as any;
   const { workers, loading: workersLoading, logPayment, deleteWorkerPayment } = useContext(WorkerContext) as any;
   const { orders, loading: ordersLoading } = useContext(OrderContext) as any;
+  const { payments: customerPayments } = useContext(PaymentContext) as any;
   const { addTransaction, logs, deleteTransaction: deleteRawTransaction } = useContext(RawMaterialContext) as any;
   const { partners: deliveryPartners, loading: partnersLoading } = useContext(DeliveryPartnerContext) as any;
   const { profile: userProfile } = useContext(UserContext) as any;
@@ -1091,8 +1093,9 @@ export default function ExpenseBalances() {
         deliveryTrips,
         deliveryPayments,
         orders,
+        payments: customerPayments,
       }),
-    [deliveryPartners, deliveryTrips, deliveryPayments, orders]
+    [deliveryPartners, deliveryTrips, deliveryPayments, orders, customerPayments]
   );
 
   // Precomputed per-supplier purchase & payout stats (O(logs + orders + suppliers))

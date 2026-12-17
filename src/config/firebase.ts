@@ -159,6 +159,7 @@ function getOfflineFirestore(firebaseApp: FirebaseApp): Firestore {
 
     return initializeFirestore(firebaseApp, {
       localCache,
+      ...(Platform.OS !== "web" ? { experimentalForceLongPolling: true } : {}),
     });
   } catch (error: any) {
     // If already initialized (e.g. hot-reload), fall back to getFirestore
