@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  increment,
   onSnapshot,
   query,
   where,
@@ -14,7 +15,60 @@ import { useDeferredInit } from "../../hooks/useDeferredInit";
 import { db, normalizeDateValue } from "../config/firebase";
 import { syncWastageStockOnConsumption } from "../services/wastageService";
 import type { RawMaterialPurchase } from "../types/models";
+import { getDocsOfflineSafe } from "../utils/offlineHelpers";
 import { roundCurrency } from "../../utils/currency";
+import { getAttendanceWage } from "../../utils/ledgerCalculations";
+
+function computeUpdatedProductStockAndSlots(
+  activeProduct: DocumentData,
+  stockChange: number,
+): { currentStock: number; newStock: number; updatedSlots: Record<string, any>[] } {
+  const currentStock = Number(
+    activeProduct.openingStock !== undefined
+      ? activeProduct.openingStock
+      : activeProduct.stock || 0,
+  );
+  const newStock = Math.max(0, currentStock + stockChange);
+  let updatedSlots: Record<string, any>[] = Array.isArray(activeProduct.openingStockSlots)
+    ? activeProduct.openingStockSlots.map((s: Record<string, any>) => ({ ...s }))
+    : [];
+
+  if (updatedSlots.length > 0) {
+    const totalSlots = updatedSlots.length;
+    const lastIdx = totalSlots - 1;
+    const currentQty = Number(updatedSlots[lastIdx].quantity || 0);
+    const newQty = currentQty + stockChange;
+
+    if (newQty >= 0) {
+      updatedSlots[lastIdx].quantity = newQty;
+    } else {
+      updatedSlots[lastIdx].quantity = 0;
+      let deficit = Math.abs(newQty);
+      for (let i = totalSlots - 2; i >= 0 && deficit > 0; i--) {
+        const q = Number(updatedSlots[i].quantity || 0);
+        if (q <= deficit) {
+          deficit -= q;
+          updatedSlots[i].quantity = 0;
+        } else {
+          updatedSlots[i].quantity = q - deficit;
+          deficit = 0;
+        }
+      }
+    }
+
+    const total = updatedSlots.length;
+    updatedSlots = updatedSlots.map((s, idx) => ({
+      ...s,
+      slotName:
+        s.slotName && !String(s.slotName).startsWith("Slot ")
+          ? s.slotName
+          : `Slot ${idx + 1}`,
+      slotType: idx === 0 ? "-" : idx === total - 1 && total > 1 ? "+" : "o",
+    }));
+  }
+
+  return { currentStock, newStock, updatedSlots };
+}
 
 export interface RawMaterialContextType {
   logs: RawMaterialPurchase[];
@@ -202,15 +256,92 @@ export function RawMaterialProvider({ children }: { children: ReactNode }) {
       }
 
       const logData = logSnap.data();
+      const linkedAttendanceId =
+        logData.type === "consumption" && logData.attendanceId
+          ? String(logData.attendanceId)
+          : null;
       const batch = writeBatch(db);
 
-      // --- READS ---
-      let itemData: DocumentData | null = null;
-      let itemRef: DocumentReference | null = null;
-      if (logData.materialId) {
-        itemRef = doc(db, "items", logData.materialId);
-        const itemSnap = await getDoc(itemRef);
-        if (itemSnap.exists()) itemData = itemSnap.data();
+      // Gather primary log plus any sibling auto-deduction logs for the same attendance
+      const logsToDelete: { ref: DocumentReference; data: DocumentData }[] = [
+        { ref: logRef, data: logData },
+      ];
+      if (linkedAttendanceId) {
+        const siblingSnap = await getDocsOfflineSafe(
+          query(
+            collection(db, "raw_material_logs"),
+            where("attendanceId", "==", linkedAttendanceId),
+          ),
+        );
+        siblingSnap.docs.forEach((sibDoc: any) => {
+          const sibData = sibDoc.data();
+          if (sibDoc.id !== logId && sibData.type === "consumption") {
+            logsToDelete.push({
+              ref: doc(db, "raw_material_logs", sibDoc.id),
+              data: sibData,
+            });
+          }
+        });
+      }
+
+      // --- READS & ACCUMULATE RAW MATERIAL ROLLBACKS (avoid double-updating same item) ---
+      const itemStockAdjustments = new Map<
+        string,
+        {
+          ref: DocumentReference;
+          name: string;
+          currentStock: number;
+          delta: number;
+          note: string;
+        }
+      >();
+      const wastageRollbacks = new Map<string, number>();
+
+      for (const entry of logsToDelete) {
+        const data = entry.data;
+        const logQty = Number(data.quantity || 0);
+        if (data.materialId) {
+          const matId = String(data.materialId);
+          const delta =
+            data.type === "purchase"
+              ? -logQty
+              : data.type === "consumption"
+                ? logQty
+                : 0;
+
+          if (delta !== 0) {
+            let adj = itemStockAdjustments.get(matId);
+            if (!adj) {
+              const itemRef = doc(db, "items", matId);
+              const itemSnap = await getDoc(itemRef);
+              if (itemSnap.exists()) {
+                const itemData = itemSnap.data();
+                const currentStock = Number(
+                  itemData.openingStock !== undefined
+                    ? itemData.openingStock
+                    : itemData.stock || 0,
+                );
+                adj = {
+                  ref: itemRef,
+                  name: itemData.itemName || "Unknown Material",
+                  currentStock,
+                  delta: 0,
+                  note: linkedAttendanceId
+                    ? "Deleted raw material consumption log (linked worker marked absent)"
+                    : `Deleted raw material transaction: rollback of ${data.type}`,
+                };
+                itemStockAdjustments.set(matId, adj);
+              }
+            }
+            if (adj) {
+              adj.delta += delta;
+            }
+          }
+
+          if (data.type === "consumption" && logQty > 0) {
+            wastageRollbacks.set(matId, (wastageRollbacks.get(matId) || 0) + logQty);
+          }
+        }
       }
 
       let supplierData: DocumentData | null = null;
@@ -222,39 +353,32 @@ export function RawMaterialProvider({ children }: { children: ReactNode }) {
       }
 
       // --- WRITES ---
-      // 1. Rollback stock
-      if (itemData && itemRef) {
-        const currentStock = Number(
-          itemData.openingStock !== undefined ? itemData.openingStock : itemData.stock || 0,
-        );
-        const logQty = Number(logData.quantity);
+      // 1. Rollback raw material stock (once per material)
+      for (const [matId, adj] of itemStockAdjustments.entries()) {
+        if (adj.delta === 0) continue;
+        const rollbackedStock = Math.max(0, adj.currentStock + adj.delta);
 
-        let rollbackedStock = currentStock;
-        if (logData.type === "purchase") {
-          rollbackedStock = Math.max(0, currentStock - logQty);
-        } else if (logData.type === "consumption") {
-          rollbackedStock = currentStock + logQty;
-        }
-
-        batch.update(itemRef, {
+        batch.update(adj.ref, {
           openingStock: rollbackedStock,
           updatedAt: new Date(),
         });
 
-        // Log stock rollback
-        const itemStockLogRef = doc(collection(db, "item_stock_logs"));
-        batch.set(itemStockLogRef, {
-          itemId: logData.materialId,
-          itemName: itemData.itemName || "Unknown Material",
-          itemType: "raw_material",
-          type: "rollback",
-          quantity: logData.type === "purchase" ? -logQty : logQty,
-          previousStock: currentStock,
-          newStock: rollbackedStock,
-          notes: `Deleted raw material transaction: rollback of ${logData.type}`,
-          date: new Date(),
-          createdAt: new Date(),
-        });
+        if (!linkedAttendanceId) {
+          const itemStockLogRef = doc(collection(db, "item_stock_logs"));
+          batch.set(itemStockLogRef, {
+            itemId: matId,
+            itemName: adj.name,
+            itemType: "raw_material",
+            type: "rollback",
+            origin: "raw_material_log_delete",
+            quantity: adj.delta,
+            previousStock: adj.currentStock,
+            newStock: rollbackedStock,
+            notes: adj.note,
+            date: new Date(),
+            createdAt: new Date(),
+          });
+        }
       }
 
       // 2. Rollback supplier balance
@@ -282,25 +406,132 @@ export function RawMaterialProvider({ children }: { children: ReactNode }) {
         });
       }
 
-      // 3. Delete the log entry
-      batch.delete(logRef);
+      // Check linked worker attendance before writing so we can keep raw_material_logs in place when marking absent
+      const attRef = linkedAttendanceId
+        ? doc(db, "workerAttendance", linkedAttendanceId)
+        : null;
+      const attSnap = attRef ? await getDoc(attRef) : null;
+      const shouldMarkAttendanceAbsent = Boolean(attRef && attSnap && attSnap.exists());
+
+      // 3. If linked to an existing attendance, keep raw_material_logs at qty 0 in place; otherwise delete
+      for (const entry of logsToDelete) {
+        if (shouldMarkAttendanceAbsent) {
+          batch.update(entry.ref, {
+            quantity: 0,
+            notes: "Auto-deduction rolled back (worker marked absent)",
+            updatedAt: new Date(),
+          });
+        } else {
+          batch.delete(entry.ref);
+        }
+      }
+
+      // 4. Mark linked workerAttendance as absent & revert wages, days, and finished product stock
+      if (shouldMarkAttendanceAbsent && attRef && attSnap && linkedAttendanceId) {
+        const attData = attSnap.data() || {};
+        const workerId = attData.workerId ? String(attData.workerId) : "";
+        const workerType = String(attData.workerType || "regular");
+        const status = String(attData.status || "present");
+        const wasPresentOrHalfDay = status !== "absent";
+
+        if (wasPresentOrHalfDay) {
+          if (workerId) {
+            if (workerType === "contract") {
+              const cwRef = doc(db, "contractWorkers", workerId);
+              const cwSnap = await getDoc(cwRef);
+              if (cwSnap.exists()) {
+                batch.update(cwRef, {
+                  attendanceDays: increment(-1),
+                  updatedAt: new Date(),
+                });
+              }
+            } else {
+              const workerRef = doc(db, "workers", workerId);
+              const workerSnap = await getDoc(workerRef);
+              if (workerSnap.exists()) {
+                const dayWage = getAttendanceWage(attData, workerSnap.data());
+                batch.update(workerRef, {
+                  attendanceDays: increment(-1),
+                  totalWages: increment(-dayWage),
+                  totalPending: increment(-dayWage),
+                  updatedAt: new Date(),
+                });
+              }
+            }
+          }
+
+          const pieces = Number(attData.piecesProduced || 0);
+          if (pieces > 0) {
+            const itemsSnap = await getDocsOfflineSafe(
+              query(collection(db, "items"), where("userId", "==", "default_user")),
+            );
+            const activeProdDoc = itemsSnap.docs.find((d: any) => {
+              const dData = d.data();
+              return (
+                dData.itemType !== "raw_material" &&
+                (dData.status || "Active") === "Active"
+              );
+            });
+            if (activeProdDoc && !itemStockAdjustments.has(activeProdDoc.id)) {
+              const prodData = activeProdDoc.data();
+              const unitsPerBag = Number(
+                prodData.unitsPerBag !== undefined ? prodData.unitsPerBag : 50,
+              );
+              const stockDecrement = pieces * unitsPerBag;
+              const { newStock, updatedSlots } =
+                computeUpdatedProductStockAndSlots(prodData, -stockDecrement);
+
+              batch.update(doc(db, "items", activeProdDoc.id), {
+                openingStock: newStock,
+                openingStockSlots: updatedSlots,
+                updatedAt: new Date(),
+              });
+            }
+          }
+
+          batch.update(attRef, {
+            status: "absent",
+            piecesProduced: 0,
+            overtimeHours: 0,
+            wageEarned: 0,
+            updatedAt: new Date(),
+          });
+        }
+
+        // Delete linked item_stock_logs docs (both raw material & finished product)
+        const linkedStockLogsSnap = await getDocsOfflineSafe(
+          query(
+            collection(db, "item_stock_logs"),
+            where("attendanceId", "==", linkedAttendanceId),
+          ),
+        );
+        linkedStockLogsSnap.docs.forEach((sDoc: any) => {
+          batch.delete(doc(db, "item_stock_logs", sDoc.id));
+        });
+      }
+
       await batch.commit();
 
-      // Synchronize wastage stock rollback if this deleted transaction was consumption
-      if (logData.type === "consumption" && logData.materialId) {
-        try {
-          await syncWastageStockOnConsumption(
-            logData.materialId,
-            -Number(logData.quantity),
-            `Rollback: deleted consumption log of ${logData.quantity}`,
-          );
-        } catch (wastageErr) {
-          console.error("Error rolling back wastage on log delete:", wastageErr);
+      // Synchronize wastage stock rollback once per affected material
+      for (const [matId, totalQty] of wastageRollbacks.entries()) {
+        if (totalQty > 0) {
+          try {
+            await syncWastageStockOnConsumption(
+              matId,
+              -totalQty,
+              linkedAttendanceId
+                ? `Rollback: deleted linked consumption log (${totalQty} bags)`
+                : `Rollback: deleted consumption log of ${totalQty}`,
+            );
+          } catch (wastageErr) {
+            console.error("Error rolling back wastage on log delete:", wastageErr);
+          }
         }
       }
 
       return true;
-    } catch {
+    } catch (err) {
+      console.error("Error deleting raw material transaction:", err);
       return false;
     }
   }, []);

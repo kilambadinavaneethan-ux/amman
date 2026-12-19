@@ -4,7 +4,11 @@ import * as Print from 'expo-print';
 import * as FileSystem from 'expo-file-system/legacy';
 import { CustomerShareData, ShareSettings, InvoiceTemplate, DEFAULT_CUSTOMER_MESSAGE_TEMPLATE, formatCustomerPhonesDisplay, formatCustomerPhoneNumbers, AppaEstimateBillSettings, DEFAULT_APPA_ESTIMATE_BILL_SETTINGS } from '../../types/sharing';
 import { getInvoiceLabels } from '../../utils/invoiceLocalization';
-import { formatCustomerAddressWithIcon, getPaymentDiscountBreakdown } from '../../utils/customerStatementHelper';
+import {
+  formatCustomerAddressWithIcon,
+  formatLedgerPaymentMethodDisplay,
+  getPaymentDiscountBreakdown,
+} from '../../utils/customerStatementHelper';
 
 export function resolvePrimaryCustomerPhone(customer?: {
   phone?: string;
@@ -151,7 +155,8 @@ export const customerShareService = {
             msg += `   📝 notes: ${l.notes}\n`;
           }
           if (l.paid && l.paid > 0) {
-            msg += `   🟢 வரவு: -${formatCurrency(l.paid)}\n`;
+            const payMethodText = formatLedgerPaymentMethodDisplay(l);
+            msg += `   🟢 வரவு: -${formatCurrency(l.paid)}${payMethodText ? ` (${payMethodText})` : ''}\n`;
           }
           msg += `   🔴 பற்று: +${formatCurrency(l.amount)} | பாக்கி: ${formatCurrency(l.balance)}\n\n`;
         } else if (l.type === 'payment') {
@@ -403,6 +408,11 @@ export const customerShareService = {
           : `<div style="font-size: 9.5px; color: #059669; font-weight: 700; margin-top: 1px;">Discount Applied: ₹${bd.discount.toLocaleString('en-IN')}</div>`
         : '';
 
+      const orderPayMethodText = l.type === 'order' && creditVal > 0 ? formatLedgerPaymentMethodDisplay(l) : '';
+      const orderPayHtml = orderPayMethodText
+        ? `<div style="font-size: 10px; color: #059669; font-weight: 700; margin-top: 2px;">💳 Payment: ${orderPayMethodText}</div>`
+        : '';
+
       return `
           <td style="padding: 10px; border-bottom: 1px solid #E2E8F0; font-size: 12px; color: #475569; vertical-align: top;">
             ${l.type === 'opening' ? '' : `<div>${formatDate(l.date)}</div>${formatTime(l.date) ? `<div style="font-size: 10px; color: #94A3B8; margin-top: 2px;">🕒 ${formatTime(l.date)}</div>` : ''}`}
@@ -410,6 +420,7 @@ export const customerShareService = {
           <td style="padding: 10px; border-bottom: 1px solid #E2E8F0; font-size: 12px; font-weight: 600; color: #0F172A; vertical-align: top;">
             <div>${l.type === 'payment' ? bd.cleanDescription : l.description}</div>
             ${paymentDiscHtml}
+            ${orderPayHtml}
             ${l.notes ? `<div style="font-size: 10px; color: #64748B; font-weight: 400; font-style: italic; margin-top: 2px;">📝 notes: ${l.notes}</div>` : ''}
           </td>
           <td style="padding: 10px; border-bottom: 1px solid #E2E8F0; font-size: 12px; text-align: center; vertical-align: top;">
@@ -750,6 +761,10 @@ export const customerShareService = {
         if (item.notes) extras.push(`notes: ${item.notes}`);
         if (extras.length > 0) {
           particulars += extras.map(e => `<div style="font-size: 10px; color: ${t.subTextColor}; margin-top: 2px;">• ${e}</div>`).join('');
+        }
+        const orderPayMethodText = creditVal > 0 ? formatLedgerPaymentMethodDisplay(item) : '';
+        if (orderPayMethodText) {
+          particulars += `<div style="font-size: 10px; color: #047857; font-weight: 700; margin-top: 2px;">• வரவு (Payment): ${orderPayMethodText}</div>`;
         }
       }
 

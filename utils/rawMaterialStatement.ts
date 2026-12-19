@@ -187,6 +187,7 @@ export function buildRawMaterialStatement(params: {
         originalLog: log,
       });
     } else if (typeLower === "consumption") {
+      if (qty <= 0) return;
       rawEntries.push({
         id: log.id,
         source: "raw_material_logs",
@@ -243,6 +244,14 @@ export function buildRawMaterialStatement(params: {
     // Skip logs mirrored from raw_material_logs or worker attendance auto-deductions
     if (sType === "purchase" || sType === "consumption") return;
     if (sType === "adjustment" && sNotes.includes("Auto-deduction")) return;
+    if (
+      sType === "rollback" &&
+      (sLog.origin === "raw_material_log_delete" ||
+        sNotes.startsWith("Deleted raw material transaction:") ||
+        sNotes.startsWith("Deleted raw material consumption log"))
+    ) {
+      return;
+    }
 
     const dt = resolveLogDate(sLog.date, sLog.createdAt);
     const signedQty = roundStockQty(Number(sLog.quantity || 0));

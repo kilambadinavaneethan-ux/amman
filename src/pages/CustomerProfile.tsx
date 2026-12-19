@@ -44,7 +44,7 @@ import { useTheme } from "../context/ThemeContext";
 import { UserContext } from "../context/UserContext";
 import { WorkerContext } from "../context/WorkerContext";
 import { CustomerShareData, formatCustomerPhoneNumbers } from "../types/sharing";
-import { formatSharePaymentMethod } from "../utils/customerStatementHelper";
+import { formatSharePaymentMethod, resolveOrderPaymentDetails } from "../utils/customerStatementHelper";
 import { getMarkingConfig, normalizeMarkings, useCustomMarkings } from "../utils/markingUtils";
 import { getDocsOfflineSafe } from "../utils/offlineHelpers";
 
@@ -797,6 +797,14 @@ export default function CustomerProfile() {
         const basePaid = roundCurrency(l.paymentReceived || (l.type === 'payment' ? (l.amount || l.paid) : l.paid) || 0);
         const rawPaid = roundCurrency(basePaid + discAmt);
         const rawAmount = roundCurrency(l.orderAmount || (l.type === 'order' ? l.amount : 0) || 0);
+        const linkedOrderPayments =
+          l.type === 'order' && orig?.id
+            ? (customerPayments || []).filter((p: any) => p.orderId === orig.id)
+            : [];
+        const resolvedPayDetails =
+          rawPaid > 0 || l.type === 'payment'
+            ? resolveOrderPaymentDetails(orig, linkedOrderPayments)
+            : {};
 
         const resolvedNotes = (() => {
           if (l.notes !== undefined && l.notes !== null) return String(l.notes).trim();
@@ -841,10 +849,11 @@ export default function CustomerProfile() {
           taxAmount: Number(orig.taxAmount || 0),
           discountAmount: discAmt,
           paymentReceived: basePaid,
+          ...resolvedPayDetails,
         };
       }),
     };
-  }, [customer, customerOrders, ledgerEntries, totalSpent, livePendingBalance]);
+  }, [customer, customerOrders, customerPayments, ledgerEntries, totalSpent, livePendingBalance]);
 
   // Filtering States for Item Totals & Ledger
   const [dateFilter, setDateFilter] = useState<"all" | "this_month" | "last_30" | "this_year" | "custom">("all");

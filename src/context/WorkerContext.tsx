@@ -4,8 +4,10 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  increment,
   onSnapshot,
   query,
+  runTransaction,
   Timestamp,
   updateDoc,
   where,
@@ -107,6 +109,8 @@ export interface WorkerContextType {
     attendanceId: string | null,
     newPieces: number,
     oldPieces?: number,
+    targetDate?: Date,
+    options?: { deleteLogs?: boolean; syncDate?: boolean },
   ) => Promise<void>;
 }
 
@@ -135,12 +139,40 @@ export const WorkerContext = createContext<WorkerContextType>({
   syncRawMaterialBagsForAttendance: async () => { },
 });
 
-function getTodayDateString(): string {
-  const today = new Date();
-  const yyyy = today.getFullYear();
-  const mm = String(today.getMonth() + 1).padStart(2, "0");
-  const dd = String(today.getDate()).padStart(2, "0");
+function formatLocalDateKey(date: Date): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
   return `${yyyy}-${mm}-${dd}`;
+}
+
+function getTodayDateString(): string {
+  return formatLocalDateKey(new Date());
+}
+
+const SCHEDULER_LOCK_TIMEOUT_MS = 2 * 60 * 1000;
+
+async function findExistingAttendanceDocsForDay(
+  workerId: string,
+  targetDate: Date,
+): Promise<any[]> {
+  const targetDayStart = new Date(targetDate);
+  targetDayStart.setHours(0, 0, 0, 0);
+  const targetDayEnd = new Date(targetDate);
+  targetDayEnd.setHours(23, 59, 59, 999);
+
+  const q = query(
+    collection(db, "workerAttendance"),
+    where("workerId", "==", workerId),
+  );
+  const snapAll = await getDocsOfflineSafe(q);
+  return snapAll.docs.filter((d: any) => {
+    const data = d.data();
+    const rawDate = data.createdAt ?? data.date;
+    if (!rawDate) return false;
+    const dt = normalizeDateValue(rawDate);
+    return dt >= targetDayStart && dt <= targetDayEnd;
+  });
 }
 
 function parseTimeToMinutes(time: unknown): number | null {
@@ -365,15 +397,76 @@ function computeWorkerDayWage(
   return roundCurrency(dayWage);
 }
 
+async function claimSchedulerRunForToday(today: string): Promise<boolean> {
+  try {
+    const schedRef = doc(db, "automations", "attendance_scheduler");
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(schedRef);
+      if (!snap.exists()) return false;
+      const data = snap.data();
+      if (!data.enabled) return false;
+      if (!isSchedulerDueToday(data)) return false;
+      if (data.lastRunDate === today) return false;
+
+      const triggerMinutes = parseTimeToMinutes(data.triggerTime || "09:00 AM");
+      if (triggerMinutes === null) return false;
+      const now = new Date();
+      if (now.getHours() * 60 + now.getMinutes() < triggerMinutes) return false;
+
+      const nowMs = Date.now();
+      const runningStartedAt = Number(data.runningStartedAt || 0);
+      if (
+        data.runningDate === today &&
+        runningStartedAt > 0 &&
+        nowMs - runningStartedAt < SCHEDULER_LOCK_TIMEOUT_MS
+      ) {
+        return false;
+      }
+
+      tx.update(schedRef, {
+        runningDate: today,
+        runningStartedAt: nowMs,
+        updatedAt: new Date(),
+      });
+      return true;
+    });
+  } catch (err) {
+    console.warn("Could not claim automatic attendance scheduler lock:", err);
+    return false;
+  }
+}
+
+async function releaseSchedulerLock(): Promise<void> {
+  try {
+    const schedRef = doc(db, "automations", "attendance_scheduler");
+    await updateDoc(schedRef, {
+      runningDate: null,
+      runningStartedAt: null,
+      updatedAt: new Date(),
+    });
+  } catch (err) {
+    console.warn("Could not release automatic attendance scheduler lock:", err);
+  }
+}
+
 async function recordSchedulerRun(
   config: Record<string, any>,
   createdEntries: number,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const today = getTodayDateString();
     const skippedCount = Array.isArray(config.workerIds)
-      ? config.workerIds.length - createdEntries
+      ? Math.max(0, config.workerIds.length - createdEntries)
       : 0;
+
+    const schedRef = doc(db, "automations", "attendance_scheduler");
+    await updateDoc(schedRef, {
+      lastRunDate: today,
+      lastRunTime: config.triggerTime || "09:00 AM",
+      runningDate: null,
+      runningStartedAt: null,
+      updatedAt: new Date(),
+    });
 
     await addDoc(collection(db, "automation_attendance_logs"), {
       userId: "default_user",
@@ -387,15 +480,10 @@ async function recordSchedulerRun(
       schedulerType: config.scheduleType,
       createdAt: new Date(),
     });
-
-    const schedRef = doc(db, "automations", "attendance_scheduler");
-    await updateDoc(schedRef, {
-      lastRunDate: today,
-      lastRunTime: config.triggerTime || "09:00 AM",
-      updatedAt: new Date(),
-    });
-  } catch {
-    // Ignore scheduler log failure
+    return true;
+  } catch (err) {
+    console.error("Failed to record automatic attendance scheduler run:", err);
+    return false;
   }
 }
 
@@ -430,6 +518,13 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
     schedulerConfigRef.current = attendanceSchedulerConfig;
   }, [attendanceSchedulerConfig]);
 
+  const inFlightAttendanceKeysRef = useRef<Set<string>>(new Set());
+  const isSchedulerRunningRef = useRef<boolean>(false);
+  const blockedSchedulerKeyRef = useRef<string | null>(null);
+  const lastCompletedSchedulerDateRef = useRef<string | null>(null);
+  const hasLoadedWorkersRef = useRef<boolean>(false);
+  const hasLoadedAttendanceRef = useRef<boolean>(false);
+
   // Defer Firestore listeners to reduce startup load
   const _deferReady = useDeferredInit();
 
@@ -458,6 +553,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         dbWorkers.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
         workersRef.current = dbWorkers;
+        hasLoadedWorkersRef.current = true;
         setWorkers(dbWorkers);
         setLoading(false);
       },
@@ -510,6 +606,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         });
 
         todayAttendanceRef.current = todays;
+        hasLoadedAttendanceRef.current = true;
         setTodayAttendance(todays);
         setLoadingAttendance(false);
       },
@@ -541,11 +638,116 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
     return () => unsubscribe();
   }, []);
 
+  const syncProductStockLogForAttendance = useCallback(
+    async (
+      attendanceId: string | null,
+      activeProduct: Record<string, any> | null,
+      totalPieces: number,
+      stockDelta: number,
+      currentStock: number,
+      newStock: number,
+      logDate?: Date,
+      options?: { deleteLogs?: boolean; syncDate?: boolean },
+    ): Promise<void> => {
+      try {
+        const effectiveDate = logDate ? normalizeDateValue(logDate) : new Date();
+        const shouldDelete = !!options?.deleteLogs;
+        const shouldSyncDate = !!options?.syncDate;
+
+        if (attendanceId) {
+          const snap = await getDocsOfflineSafe(
+            query(
+              collection(db, "item_stock_logs"),
+              where("attendanceId", "==", attendanceId),
+            ),
+          );
+          const prodLogs = snap.docs.filter(
+            (d: any) => d.data().itemType !== "raw_material",
+          );
+
+          if (shouldDelete) {
+            for (const pDoc of prodLogs) {
+              await deleteDoc(doc(db, "item_stock_logs", pDoc.id));
+            }
+            return;
+          }
+
+          if (prodLogs.length > 0 && activeProduct) {
+            const firstDoc = prodLogs[0];
+            for (let i = 1; i < prodLogs.length; i++) {
+              await deleteDoc(doc(db, "item_stock_logs", prodLogs[i].id));
+            }
+            const unitsPerBag = Number(
+              activeProduct.unitsPerBag !== undefined ? activeProduct.unitsPerBag : 50,
+            );
+            const totalUnits = Math.max(0, totalPieces * unitsPerBag);
+            const updatePayload: Record<string, any> = {
+              quantity: totalUnits,
+              type: "production",
+              newStock,
+              notes:
+                totalPieces > 0
+                  ? `Production entry: ${totalPieces} bags by worker`
+                  : "Production rolled back (worker marked absent)",
+              updatedAt: new Date(),
+            };
+            if (shouldSyncDate) {
+              updatePayload.date = effectiveDate;
+            }
+            await updateDoc(doc(db, "item_stock_logs", firstDoc.id), updatePayload);
+            return;
+          }
+
+          // No existing linked product stock log (e.g., new attendance or legacy doc)
+          if (activeProduct && stockDelta !== 0) {
+            await addDoc(collection(db, "item_stock_logs"), {
+              itemId: activeProduct.id,
+              itemName: activeProduct.itemName || "Product",
+              itemType: activeProduct.itemType || "product",
+              attendanceId,
+              type: stockDelta > 0 ? "production" : "production_adjustment",
+              quantity: stockDelta,
+              previousStock: currentStock,
+              newStock,
+              notes:
+                totalPieces > 0
+                  ? `Production entry: ${totalPieces} bags by worker`
+                  : `Attendance log edit for worker: adjusted production by ${stockDelta} units`,
+              date: effectiveDate,
+              createdAt: new Date(),
+            });
+          }
+          return;
+        }
+
+        if (activeProduct && stockDelta !== 0) {
+          await addDoc(collection(db, "item_stock_logs"), {
+            itemId: activeProduct.id,
+            itemName: activeProduct.itemName || "Product",
+            itemType: activeProduct.itemType || "product",
+            type: stockDelta > 0 ? "production" : "production_adjustment",
+            quantity: stockDelta,
+            previousStock: currentStock,
+            newStock,
+            notes: `Attendance log edit for worker: adjusted production by ${stockDelta} units`,
+            date: effectiveDate,
+            createdAt: new Date(),
+          });
+        }
+      } catch (err) {
+        console.error("Error syncing product stock log for attendance:", err);
+      }
+    },
+    [],
+  );
+
   const syncRawMaterialBagsForAttendance = useCallback(
     async (
       attendanceId: string | null,
       newPieces: number,
       oldPieces = 0,
+      targetDate?: Date,
+      options?: { deleteLogs?: boolean; syncDate?: boolean },
     ): Promise<void> => {
       try {
         const settingsRef = doc(db, "automations", "default_user_settings");
@@ -555,6 +757,9 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         }
 
         const diffPieces = newPieces - oldPieces;
+        const effectiveDate = targetDate ? normalizeDateValue(targetDate) : new Date();
+        const shouldDelete = !!options?.deleteLogs;
+        const shouldSyncDate = !!options?.syncDate;
 
         const itemsSnap = await getDocsOfflineSafe(
           query(
@@ -564,36 +769,34 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
           ),
         );
 
+        let linkedItemStockDocs: any[] = [];
+        if (attendanceId) {
+          const itemStockSnap = await getDocsOfflineSafe(
+            query(
+              collection(db, "item_stock_logs"),
+              where("attendanceId", "==", attendanceId),
+            ),
+          );
+          linkedItemStockDocs = itemStockSnap.docs.filter(
+            (d: any) => d.data().itemType === "raw_material",
+          );
+        }
+
         for (const rmDoc of itemsSnap.docs) {
           const rmData = rmDoc.data();
           const currentRMStock = Number(
             rmData.openingStock !== undefined ? rmData.openingStock : rmData.stock || 0,
           );
+          let updatedRMStock = currentRMStock;
 
           if (diffPieces !== 0) {
             const stockAdjustment = -diffPieces;
-            const newRMStock = Math.max(0, currentRMStock + stockAdjustment);
+            updatedRMStock = Math.max(0, currentRMStock + stockAdjustment);
 
             const rmRef = doc(db, "items", rmDoc.id);
             await updateDoc(rmRef, {
-              openingStock: newRMStock,
+              openingStock: updatedRMStock,
               updatedAt: new Date(),
-            });
-
-            await addDoc(collection(db, "item_stock_logs"), {
-              itemId: rmDoc.id,
-              itemName: rmData.itemName || "Unknown Material",
-              itemType: "raw_material",
-              type: diffPieces > 0 ? "consumption" : "adjustment",
-              quantity: Math.abs(diffPieces),
-              previousStock: currentRMStock,
-              newStock: newRMStock,
-              notes:
-                diffPieces > 0
-                  ? `Auto-deduction for production of ${diffPieces} worker bags`
-                  : `Auto-deduction rollback (worker attendance edited by ${Math.abs(diffPieces)} bags)`,
-              date: new Date(),
-              createdAt: new Date(),
             });
 
             if (rmData.trackWastage) {
@@ -615,6 +818,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
           }
 
           if (attendanceId) {
+            // 1. Update/delete the exact linked raw_material_logs doc in place (preserve ID & date)
             const logsQuery = query(
               collection(db, "raw_material_logs"),
               where("attendanceId", "==", attendanceId),
@@ -622,23 +826,29 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
             );
             const existingLogsSnap = await getDocsOfflineSafe(logsQuery);
 
-            if (!existingLogsSnap.empty) {
+            if (shouldDelete) {
+              for (const lDoc of existingLogsSnap.docs) {
+                await deleteDoc(doc(db, "raw_material_logs", lDoc.id));
+              }
+            } else if (!existingLogsSnap.empty) {
               const firstLogDoc = existingLogsSnap.docs[0];
               for (let i = 1; i < existingLogsSnap.docs.length; i++) {
                 await deleteDoc(doc(db, "raw_material_logs", existingLogsSnap.docs[i].id));
               }
 
-              if (newPieces > 0) {
-                await updateDoc(doc(db, "raw_material_logs", firstLogDoc.id), {
-                  quantity: newPieces,
-                  type: "consumption",
-                  notes: `Auto-deduction for production of ${newPieces} worker bags`,
-                  date: new Date(),
-                  updatedAt: new Date(),
-                });
-              } else {
-                await deleteDoc(doc(db, "raw_material_logs", firstLogDoc.id));
+              const updatePayload: Record<string, any> = {
+                quantity: Math.max(0, newPieces),
+                type: "consumption",
+                notes:
+                  newPieces > 0
+                    ? `Auto-deduction for production of ${newPieces} worker bags`
+                    : "Auto-deduction rolled back (worker marked absent)",
+                updatedAt: new Date(),
+              };
+              if (shouldSyncDate) {
+                updatePayload.date = effectiveDate;
               }
+              await updateDoc(doc(db, "raw_material_logs", firstLogDoc.id), updatePayload);
             } else if (newPieces > 0) {
               await addDoc(collection(db, "raw_material_logs"), {
                 userId: "default_user",
@@ -648,10 +858,69 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
                 quantity: newPieces,
                 notes: `Auto-deduction for production of ${newPieces} worker bags`,
                 attendanceId,
-                date: new Date(),
+                date: effectiveDate,
                 createdAt: new Date(),
               });
             }
+
+            // 2. Update/delete the exact linked raw-material item_stock_logs doc in place
+            const matchingStockDocs = linkedItemStockDocs.filter(
+              (d: any) => d.data().itemId === rmDoc.id,
+            );
+            if (shouldDelete) {
+              for (const sDoc of matchingStockDocs) {
+                await deleteDoc(doc(db, "item_stock_logs", sDoc.id));
+              }
+            } else if (matchingStockDocs.length > 0) {
+              const firstStockDoc = matchingStockDocs[0];
+              for (let i = 1; i < matchingStockDocs.length; i++) {
+                await deleteDoc(doc(db, "item_stock_logs", matchingStockDocs[i].id));
+              }
+              const stockLogUpdate: Record<string, any> = {
+                quantity: Math.max(0, newPieces),
+                type: "consumption",
+                newStock: updatedRMStock,
+                notes:
+                  newPieces > 0
+                    ? `Auto-deduction for production of ${newPieces} worker bags`
+                    : "Auto-deduction rolled back (worker marked absent)",
+                updatedAt: new Date(),
+              };
+              if (shouldSyncDate) {
+                stockLogUpdate.date = effectiveDate;
+              }
+              await updateDoc(doc(db, "item_stock_logs", firstStockDoc.id), stockLogUpdate);
+            } else if (newPieces > 0) {
+              await addDoc(collection(db, "item_stock_logs"), {
+                itemId: rmDoc.id,
+                itemName: rmData.itemName || "Unknown Material",
+                itemType: "raw_material",
+                attendanceId,
+                type: "consumption",
+                quantity: newPieces,
+                previousStock: currentRMStock,
+                newStock: updatedRMStock,
+                notes: `Auto-deduction for production of ${newPieces} worker bags`,
+                date: effectiveDate,
+                createdAt: new Date(),
+              });
+            }
+          } else if (diffPieces !== 0) {
+            await addDoc(collection(db, "item_stock_logs"), {
+              itemId: rmDoc.id,
+              itemName: rmData.itemName || "Unknown Material",
+              itemType: "raw_material",
+              type: diffPieces > 0 ? "consumption" : "adjustment",
+              quantity: Math.abs(diffPieces),
+              previousStock: currentRMStock,
+              newStock: updatedRMStock,
+              notes:
+                diffPieces > 0
+                  ? `Auto-deduction for production of ${diffPieces} worker bags`
+                  : `Auto-deduction rollback (worker attendance edited by ${Math.abs(diffPieces)} bags)`,
+              date: effectiveDate,
+              createdAt: new Date(),
+            });
           }
         }
       } catch (e) {
@@ -794,156 +1063,392 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const editTodayAttendanceRef = useRef<
-    ((
+  const insertAttendanceRecord = useCallback(
+    async (
       workerId: string,
+      attendanceData: Partial<WorkerAttendance> & Record<string, any>,
+      dayKey: string,
+      createdAtDate: Date,
+    ): Promise<string | null> => {
+      const workerType = String(attendanceData.workerType || "regular");
+      const status = String(attendanceData.status || "present");
+      const piecesProduced =
+        attendanceData.piecesProduced !== undefined
+          ? Number(attendanceData.piecesProduced)
+          : 0;
+      const overtimeHours = Number(attendanceData.overtimeHours || 0);
+
+      const worker = (workersRef.current || []).find((w) => w.id === workerId);
+      const isPieceRate =
+        (attendanceData.billingSystem || worker?.billingSystem) === "Piece-Rate";
+      const snapshotPieceRate =
+        attendanceData.pieceRate !== undefined
+          ? Number(attendanceData.pieceRate)
+          : Number(worker?.pieceRate || 0);
+      const snapshotDailyWage =
+        attendanceData.dailyWage !== undefined
+          ? Number(attendanceData.dailyWage)
+          : Number(worker?.dailyWage || 0);
+      const snapshotOvertimeRate =
+        attendanceData.overtimeRate !== undefined
+          ? Number(attendanceData.overtimeRate)
+          : Number(
+              worker?.overtimeRate || (snapshotDailyWage > 0 ? snapshotDailyWage / 8 : 0),
+            );
+      const snapshotRate = isPieceRate ? snapshotPieceRate : snapshotDailyWage;
+
+      const dayWage = worker
+        ? computeWorkerDayWage(
+            worker,
+            status,
+            piecesProduced,
+            overtimeHours,
+            snapshotRate,
+          )
+        : 0;
+
+      const attPayload: Record<string, any> = {
+        ...attendanceData,
+        workerId,
+        status,
+        overtimeHours,
+        piecesProduced,
+        workerType,
+        billingSystem: isPieceRate ? "Piece-Rate" : "Time-Based",
+        pieceRate: isPieceRate ? snapshotPieceRate : 0,
+        dailyWage: !isPieceRate ? snapshotDailyWage : 0,
+        overtimeRate: !isPieceRate ? snapshotOvertimeRate : 0,
+        rate: snapshotRate,
+        wageEarned: dayWage,
+        date: attendanceData.date || dayKey,
+        createdAt: createdAtDate,
+      };
+
+      let docId: string;
+      if (attendanceData.createdAutomatically) {
+        const safeWorkerId = String(workerId).replace(/\//g, "_");
+        const autoDocId = `auto_${safeWorkerId}_${dayKey}`;
+        const autoDocRef = doc(db, "workerAttendance", autoDocId);
+        const created = await runTransaction(db, async (tx) => {
+          const snap = await tx.get(autoDocRef);
+          if (snap.exists()) return false;
+          tx.set(autoDocRef, attPayload);
+          return true;
+        });
+        if (!created) return null;
+        docId = autoDocId;
+      } else {
+        const docRef = await addDoc(collection(db, "workerAttendance"), attPayload);
+        docId = docRef.id;
+      }
+
+      const finalPieces = status !== "absent" ? piecesProduced : 0;
+      if (finalPieces > 0) {
+        const activeProduct = await getActiveFinishedProduct();
+        if (activeProduct) {
+          const unitsPerBag = Number(
+            activeProduct.unitsPerBag !== undefined ? activeProduct.unitsPerBag : 50,
+          );
+          const stockIncrement = finalPieces * unitsPerBag;
+          const updatedStockResult = await updateProductStockAndSlots(
+            activeProduct,
+            stockIncrement,
+          );
+          const currentStock = updatedStockResult
+            ? updatedStockResult.currentStock
+            : Number(activeProduct.openingStock || 0);
+          const newStock = updatedStockResult
+            ? updatedStockResult.newStock
+            : currentStock + stockIncrement;
+
+          await syncProductStockLogForAttendance(
+            docId,
+            activeProduct,
+            finalPieces,
+            stockIncrement,
+            currentStock,
+            newStock,
+            createdAtDate,
+          );
+        }
+        await syncRawMaterialBagsForAttendance(docId, finalPieces, 0, createdAtDate);
+      }
+
+      if (workerType === "contract") {
+        const contractWorkerRef = doc(db, "contractWorkers", workerId);
+        const docSnap = await getDoc(contractWorkerRef);
+        if (docSnap.exists()) {
+          await updateDoc(contractWorkerRef, {
+            attendanceDays: increment(status !== "absent" ? 1 : 0),
+            updatedAt: new Date(),
+          });
+        }
+      } else if (worker) {
+        const workerRef = doc(db, "workers", workerId);
+        const updatePayload: Record<string, any> = {
+          attendanceDays: increment(status !== "absent" ? 1 : 0),
+          totalWages: increment(dayWage),
+          totalPending: increment(dayWage),
+          updatedAt: new Date(),
+        };
+        if (
+          worker.billingSystem === "Piece-Rate" &&
+          attendanceData.piecesProduced !== undefined &&
+          status !== "absent"
+        ) {
+          updatePayload.lastPiecesProduced = piecesProduced;
+        }
+        await updateDoc(workerRef, updatePayload);
+      }
+
+      return docId;
+    },
+    [syncProductStockLogForAttendance, syncRawMaterialBagsForAttendance],
+  );
+
+  const updateExistingAttendanceDocs = useCallback(
+    async (
+      workerId: string,
+      targetDocs: any[],
       newAttendanceData: Partial<WorkerAttendance> & Record<string, any>,
-      workerType?: string,
-      targetDate?: Date,
-    ) => Promise<string | null>) | null
-  >(null);
+      workerType = "regular",
+    ): Promise<string> => {
+      const existingDoc = targetDocs[0];
+      const prevData = existingDoc.data();
+      const existingDocRef = doc(db, "workerAttendance", existingDoc.id);
+
+      let dupDays = 0;
+      let dupWage = 0;
+      let dupPieces = 0;
+      const dupDocsToRollback: { id: string; pieces: number }[] = [];
+
+      if (targetDocs.length > 1) {
+        const worker = (workersRef.current || []).find((w) => w.id === workerId);
+        for (let i = 1; i < targetDocs.length; i++) {
+          const dupDoc = targetDocs[i];
+          const dupData = dupDoc.data();
+          if (dupData.status !== "absent") {
+            dupDays += 1;
+            const p = Number(dupData.piecesProduced || 0);
+            if (p > 0) {
+              dupPieces += p;
+              dupDocsToRollback.push({ id: dupDoc.id, pieces: p });
+            }
+          }
+          if (workerType !== "contract" && worker) {
+            dupWage = roundCurrency(dupWage + getAttendanceWage(dupData, worker));
+          }
+          try {
+            await deleteDoc(doc(db, "workerAttendance", dupDoc.id));
+          } catch (e) {
+            console.error("Error deleting duplicate attendance doc:", e);
+          }
+        }
+      }
+
+      const newStatus = String(newAttendanceData.status || prevData.status || "present");
+      const newPiecesProduced =
+        newAttendanceData.piecesProduced !== undefined
+          ? Number(newAttendanceData.piecesProduced)
+          : Number(prevData.piecesProduced || 0);
+      const newOvertimeHours =
+        newAttendanceData.overtimeHours !== undefined
+          ? Number(newAttendanceData.overtimeHours)
+          : Number(prevData.overtimeHours || 0);
+
+      let calculatedWage =
+        prevData.wageEarned !== undefined ? Number(prevData.wageEarned) : 0;
+      let appliedUnitRate =
+        prevData.pieceRate !== undefined
+          ? Number(prevData.pieceRate)
+          : Number(prevData.rate || 0);
+
+      const prevDays = prevData.status !== "absent" ? 1 : 0;
+      const newDays = newStatus !== "absent" ? 1 : 0;
+      const dayDelta = newDays - prevDays - dupDays;
+
+      if (workerType === "contract") {
+        const contractWorkerRef = doc(db, "contractWorkers", workerId);
+        const docSnap = await getDoc(contractWorkerRef);
+        if (docSnap.exists() && dayDelta !== 0) {
+          await updateDoc(contractWorkerRef, {
+            attendanceDays: increment(dayDelta),
+            updatedAt: new Date(),
+          });
+        }
+      } else {
+        const worker = (workersRef.current || []).find((w) => w.id === workerId);
+        if (worker) {
+          const prevWage = getAttendanceWage(prevData, worker);
+          appliedUnitRate =
+            newAttendanceData.pieceRate !== undefined
+              ? Number(newAttendanceData.pieceRate)
+              : newAttendanceData.rate !== undefined
+                ? Number(newAttendanceData.rate)
+                : getAttendanceUnitRate(prevData, worker);
+
+          calculatedWage = computeWorkerDayWage(
+            worker,
+            newStatus,
+            newPiecesProduced,
+            newOvertimeHours,
+            appliedUnitRate,
+          );
+
+          const wageDelta = roundCurrency(calculatedWage - prevWage - dupWage);
+          const workerRef = doc(db, "workers", workerId);
+          const updatePayload: Record<string, any> = {
+            attendanceDays: increment(dayDelta),
+            totalWages: increment(wageDelta),
+            totalPending: increment(wageDelta),
+            updatedAt: new Date(),
+          };
+          if (
+            worker.billingSystem === "Piece-Rate" &&
+            newAttendanceData.piecesProduced !== undefined &&
+            newStatus !== "absent"
+          ) {
+            updatePayload.lastPiecesProduced = newPiecesProduced;
+          }
+          await updateDoc(workerRef, updatePayload);
+        }
+      }
+
+      const finalPieces = newStatus !== "absent" ? newPiecesProduced : 0;
+      const prevPieces =
+        prevData.status !== "absent" ? Number(prevData.piecesProduced || 0) : 0;
+      const diffPieces = finalPieces - prevPieces;
+      const netStockPieceDiff = diffPieces - dupPieces;
+
+      if (netStockPieceDiff !== 0) {
+        const activeProduct = await getActiveFinishedProduct();
+        if (activeProduct) {
+          const unitsPerBag = Number(
+            activeProduct.unitsPerBag !== undefined ? activeProduct.unitsPerBag : 50,
+          );
+          const stockIncrement = netStockPieceDiff * unitsPerBag;
+          const updatedStockResult = await updateProductStockAndSlots(
+            activeProduct,
+            stockIncrement,
+          );
+          const currentStock = updatedStockResult
+            ? updatedStockResult.currentStock
+            : Number(activeProduct.openingStock || 0);
+          const newStock = updatedStockResult
+            ? updatedStockResult.newStock
+            : currentStock + stockIncrement;
+
+          await syncProductStockLogForAttendance(
+            existingDoc.id,
+            activeProduct,
+            finalPieces,
+            stockIncrement,
+            currentStock,
+            newStock,
+            normalizeDateValue(prevData.createdAt ?? prevData.date),
+          );
+        }
+      }
+
+      const existingAttDate = normalizeDateValue(prevData.createdAt ?? prevData.date);
+      if (diffPieces !== 0) {
+        await syncRawMaterialBagsForAttendance(
+          existingDoc.id,
+          finalPieces,
+          prevPieces,
+          existingAttDate,
+        );
+      }
+      for (const dupEntry of dupDocsToRollback) {
+        await syncRawMaterialBagsForAttendance(
+          dupEntry.id,
+          0,
+          dupEntry.pieces,
+          existingAttDate,
+          { deleteLogs: true },
+        );
+        await syncProductStockLogForAttendance(
+          dupEntry.id,
+          null,
+          0,
+          0,
+          0,
+          0,
+          existingAttDate,
+          { deleteLogs: true },
+        );
+      }
+
+      const attUpdateFields: Record<string, any> = {
+        status: newStatus,
+        overtimeHours: newOvertimeHours,
+        piecesProduced: newStatus === "absent" ? 0 : newPiecesProduced,
+        notes:
+          newAttendanceData.notes !== undefined
+            ? newAttendanceData.notes
+            : prevData.notes || "",
+        updatedAt: new Date(),
+      };
+      if (workerType !== "contract") {
+        attUpdateFields.wageEarned = calculatedWage;
+        attUpdateFields.rate = appliedUnitRate;
+        if (prevData.billingSystem === "Piece-Rate" || !prevData.billingSystem) {
+          attUpdateFields.pieceRate = appliedUnitRate;
+        }
+      }
+
+      await updateDoc(existingDocRef, attUpdateFields);
+      return existingDoc.id;
+    },
+    [syncProductStockLogForAttendance, syncRawMaterialBagsForAttendance],
+  );
 
   const logAttendance = useCallback(
     async (
       workerId: string,
       attendanceData: Partial<WorkerAttendance> & Record<string, any>,
     ): Promise<string | null> => {
-      try {
-        const workerType = String(attendanceData.workerType || "regular");
-        const createdAtDate = attendanceData.createdAt
-          ? normalizeDateValue(attendanceData.createdAt)
-          : new Date();
-        const targetDayStart = new Date(createdAtDate);
-        targetDayStart.setHours(0, 0, 0, 0);
-        const targetDayEnd = new Date(createdAtDate);
-        targetDayEnd.setHours(23, 59, 59, 999);
+      if (!workerId) return null;
+      const workerType = String(attendanceData.workerType || "regular");
+      const createdAtDate = attendanceData.createdAt
+        ? normalizeDateValue(attendanceData.createdAt)
+        : new Date();
+      const dayKey = formatLocalDateKey(createdAtDate);
+      const lockKey = `${workerId}_${dayKey}`;
 
-        const existing = (allAttendanceRef.current || []).find((a) => {
-          if (a.workerId !== workerId) return false;
-          const d =
-            a.createdAt instanceof Date ? a.createdAt : normalizeDateValue(a.createdAt);
-          return d >= targetDayStart && d <= targetDayEnd;
-        });
-        if (existing && editTodayAttendanceRef.current) {
-          return await editTodayAttendanceRef.current(
+      if (inFlightAttendanceKeysRef.current.has(lockKey)) {
+        return null;
+      }
+      inFlightAttendanceKeysRef.current.add(lockKey);
+
+      try {
+        const existingDocs = await findExistingAttendanceDocsForDay(
+          workerId,
+          createdAtDate,
+        );
+        if (existingDocs.length > 0) {
+          return await updateExistingAttendanceDocs(
             workerId,
+            existingDocs,
             attendanceData,
             workerType,
-            createdAtDate,
           );
         }
 
-        const worker = (workersRef.current || []).find((w) => w.id === workerId);
-        const isPieceRate = (attendanceData.billingSystem || worker?.billingSystem) === "Piece-Rate";
-        const snapshotPieceRate = attendanceData.pieceRate !== undefined
-          ? Number(attendanceData.pieceRate)
-          : Number(worker?.pieceRate || 0);
-        const snapshotDailyWage = attendanceData.dailyWage !== undefined
-          ? Number(attendanceData.dailyWage)
-          : Number(worker?.dailyWage || 0);
-        const snapshotOvertimeRate = attendanceData.overtimeRate !== undefined
-          ? Number(attendanceData.overtimeRate)
-          : Number(worker?.overtimeRate || (snapshotDailyWage > 0 ? snapshotDailyWage / 8 : 0));
-        const snapshotRate = isPieceRate ? snapshotPieceRate : snapshotDailyWage;
-
-        const dayWage = worker
-          ? computeWorkerDayWage(
-            worker,
-            String(attendanceData.status || "present"),
-            Number(attendanceData.piecesProduced || 0),
-            Number(attendanceData.overtimeHours || 0),
-            snapshotRate,
-          )
-          : 0;
-
-        const docRef = await addDoc(collection(db, "workerAttendance"), {
+        return await insertAttendanceRecord(
           workerId,
-          ...attendanceData,
-          workerType,
-          billingSystem: isPieceRate ? "Piece-Rate" : "Time-Based",
-          pieceRate: isPieceRate ? snapshotPieceRate : 0,
-          dailyWage: !isPieceRate ? snapshotDailyWage : 0,
-          overtimeRate: !isPieceRate ? snapshotOvertimeRate : 0,
-          rate: snapshotRate,
-          wageEarned: dayWage,
-          createdAt: createdAtDate,
-        });
-
-        const piecesProduced = Number(attendanceData.piecesProduced || 0);
-        const finalPieces = attendanceData.status !== "absent" ? piecesProduced : 0;
-        if (finalPieces > 0) {
-          const activeProduct = await getActiveFinishedProduct();
-          if (activeProduct) {
-            const unitsPerBag = Number(
-              activeProduct.unitsPerBag !== undefined ? activeProduct.unitsPerBag : 50,
-            );
-            const stockIncrement = finalPieces * unitsPerBag;
-            const updatedStockResult = await updateProductStockAndSlots(
-              activeProduct,
-              stockIncrement,
-            );
-            const currentStock = updatedStockResult
-              ? updatedStockResult.currentStock
-              : Number(activeProduct.openingStock || 0);
-            const newStock = updatedStockResult
-              ? updatedStockResult.newStock
-              : currentStock + stockIncrement;
-
-            await addDoc(collection(db, "item_stock_logs"), {
-              itemId: activeProduct.id,
-              itemName: activeProduct.itemName || "Product",
-              itemType: activeProduct.itemType || "product",
-              type: "production",
-              quantity: stockIncrement,
-              previousStock: currentStock,
-              newStock,
-              notes: `Production entry: ${finalPieces} bags by worker`,
-              date: new Date(),
-              createdAt: new Date(),
-            });
-          }
-          await syncRawMaterialBagsForAttendance(docRef.id, finalPieces, 0);
-        }
-
-        if (workerType === "contract") {
-          const contractWorkerRef = doc(db, "contractWorkers", workerId);
-          const docSnap = await getDoc(contractWorkerRef);
-          if (docSnap.exists()) {
-            const cwData = docSnap.data();
-            await updateDoc(contractWorkerRef, {
-              attendanceDays:
-                (cwData.attendanceDays || 0) + (attendanceData.status !== "absent" ? 1 : 0),
-              updatedAt: new Date(),
-            });
-          }
-        } else {
-          if (worker) {
-            const workerRef = doc(db, "workers", workerId);
-            const updatePayload: Record<string, any> = {
-              attendanceDays:
-                Number(worker.attendanceDays || 0) +
-                (attendanceData.status !== "absent" ? 1 : 0),
-              totalWages: roundCurrency(Number(worker.totalWages || 0) + dayWage),
-              totalPending: roundCurrency(Number(worker.totalPending || 0) + dayWage),
-              updatedAt: new Date(),
-            };
-            if (
-              worker.billingSystem === "Piece-Rate" &&
-              attendanceData.piecesProduced !== undefined &&
-              attendanceData.status !== "absent"
-            ) {
-              updatePayload.lastPiecesProduced = Number(attendanceData.piecesProduced);
-            }
-            await updateDoc(workerRef, updatePayload);
-          }
-        }
-
-        return docRef.id;
-      } catch {
+          { ...attendanceData, workerType },
+          dayKey,
+          createdAtDate,
+        );
+      } catch (err) {
+        console.error("Error in logAttendance:", err);
         return null;
+      } finally {
+        inFlightAttendanceKeysRef.current.delete(lockKey);
       }
     },
-    [syncRawMaterialBagsForAttendance],
+    [insertAttendanceRecord, updateExistingAttendanceDocs],
   );
 
   const editTodayAttendance = useCallback(
@@ -953,22 +1458,17 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
       workerType = "regular",
       targetDate = new Date(),
     ): Promise<string | null> => {
-      try {
-        const targetDayStart = new Date(targetDate);
-        targetDayStart.setHours(0, 0, 0, 0);
-        const targetDayEnd = new Date(targetDate);
-        targetDayEnd.setHours(23, 59, 59, 999);
+      if (!workerId) return null;
+      const dayKey = formatLocalDateKey(targetDate);
+      const lockKey = `${workerId}_${dayKey}`;
 
-        const q = query(
-          collection(db, "workerAttendance"),
-          where("workerId", "==", workerId),
-        );
-        const snapAll = await getDocsOfflineSafe(q);
-        const targetDocs = snapAll.docs.filter((d: any) => {
-          const cd = d.data().createdAt;
-          const dt = normalizeDateValue(cd, new Date());
-          return dt >= targetDayStart && dt <= targetDayEnd;
-        });
+      if (inFlightAttendanceKeysRef.current.has(lockKey)) {
+        return null;
+      }
+      inFlightAttendanceKeysRef.current.add(lockKey);
+
+      try {
+        const targetDocs = await findExistingAttendanceDocsForDay(workerId, targetDate);
 
         if (targetDocs.length === 0) {
           const now = new Date();
@@ -988,180 +1488,73 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
             saveDate.setHours(12, 0, 0, 0);
           }
 
-          return await logAttendance(workerId, {
-            ...newAttendanceData,
-            workerType,
-            createdAt: saveDate,
-          });
+          return await insertAttendanceRecord(
+            workerId,
+            { ...newAttendanceData, workerType },
+            dayKey,
+            saveDate,
+          );
         }
 
-        const existingDoc = targetDocs[0];
-        if (targetDocs.length > 1) {
-          for (let i = 1; i < targetDocs.length; i++) {
-            try {
-              await deleteDoc(doc(db, "workerAttendance", targetDocs[i].id));
-            } catch (e) {
-              console.error("Error deleting duplicate attendance doc:", e);
-            }
-          }
-        }
-        const prevData = existingDoc.data();
-        const existingDocRef = doc(db, "workerAttendance", existingDoc.id);
-
-        let calculatedWage = prevData.wageEarned !== undefined ? Number(prevData.wageEarned) : 0;
-        let appliedUnitRate = prevData.pieceRate !== undefined ? Number(prevData.pieceRate) : Number(prevData.rate || 0);
-
-        if (workerType === "contract") {
-          const contractWorkerRef = doc(db, "contractWorkers", workerId);
-          const docSnap = await getDoc(contractWorkerRef);
-          if (docSnap.exists()) {
-            const cwData = docSnap.data();
-            const prevDays = prevData.status !== "absent" ? 1 : 0;
-            const newDays = newAttendanceData.status !== "absent" ? 1 : 0;
-            await updateDoc(contractWorkerRef, {
-              attendanceDays: Math.max(
-                0,
-                (cwData.attendanceDays || 0) - prevDays + newDays,
-              ),
-              updatedAt: new Date(),
-            });
-          }
-        } else {
-          const worker = (workersRef.current || []).find((w) => w.id === workerId);
-          if (worker) {
-            const prevWage = getAttendanceWage(prevData, worker);
-            appliedUnitRate =
-              newAttendanceData.pieceRate !== undefined
-                ? Number(newAttendanceData.pieceRate)
-                : (newAttendanceData.rate !== undefined
-                  ? Number(newAttendanceData.rate)
-                  : getAttendanceUnitRate(prevData, worker));
-
-            const newPiecesProduced =
-              newAttendanceData.piecesProduced !== undefined
-                ? Number(newAttendanceData.piecesProduced)
-                : 0;
-            calculatedWage = computeWorkerDayWage(
-              worker,
-              String(newAttendanceData.status || "present"),
-              newPiecesProduced,
-              Number(newAttendanceData.overtimeHours || 0),
-              appliedUnitRate,
-            );
-
-            const prevDays = prevData.status !== "absent" ? 1 : 0;
-            const newDays = newAttendanceData.status !== "absent" ? 1 : 0;
-
-            const workerRef = doc(db, "workers", workerId);
-            const updatePayload: Record<string, any> = {
-              attendanceDays: Math.max(
-                0,
-                Number(worker.attendanceDays || 0) - prevDays + newDays,
-              ),
-              totalWages: Math.max(
-                0,
-                roundCurrency(Number(worker.totalWages || 0) - prevWage + calculatedWage),
-              ),
-              totalPending: roundCurrency(
-                Number(worker.totalPending || 0) - prevWage + calculatedWage,
-              ),
-              updatedAt: new Date(),
-            };
-            if (
-              worker.billingSystem === "Piece-Rate" &&
-              newAttendanceData.piecesProduced !== undefined &&
-              newAttendanceData.status !== "absent"
-            ) {
-              updatePayload.lastPiecesProduced = newPiecesProduced;
-            }
-            await updateDoc(workerRef, updatePayload);
-          }
-        }
-
-        const piecesProduced =
-          newAttendanceData.piecesProduced !== undefined
-            ? Number(newAttendanceData.piecesProduced)
-            : 0;
-
-        const finalPieces = newAttendanceData.status !== "absent" ? piecesProduced : 0;
-        const prevPieces =
-          prevData.status !== "absent" ? Number(prevData.piecesProduced || 0) : 0;
-
-        const diffPieces = finalPieces - prevPieces;
-
-        if (diffPieces !== 0) {
-          const activeProduct = await getActiveFinishedProduct();
-          if (activeProduct) {
-            const unitsPerBag = Number(
-              activeProduct.unitsPerBag !== undefined ? activeProduct.unitsPerBag : 50,
-            );
-            const stockIncrement = diffPieces * unitsPerBag;
-            const updatedStockResult = await updateProductStockAndSlots(
-              activeProduct,
-              stockIncrement,
-            );
-            const currentStock = updatedStockResult
-              ? updatedStockResult.currentStock
-              : Number(activeProduct.openingStock || 0);
-            const newStock = updatedStockResult
-              ? updatedStockResult.newStock
-              : currentStock + stockIncrement;
-
-            await addDoc(collection(db, "item_stock_logs"), {
-              itemId: activeProduct.id,
-              itemName: activeProduct.itemName || "Product",
-              itemType: activeProduct.itemType || "product",
-              type: "production_adjustment",
-              quantity: stockIncrement,
-              previousStock: currentStock,
-              newStock,
-              notes: `Attendance log edit for worker: changed production by ${diffPieces} bags`,
-              date: new Date(),
-              createdAt: new Date(),
-            });
-          }
-          await syncRawMaterialBagsForAttendance(existingDoc.id, finalPieces, prevPieces);
-        }
-
-        const attUpdateFields: Record<string, any> = {
-          status: newAttendanceData.status,
-          overtimeHours: Number(newAttendanceData.overtimeHours || 0),
-          piecesProduced,
-          notes:
-            newAttendanceData.notes !== undefined
-              ? newAttendanceData.notes
-              : prevData.notes || "",
-          updatedAt: new Date(),
-        };
-        if (workerType !== "contract") {
-          attUpdateFields.wageEarned = calculatedWage;
-          attUpdateFields.rate = appliedUnitRate;
-          if (prevData.billingSystem === "Piece-Rate" || !prevData.billingSystem) {
-            attUpdateFields.pieceRate = appliedUnitRate;
-          }
-        }
-
-        await updateDoc(existingDocRef, attUpdateFields);
-
-        return existingDoc.id;
-      } catch {
+        return await updateExistingAttendanceDocs(
+          workerId,
+          targetDocs,
+          newAttendanceData,
+          workerType,
+        );
+      } catch (err) {
+        console.error("Error in editTodayAttendance:", err);
         return null;
+      } finally {
+        inFlightAttendanceKeysRef.current.delete(lockKey);
       }
     },
-    [logAttendance, syncRawMaterialBagsForAttendance],
+    [insertAttendanceRecord, updateExistingAttendanceDocs],
   );
-
-  useEffect(() => {
-    editTodayAttendanceRef.current = editTodayAttendance;
-  }, [editTodayAttendance]);
 
   const bulkLogAttendance = useCallback(
     async (
       entries: Record<string, any>[],
       targetDate = new Date(),
     ): Promise<BulkAttendanceResult> => {
+      const targetDayStart = new Date(targetDate);
+      targetDayStart.setHours(0, 0, 0, 0);
+      const targetDayEnd = new Date(targetDate);
+      targetDayEnd.setHours(23, 59, 59, 999);
+      const dayKey = formatLocalDateKey(targetDate);
+
+      // Synchronously deduplicate & acquire per-(worker, day) locks before ANY await
+      const candidateEntries: Record<string, any>[] = [];
+      const seenWorkerIds = new Set<string>();
+      const acquiredLockKeys: string[] = [];
+
+      for (const entry of entries) {
+        const workerId = entry?.workerId ? String(entry.workerId) : "";
+        if (!workerId || seenWorkerIds.has(workerId)) continue;
+        seenWorkerIds.add(workerId);
+
+        const lockKey = `${workerId}_${dayKey}`;
+        if (inFlightAttendanceKeysRef.current.has(lockKey)) continue;
+
+        const alreadyLogged = (allAttendanceRef.current || []).find((a) => {
+          if (a.workerId !== workerId) return false;
+          const d =
+            a.createdAt instanceof Date ? a.createdAt : normalizeDateValue(a.createdAt);
+          return d >= targetDayStart && d <= targetDayEnd;
+        });
+        if (alreadyLogged) continue;
+
+        inFlightAttendanceKeysRef.current.add(lockKey);
+        acquiredLockKeys.push(lockKey);
+        candidateEntries.push(entry);
+      }
+
+      if (candidateEntries.length === 0) {
+        return [];
+      }
+
       try {
-        const totalPieces = entries.reduce((sum, e) => {
+        const totalPieces = candidateEntries.reduce((sum, e) => {
           if (e.status !== "absent" && Number(e.piecesProduced || 0) > 0) {
             return sum + Number(e.piecesProduced);
           }
@@ -1179,14 +1572,8 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        const targetDayStart = new Date(targetDate);
-        targetDayStart.setHours(0, 0, 0, 0);
-        const targetDayEnd = new Date(targetDate);
-        targetDayEnd.setHours(23, 59, 59, 999);
-
         const results: string[] = [];
-        const processedWorkerIds = new Set<string>();
-        for (const entry of entries) {
+        for (const entry of candidateEntries) {
           const {
             workerId,
             status,
@@ -1194,21 +1581,6 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
             notes = "",
             workerType = "regular",
           } = entry;
-
-          if (!workerId || processedWorkerIds.has(workerId)) continue;
-
-          const alreadyLogged = (allAttendanceRef.current || []).find((a) => {
-            if (a.workerId !== workerId) return false;
-            const d =
-              a.createdAt instanceof Date ? a.createdAt : normalizeDateValue(a.createdAt);
-            return d >= targetDayStart && d <= targetDayEnd;
-          });
-          if (alreadyLogged) continue;
-
-          processedWorkerIds.add(workerId);
-
-          const piecesProduced =
-            entry.piecesProduced !== undefined ? Number(entry.piecesProduced) : 0;
 
           const now = new Date();
           const saveDate = new Date(targetDate);
@@ -1227,131 +1599,64 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
             saveDate.setHours(12, 0, 0, 0);
           }
 
-          const worker = (workersRef.current || []).find((w) => w.id === workerId);
-          const isPieceRate = (entry.billingSystem || worker?.billingSystem) === "Piece-Rate";
-          const snapshotPieceRate = entry.pieceRate !== undefined
-            ? Number(entry.pieceRate)
-            : Number(worker?.pieceRate || 0);
-          const snapshotDailyWage = entry.dailyWage !== undefined
-            ? Number(entry.dailyWage)
-            : Number(worker?.dailyWage || 0);
-          const snapshotOvertimeRate = entry.overtimeRate !== undefined
-            ? Number(entry.overtimeRate)
-            : Number(worker?.overtimeRate || (snapshotDailyWage > 0 ? snapshotDailyWage / 8 : 0));
-          const snapshotRate = isPieceRate ? snapshotPieceRate : snapshotDailyWage;
+          // Re-verify against Firestore to guard against stale local snapshots
+          const existingDocs = await findExistingAttendanceDocsForDay(
+            String(workerId),
+            saveDate,
+          );
+          if (existingDocs.length > 0) continue;
 
-          const dayWage = worker
-            ? computeWorkerDayWage(
-              worker,
-              String(status || "present"),
-              piecesProduced,
-              Number(overtimeHours || 0),
-              snapshotRate,
-            )
-            : 0;
+          const createdId = await insertAttendanceRecord(
+            String(workerId),
+            {
+              ...entry,
+              status,
+              overtimeHours: Number(overtimeHours || 0),
+              piecesProduced:
+                entry.piecesProduced !== undefined ? Number(entry.piecesProduced) : 0,
+              notes,
+              workerType,
+              createdAutomatically: !!entry.createdAutomatically,
+            },
+            dayKey,
+            saveDate,
+          );
 
-          const docRef = await addDoc(collection(db, "workerAttendance"), {
-            workerId,
-            status,
-            overtimeHours: Number(overtimeHours),
-            piecesProduced,
-            notes,
-            workerType,
-            billingSystem: isPieceRate ? "Piece-Rate" : "Time-Based",
-            pieceRate: isPieceRate ? snapshotPieceRate : 0,
-            dailyWage: !isPieceRate ? snapshotDailyWage : 0,
-            overtimeRate: !isPieceRate ? snapshotOvertimeRate : 0,
-            rate: snapshotRate,
-            wageEarned: dayWage,
-            createdAt: saveDate,
-            createdAutomatically: entry.createdAutomatically || false,
-          });
-
-          const finalPieces = status !== "absent" ? piecesProduced : 0;
-          if (finalPieces > 0) {
-            const activeProduct = await getActiveFinishedProduct();
-            if (activeProduct) {
-              const unitsPerBag = Number(
-                activeProduct.unitsPerBag !== undefined ? activeProduct.unitsPerBag : 50,
-              );
-              const stockIncrement = finalPieces * unitsPerBag;
-              const updatedStockResult = await updateProductStockAndSlots(
-                activeProduct,
-                stockIncrement,
-              );
-              const currentStock = updatedStockResult
-                ? updatedStockResult.currentStock
-                : Number(activeProduct.openingStock || 0);
-              const newStock = updatedStockResult
-                ? updatedStockResult.newStock
-                : currentStock + stockIncrement;
-
-              await addDoc(collection(db, "item_stock_logs"), {
-                itemId: activeProduct.id,
-                itemName: activeProduct.itemName || "Product",
-                itemType: activeProduct.itemType || "product",
-                type: "production",
-                quantity: stockIncrement,
-                previousStock: currentStock,
-                newStock,
-                notes: `Production entry: ${finalPieces} bags by worker`,
-                date: new Date(),
-                createdAt: new Date(),
-              });
-            }
-            await syncRawMaterialBagsForAttendance(docRef.id, finalPieces, 0);
+          if (createdId) {
+            results.push(createdId);
           }
-
-          if (workerType === "contract") {
-            const contractWorkerRef = doc(db, "contractWorkers", workerId);
-            const docSnap = await getDoc(contractWorkerRef);
-            if (docSnap.exists()) {
-              const cwData = docSnap.data();
-              await updateDoc(contractWorkerRef, {
-                attendanceDays:
-                  (cwData.attendanceDays || 0) + (status !== "absent" ? 1 : 0),
-                updatedAt: new Date(),
-              });
-            }
-          } else {
-            if (worker) {
-              const workerRef = doc(db, "workers", workerId);
-              const updatePayload: Record<string, any> = {
-                attendanceDays:
-                  Number(worker.attendanceDays || 0) + (status !== "absent" ? 1 : 0),
-                totalWages: roundCurrency(Number(worker.totalWages || 0) + dayWage),
-                totalPending: roundCurrency(Number(worker.totalPending || 0) + dayWage),
-                updatedAt: new Date(),
-              };
-              if (
-                worker.billingSystem === "Piece-Rate" &&
-                entry.piecesProduced !== undefined &&
-                status !== "absent"
-              ) {
-                updatePayload.lastPiecesProduced = piecesProduced;
-              }
-              await updateDoc(workerRef, updatePayload);
-            }
-          }
-
-          results.push(docRef.id);
         }
         return results;
-      } catch {
+      } catch (err) {
+        console.error("Error in bulkLogAttendance:", err);
         return null;
+      } finally {
+        for (const key of acquiredLockKeys) {
+          inFlightAttendanceKeysRef.current.delete(key);
+        }
       }
     },
-    [syncRawMaterialBagsForAttendance],
+    [insertAttendanceRecord],
   );
 
   // Automatic Attendance Scheduler Effect
   useEffect(() => {
     const checkAndRun = async () => {
+      if (!_deferReady || loading || loadingAttendance) return;
+      if (!hasLoadedWorkersRef.current || !hasLoadedAttendanceRef.current) return;
+      if (isSchedulerRunningRef.current) return;
+
       const config = schedulerConfigRef.current;
       if (!config || !config.enabled) return;
       if (!isSchedulerDueToday(config)) return;
-      if (hasSchedulerAlreadyRunToday(config)) return;
-      if (loading || loadingAttendance) return;
+
+      const today = getTodayDateString();
+      if (
+        hasSchedulerAlreadyRunToday(config) ||
+        lastCompletedSchedulerDateRef.current === today
+      ) {
+        return;
+      }
 
       const triggerMinutes = parseTimeToMinutes(config.triggerTime || "09:00 AM");
       if (triggerMinutes === null) return;
@@ -1360,49 +1665,76 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
       const nowMinutes = now.getHours() * 60 + now.getMinutes();
       if (nowMinutes < triggerMinutes) return;
 
-      const targetWorkerIds: string[] =
-        Array.isArray(config.workerIds) && config.workerIds.length > 0
-          ? config.workerIds
-          : (workersRef.current || []).map((w) => w.id);
+      const blockKey = `${today}|${config.triggerTime || ""}|${config.defaultProductionQty || 0}|${config.defaultStatus || ""}|${config.saveAttendance ? "1" : "0"}|${Array.isArray(config.workerIds) ? config.workerIds.join(",") : "all"}`;
+      if (blockedSchedulerKeyRef.current === blockKey) return;
 
-      const entries = targetWorkerIds.reduce<Record<string, any>[]>(
-        (acc, workerId) => {
-          if ((todayAttendanceRef.current || []).find((a) => a.workerId === workerId)) {
+      isSchedulerRunningRef.current = true;
+      let lockClaimed = false;
+      try {
+        lockClaimed = await claimSchedulerRunForToday(today);
+        if (!lockClaimed) return;
+
+        const targetWorkerIds: string[] =
+          Array.isArray(config.workerIds) && config.workerIds.length > 0
+            ? Array.from(new Set(config.workerIds.map(String)))
+            : (workersRef.current || []).map((w) => w.id);
+
+        const entries = targetWorkerIds.reduce<Record<string, any>[]>(
+          (acc, workerId) => {
+            if ((todayAttendanceRef.current || []).find((a) => a.workerId === workerId)) {
+              return acc;
+            }
+            const worker = (workersRef.current || []).find((w) => w.id === workerId);
+            if (!worker) return acc;
+
+            const piecesProduced =
+              config.defaultStatus === "present"
+                ? Number(config.defaultProductionQty || 0)
+                : config.defaultStatus === "half-day"
+                  ? Number(((config.defaultProductionQty || 0) / 2).toFixed(2))
+                  : 0;
+
+            acc.push({
+              workerId,
+              status: config.defaultStatus || "present",
+              overtimeHours: 0,
+              piecesProduced,
+              notes: "Created automatically by Attendance Scheduler",
+              workerType: worker.workerType || "regular",
+              createdAutomatically: true,
+            });
             return acc;
+          },
+          [],
+        );
+
+        let actualCreated = entries.length;
+        if (config.saveAttendance && entries.length > 0) {
+          const result = await bulkLogAttendance(entries);
+          if (!result || !Array.isArray(result)) {
+            console.warn("Automatic attendance scheduler aborted:", result);
+            blockedSchedulerKeyRef.current = blockKey;
+            await releaseSchedulerLock();
+            lockClaimed = false;
+            return;
           }
-          const worker = (workersRef.current || []).find((w) => w.id === workerId);
-          if (!worker) return acc;
-
-          const piecesProduced =
-            config.defaultStatus === "present"
-              ? Number(config.defaultProductionQty || 0)
-              : config.defaultStatus === "half-day"
-                ? Number(((config.defaultProductionQty || 0) / 2).toFixed(2))
-                : 0;
-
-          acc.push({
-            workerId,
-            status: config.defaultStatus || "present",
-            overtimeHours: 0,
-            piecesProduced,
-            notes: "Created automatically by Attendance Scheduler",
-            workerType: worker.workerType || "regular",
-            createdAutomatically: true,
-          });
-          return acc;
-        },
-        [],
-      );
-
-      const createdEntries = entries.length;
-      if (config.saveAttendance && createdEntries > 0) {
-        const result = await bulkLogAttendance(entries);
-        if (!result || !Array.isArray(result)) {
-          return;
+          actualCreated = result.length;
         }
-      }
 
-      await recordSchedulerRun(config, createdEntries);
+        const recorded = await recordSchedulerRun(config, actualCreated);
+        lastCompletedSchedulerDateRef.current = today;
+        if (!recorded) {
+          await releaseSchedulerLock();
+        }
+        lockClaimed = false;
+      } catch (err) {
+        console.error("Automatic attendance scheduler error:", err);
+        if (lockClaimed) {
+          await releaseSchedulerLock();
+        }
+      } finally {
+        isSchedulerRunningRef.current = false;
+      }
     };
 
     checkAndRun();
@@ -1412,8 +1744,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
     attendanceSchedulerConfig,
     loading,
     loadingAttendance,
-    todayAttendance,
-    workers,
+    _deferReady,
     bulkLogAttendance,
   ]);
 
@@ -1644,7 +1975,8 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         }
 
         // 2. Revert inventory stock if piece-rate
-        const pieces = Number(piecesProduced || 0);
+        const pieces = status !== "absent" ? Number(piecesProduced || 0) : 0;
+        const attDate = normalizeDateValue(attPayload.createdAt ?? attPayload.date);
         if (pieces > 0) {
           const activeProduct = await getActiveFinishedProduct();
           if (activeProduct) {
@@ -1652,32 +1984,19 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
               activeProduct.unitsPerBag !== undefined ? activeProduct.unitsPerBag : 50,
             );
             const stockDecrement = pieces * unitsPerBag;
-            const updatedStockResult = await updateProductStockAndSlots(
-              activeProduct,
-              -stockDecrement,
-            );
-            const currentStock = updatedStockResult
-              ? updatedStockResult.currentStock
-              : Number(activeProduct.openingStock || 0);
-            const newStock = updatedStockResult
-              ? updatedStockResult.newStock
-              : Math.max(0, currentStock - stockDecrement);
-
-            await addDoc(collection(db, "item_stock_logs"), {
-              itemId: activeProduct.id,
-              itemName: activeProduct.itemName || "Product",
-              itemType: activeProduct.itemType || "product",
-              type: "production_rollback",
-              quantity: -stockDecrement,
-              previousStock: currentStock,
-              newStock,
-              notes: `Production rollback (attendance deleted)`,
-              date: new Date(),
-              createdAt: new Date(),
-            });
+            await updateProductStockAndSlots(activeProduct, -stockDecrement);
           }
-          await syncRawMaterialBagsForAttendance(attendanceId, 0, pieces);
+          await syncRawMaterialBagsForAttendance(attendanceId, 0, pieces, attDate, {
+            deleteLogs: true,
+          });
+        } else {
+          await syncRawMaterialBagsForAttendance(attendanceId, 0, 0, attDate, {
+            deleteLogs: true,
+          });
         }
+        await syncProductStockLogForAttendance(attendanceId, null, 0, 0, 0, 0, attDate, {
+          deleteLogs: true,
+        });
 
         // 3. Delete attendance doc
         await deleteDoc(doc(db, "workerAttendance", attendanceId));
@@ -1687,7 +2006,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [syncRawMaterialBagsForAttendance],
+    [syncProductStockLogForAttendance, syncRawMaterialBagsForAttendance],
   );
 
   const editAttendance = useCallback(
@@ -1711,25 +2030,39 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
           workerType = "regular",
         } = oldAttendanceData;
 
-        const newPieces = Number(newPiecesRaw || 0);
+        const parsedNewPieces =
+          newPiecesRaw !== undefined
+            ? Number(newPiecesRaw || 0)
+            : Number(oldPiecesRaw || 0);
         const oldPieces = Number(oldPiecesRaw || 0);
+        const finalPieces = newStatus !== "absent" ? parsedNewPieces : 0;
+        const oldFinalPieces = oldStatus !== "absent" ? oldPieces : 0;
+
+        const oldAttDate = normalizeDateValue(
+          oldAttendanceData.createdAt ?? oldAttendanceData.date,
+        );
+        const targetAttDate = newDateStr
+          ? normalizeDateValue(String(newDateStr))
+          : oldAttDate;
+        const dateChanged = Boolean(
+          newDateStr &&
+            formatLocalDateKey(targetAttDate) !== formatLocalDateKey(oldAttDate),
+        );
 
         let calculatedNewWage = 0;
         let appliedAttRate = 0;
 
-        // 1. Revert and apply worker totals
+        // 1. Revert and apply worker totals atomically
+        const prevDays = oldStatus !== "absent" ? 1 : 0;
+        const newDays = newStatus !== "absent" ? 1 : 0;
+        const dayDelta = newDays - prevDays;
+
         if (workerType === "contract") {
           const contractWorkerRef = doc(db, "contractWorkers", String(workerId));
           const docSnap = await getDoc(contractWorkerRef);
-          if (docSnap.exists()) {
-            const cwData = docSnap.data();
-            const prevDays = oldStatus !== "absent" ? 1 : 0;
-            const newDays = newStatus !== "absent" ? 1 : 0;
+          if (docSnap.exists() && dayDelta !== 0) {
             await updateDoc(contractWorkerRef, {
-              attendanceDays: Math.max(
-                0,
-                (cwData.attendanceDays || 0) - prevDays + newDays,
-              ),
+              attendanceDays: increment(dayDelta),
               updatedAt: new Date(),
             });
           }
@@ -1740,77 +2073,85 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
             appliedAttRate =
               newAttendanceData.pieceRate !== undefined
                 ? Number(newAttendanceData.pieceRate)
-                : (newAttendanceData.rate !== undefined
+                : newAttendanceData.rate !== undefined
                   ? Number(newAttendanceData.rate)
-                  : getAttendanceUnitRate(oldAttendanceData, worker));
+                  : getAttendanceUnitRate(oldAttendanceData, worker);
 
             calculatedNewWage = computeWorkerDayWage(
               worker,
               String(newStatus || "present"),
-              newPieces,
+              finalPieces,
               Number(newOTHours || 0),
               appliedAttRate,
             );
 
-            const prevDays = oldStatus !== "absent" ? 1 : 0;
-            const newDays = newStatus !== "absent" ? 1 : 0;
-
+            const wageDelta = roundCurrency(calculatedNewWage - oldWage);
             const workerRef = doc(db, "workers", String(workerId));
             await updateDoc(workerRef, {
-              attendanceDays: Math.max(
-                0,
-                Number(worker.attendanceDays || 0) - prevDays + newDays,
-              ),
-              totalWages: Math.max(
-                0,
-                roundCurrency(Number(worker.totalWages || 0) - oldWage + calculatedNewWage),
-              ),
-              totalPending: roundCurrency(
-                Number(worker.totalPending || 0) - oldWage + calculatedNewWage,
-              ),
+              attendanceDays: increment(dayDelta),
+              totalWages: increment(wageDelta),
+              totalPending: increment(wageDelta),
               updatedAt: new Date(),
             });
           }
         }
 
-        // 2. Adjust inventory stock
-        const diffPieces = newPieces - oldPieces;
-        if (diffPieces !== 0) {
+        // 2. Adjust inventory stock & update exact linked logs in place
+        const diffPieces = finalPieces - oldFinalPieces;
+        if (diffPieces !== 0 || dateChanged) {
           const activeProduct = await getActiveFinishedProduct();
-          if (activeProduct) {
+          if (activeProduct && diffPieces !== 0) {
             const unitsPerBag = Number(
               activeProduct.unitsPerBag !== undefined ? activeProduct.unitsPerBag : 50,
             );
             const stockChange = diffPieces * unitsPerBag;
-            const currentStock = Number(activeProduct.openingStock || 0);
-            const newStock = Math.max(0, currentStock + stockChange);
-            const productRef = doc(db, "items", activeProduct.id);
-            await updateDoc(productRef, {
-              openingStock: newStock,
-              updatedAt: new Date(),
-            });
+            const updatedStockResult = await updateProductStockAndSlots(
+              activeProduct,
+              stockChange,
+            );
+            const currentStock = updatedStockResult
+              ? updatedStockResult.currentStock
+              : Number(activeProduct.openingStock || 0);
+            const newStock = updatedStockResult
+              ? updatedStockResult.newStock
+              : Math.max(0, currentStock + stockChange);
 
-            await addDoc(collection(db, "item_stock_logs"), {
-              itemId: activeProduct.id,
-              itemName: activeProduct.itemName || "Product",
-              itemType: activeProduct.itemType || "product",
-              type: "production_adjustment",
-              quantity: stockChange,
-              previousStock: currentStock,
+            await syncProductStockLogForAttendance(
+              attendanceId,
+              activeProduct,
+              finalPieces,
+              stockChange,
+              currentStock,
               newStock,
-              notes: `Attendance log edit for worker: changed production by ${diffPieces} bags`,
-              date: new Date(),
-              createdAt: new Date(),
-            });
+              targetAttDate,
+              { syncDate: dateChanged },
+            );
+          } else if (activeProduct && dateChanged) {
+            await syncProductStockLogForAttendance(
+              attendanceId,
+              activeProduct,
+              finalPieces,
+              0,
+              Number(activeProduct.openingStock || 0),
+              Number(activeProduct.openingStock || 0),
+              targetAttDate,
+              { syncDate: true },
+            );
           }
-          await syncRawMaterialBagsForAttendance(attendanceId, newPieces, oldPieces);
+          await syncRawMaterialBagsForAttendance(
+            attendanceId,
+            finalPieces,
+            oldFinalPieces,
+            targetAttDate,
+            { syncDate: dateChanged },
+          );
         }
 
         // 3. Update attendance doc
         const updateData: Record<string, any> = {
           status: newStatus,
           overtimeHours: Number(newOTHours || 0),
-          piecesProduced: newPieces,
+          piecesProduced: finalPieces,
           notes: newNotes,
           updatedAt: new Date(),
         };
@@ -1822,8 +2163,8 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
           }
         }
         if (newDateStr) {
-          updateData.date = newDateStr;
-          updateData.createdAt = new Date(String(newDateStr));
+          updateData.date = String(newDateStr);
+          updateData.createdAt = targetAttDate;
         }
         await updateDoc(doc(db, "workerAttendance", attendanceId), updateData);
         return true;
@@ -1832,7 +2173,7 @@ export function WorkerProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [syncRawMaterialBagsForAttendance],
+    [syncProductStockLogForAttendance, syncRawMaterialBagsForAttendance],
   );
 
   const deleteWorkerPayment = useCallback(

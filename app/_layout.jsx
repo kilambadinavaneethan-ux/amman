@@ -2,6 +2,7 @@ import { Slot, usePathname, useRouter } from "expo-router";
 import { StyleSheet, View, LogBox } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import React, { useMemo, useState, useEffect, useContext, useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import BottomNavbar from "../src/components/BottomNavbar";
@@ -26,6 +27,8 @@ import { PopupProvider } from "../src/context/PopupContext";
 import { ScrollProvider } from "../src/context/ScrollContext";
 import { NotificationProvider } from "../src/context/NotificationContext";
 import { ZoomProvider } from "../src/context/ZoomContext";
+import ZoomControlPanel from "../src/components/ZoomControlPanel";
+import ZoomableScreen from "../src/components/ZoomableScreen";
 import { NetworkProvider, useNetwork } from "../src/context/NetworkContext";
 import OfflineBanner from "../src/components/OfflineBanner";
 import * as SplashScreen from "expo-splash-screen";
@@ -234,8 +237,11 @@ function AppContent() {
       <StatusBar style={showBanner ? "light" : (theme.isDark ? "light" : "dark")} />
       {!isAuthScreen && <OfflineBanner />}
       {!isAuthScreen && <Navbar />}
+      {!isAuthScreen && <ZoomControlPanel />}
       <View style={styles.content}>
-        <Slot />
+        <ZoomableScreen>
+          <Slot />
+        </ZoomableScreen>
       </View>
       {!isAuthScreen && <BottomNavbar />}
       
@@ -292,25 +298,27 @@ function AppContentWithContexts() {
 
 export default function Layout() {
   return (
-    <SafeAreaProvider>
-      <NetworkProvider>
-        <ThemeProvider>
-          <ScrollProvider>
-            <ZoomProvider>
-              <View style={{ flex: 1 }}>
-                <PopupProvider>
-                  <AuthProvider>
-                    <UserProvider>
-                      <AppContentWithContexts />
-                    </UserProvider>
-                  </AuthProvider>
-                </PopupProvider>
-              </View>
-            </ZoomProvider>
-          </ScrollProvider>
-        </ThemeProvider>
-      </NetworkProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <NetworkProvider>
+          <ThemeProvider>
+            <ScrollProvider>
+              <ZoomProvider>
+                <View style={{ flex: 1 }}>
+                  <PopupProvider>
+                    <AuthProvider>
+                      <UserProvider>
+                        <AppContentWithContexts />
+                      </UserProvider>
+                    </AuthProvider>
+                  </PopupProvider>
+                </View>
+              </ZoomProvider>
+            </ScrollProvider>
+          </ThemeProvider>
+        </NetworkProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

@@ -205,6 +205,11 @@ export interface CustomerShareData {
     taxAmount?: number;
     discountAmount?: number;
     paymentReceived?: number;
+    paymentMethod?: string;
+    paymentSplits?: {
+      method: string;
+      amount: number;
+    }[];
   }>;
   options?: {
     includeProfileInfo?: boolean;

@@ -778,6 +778,7 @@ export default function Home() {
   const [editingWorkerIds, setEditingWorkerIds] = useState<Record<string, boolean>>({});
   const [attendanceSearch, setAttendanceSearch] = useState("");
   const [isSavingAttendance, setIsSavingAttendance] = useState(false);
+  const isSavingAttendanceRef = useRef(false);
   const [showAttendanceSuccess, setShowAttendanceSuccess] = useState(false);
   const [showStockAndSlotsInAttendance, setShowStockAndSlotsInAttendance] = useState(false);
   const [editingStockItem, setEditingStockItem] = useState<any>(null);
@@ -1525,12 +1526,14 @@ export default function Home() {
   };
 
   const handleSaveAttendance = async () => {
+    if (isSavingAttendanceRef.current) return;
     const entries = Object.entries(attendanceEntries);
     if (entries.length === 0) {
       Alert.alert("No changes", "No attendance changes to save.");
       return;
     }
 
+    isSavingAttendanceRef.current = true;
     setIsSavingAttendance(true);
     try {
       const newEntries: any[] = [];
@@ -1580,11 +1583,13 @@ export default function Home() {
       console.error(err);
       Alert.alert("Error", "Failed to save some attendance records.");
     } finally {
+      isSavingAttendanceRef.current = false;
       setIsSavingAttendance(false);
     }
   };
 
   const handleQuickSaveAllStatus = async (status: "present" | "half-day" | "absent") => {
+    if (isSavingAttendanceRef.current) return;
     const unmarkedWorkers = activeWorkers.filter((w: any) => !todayAttendanceMap[w.id]);
 
     if (unmarkedWorkers.length === 0) {
@@ -1592,6 +1597,7 @@ export default function Home() {
       return;
     }
 
+    isSavingAttendanceRef.current = true;
     setIsSavingAttendance(true);
     try {
       const newEntries = unmarkedWorkers.map((w: any) => {
@@ -1619,6 +1625,7 @@ export default function Home() {
       console.error(err);
       Alert.alert("Error", "Failed to save attendance.");
     } finally {
+      isSavingAttendanceRef.current = false;
       setIsSavingAttendance(false);
     }
   };
@@ -2207,6 +2214,7 @@ export default function Home() {
         id: `raw-use-${l.id}`,
         rawId: l.id,
         materialId: l.materialId,
+        attendanceId: l.attendanceId || null,
         type: "raw_material_use" as const,
         title: `Used ${l.materialName || l.itemName || "Raw Material"}`,
         subtitle: `Consumption log${l.notes ? ` • ${l.notes}` : ""}`,
@@ -2926,9 +2934,15 @@ export default function Home() {
     else if (item.type === "worker_payment") itemTypeName = "Worker Wage Payment";
     else if (item.type === "delivery_payment") itemTypeName = "Delivery Partner Payment";
 
+    const isLinkedAttendanceConsumption =
+      item.type === "raw_material_use" && Boolean(item.attendanceId);
+    const confirmMessage = isLinkedAttendanceConsumption
+      ? `This consumption log for ${item.title} is linked to a worker attendance entry. Deleting it will automatically mark that worker attendance as Absent and adjust wages, attendance days, finished product stock, and raw material stock.`
+      : `Are you sure you want to delete this ${itemTypeName.toLowerCase()} for ${item.title}? This will adjust records and balance sheets.`;
+
     Alert.alert(
       `Delete ${itemTypeName}`,
-      `Are you sure you want to delete this ${itemTypeName.toLowerCase()} for ${item.title}? This will adjust records and balance sheets.`,
+      confirmMessage,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -2964,7 +2978,12 @@ export default function Home() {
                 success = true;
               }
               if (success) {
-                Alert.alert("Success", `${itemTypeName} deleted successfully.`);
+                Alert.alert(
+                  "Success",
+                  isLinkedAttendanceConsumption
+                    ? `${itemTypeName} removed and linked worker attendance marked as Absent.`
+                    : `${itemTypeName} deleted successfully.`,
+                );
               } else {
                 Alert.alert("Error", `Failed to delete ${itemTypeName.toLowerCase()}.`);
               }
@@ -3297,9 +3316,10 @@ export default function Home() {
                 {/* Quick Save Attendance Button */}
                 {activeWorkers.some((w: any) => !todayAttendanceMap[w.id]) && (
                   <Pressable
+                    disabled={isSavingAttendance}
                     style={({ pressed }) => [
                       styles.quickSaveAttendanceBtn,
-                      pressed && styles.buttonPressed,
+                      (pressed || isSavingAttendance) && styles.buttonPressed,
                     ]}
                     onPress={(e) => {
                       e.stopPropagation();
@@ -3317,10 +3337,11 @@ export default function Home() {
             {/* Attendance Chips/Buttons row */}
             <View style={styles.attendanceChipsRow}>
               <Pressable
+                disabled={isSavingAttendance}
                 style={({ pressed }) => [
                   styles.attendanceChipButton,
                   { backgroundColor: `${colors.accent.success}15`, borderColor: `${colors.accent.success}30` },
-                  pressed && styles.buttonPressed
+                  (pressed || isSavingAttendance) && styles.buttonPressed
                 ]}
                 onPress={(e) => {
                   e.stopPropagation();
@@ -3332,10 +3353,11 @@ export default function Home() {
                 </Text>
               </Pressable>
               <Pressable
+                disabled={isSavingAttendance}
                 style={({ pressed }) => [
                   styles.attendanceChipButton,
                   { backgroundColor: `${colors.accent.warning}15`, borderColor: `${colors.accent.warning}30` },
-                  pressed && styles.buttonPressed
+                  (pressed || isSavingAttendance) && styles.buttonPressed
                 ]}
                 onPress={(e) => {
                   e.stopPropagation();
@@ -3347,10 +3369,11 @@ export default function Home() {
                 </Text>
               </Pressable>
               <Pressable
+                disabled={isSavingAttendance}
                 style={({ pressed }) => [
                   styles.attendanceChipButton,
                   { backgroundColor: `${colors.accent.danger}15`, borderColor: `${colors.accent.danger}30` },
-                  pressed && styles.buttonPressed
+                  (pressed || isSavingAttendance) && styles.buttonPressed
                 ]}
                 onPress={(e) => {
                   e.stopPropagation();

@@ -8,224 +8,317 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import { StyleSheet } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { GestureHandlerRootView, GestureDetector, Gesture } from "react-native-gesture-handler";
-import Animated, {
+import { usePathname } from "expo-router";
+import {
   useSharedValue,
-  useAnimatedStyle,
   withTiming,
-  runOnJS,
   type SharedValue,
 } from "react-native-reanimated";
 
-const ZOOM_STORAGE_KEY = "@app_global_zoom_scale";
-const MIN_ZOOM = 0.75;
-const DEFAULT_ZOOM = 1.0;
-const MAX_ZOOM = 2.5;
+export const MIN_ZOOM = 1.0;
+export const DEFAULT_ZOOM = 1.0;
+export const MAX_ZOOM = 3.0;
+export const ZOOM_STEP = 0.1;
+
+function clampScale(val: number): number {
+  "worklet";
+  return Math.min(Math.max(val, MIN_ZOOM), MAX_ZOOM);
+}
+
+function clampTranslationValue(
+  val: number,
+  dimension: number,
+  scaleVal: number,
+): number {
+  "worklet";
+  if (dimension <= 0 || scaleVal <= 1) return 0;
+  const maxOffset = (dimension * (scaleVal - 1)) / 2;
+  return Math.min(Math.max(val, -maxOffset), maxOffset);
+}
 
 export interface ZoomContextType {
+  isZoomMode: boolean;
+  isZoomModeSV: SharedValue<boolean>;
   scale: SharedValue<number>;
+  savedScale: SharedValue<number>;
+  translateX: SharedValue<number>;
+  translateY: SharedValue<number>;
+  savedTranslateX: SharedValue<number>;
+  savedTranslateY: SharedValue<number>;
+  viewportWidth: SharedValue<number>;
+  viewportHeight: SharedValue<number>;
   zoomPercent: number;
   minZoom: number;
   maxZoom: number;
+  zoomStep: number;
+  enableZoomMode: () => void;
+  disableZoomMode: () => void;
+  toggleZoomMode: () => void;
   resetZoom: () => void;
   setZoomScale: (val: number) => void;
   zoomIn: () => void;
   zoomOut: () => void;
+  syncZoomPercentFromGesture: (finalScale: number) => void;
+  updateViewportSize: (width: number, height: number) => void;
 }
 
 export const ZoomContext = createContext<ZoomContextType>({
+  isZoomMode: false,
+  isZoomModeSV: { value: false } as SharedValue<boolean>,
   scale: { value: DEFAULT_ZOOM } as SharedValue<number>,
+  savedScale: { value: DEFAULT_ZOOM } as SharedValue<number>,
+  translateX: { value: 0 } as SharedValue<number>,
+  translateY: { value: 0 } as SharedValue<number>,
+  savedTranslateX: { value: 0 } as SharedValue<number>,
+  savedTranslateY: { value: 0 } as SharedValue<number>,
+  viewportWidth: { value: 0 } as SharedValue<number>,
+  viewportHeight: { value: 0 } as SharedValue<number>,
   zoomPercent: 100,
   minZoom: MIN_ZOOM,
   maxZoom: MAX_ZOOM,
+  zoomStep: ZOOM_STEP,
+  enableZoomMode: () => {},
+  disableZoomMode: () => {},
+  toggleZoomMode: () => {},
   resetZoom: () => {},
   setZoomScale: () => {},
   zoomIn: () => {},
   zoomOut: () => {},
+  syncZoomPercentFromGesture: () => {},
+  updateViewportSize: () => {},
 });
 
 export const useZoom = () => useContext(ZoomContext);
 
 export function ZoomProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const prevPathnameRef = useRef<string>(pathname);
+
+  const isZoomModeSV = useSharedValue(false);
   const scale = useSharedValue(DEFAULT_ZOOM);
   const savedScale = useSharedValue(DEFAULT_ZOOM);
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
   const savedTranslateX = useSharedValue(0);
   const savedTranslateY = useSharedValue(0);
+  const viewportWidth = useSharedValue(0);
+  const viewportHeight = useSharedValue(0);
+
+  const [isZoomMode, setIsZoomMode] = useState<boolean>(false);
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const zoomPercentRef = useRef<number>(100);
+  const isZoomModeRef = useRef<boolean>(false);
 
   useEffect(() => {
     zoomPercentRef.current = zoomPercent;
   }, [zoomPercent]);
 
-  // Helper to update React state & persist scale to AsyncStorage
-  const updateZoomState = useCallback((newScale: number) => {
-    const clamped = Math.min(Math.max(newScale, MIN_ZOOM), MAX_ZOOM);
+  useEffect(() => {
+    isZoomModeRef.current = isZoomMode;
+  }, [isZoomMode]);
+
+  const syncZoomPercentFromGesture = useCallback((finalScale: number) => {
+    const clamped = Math.min(Math.max(finalScale, MIN_ZOOM), MAX_ZOOM);
     const percent = Math.round(clamped * 100);
-    zoomPercentRef.current = percent;
-    setZoomPercent(percent);
-    AsyncStorage.setItem(ZOOM_STORAGE_KEY, String(clamped)).catch((err) =>
-      console.warn("Failed to persist zoom level", err),
-    );
+    if (percent !== zoomPercentRef.current) {
+      zoomPercentRef.current = percent;
+      setZoomPercent(percent);
+    }
   }, []);
 
-  // Reset zoom scale to 100% default whenever the app launches / opens
-  useEffect(() => {
-    scale.value = DEFAULT_ZOOM;
+  const updateViewportSize = useCallback(
+    (width: number, height: number) => {
+      if (width <= 0 || height <= 0) return;
+      viewportWidth.value = width;
+      viewportHeight.value = height;
+      // Re-clamp existing translation on orientation / layout change
+      const clampedX = clampTranslationValue(translateX.value, width, scale.value);
+      const clampedY = clampTranslationValue(translateY.value, height, scale.value);
+      translateX.value = clampedX;
+      translateY.value = clampedY;
+      savedTranslateX.value = clampedX;
+      savedTranslateY.value = clampedY;
+    },
+    [viewportWidth, viewportHeight, translateX, translateY, savedTranslateX, savedTranslateY, scale],
+  );
+
+  // Smoothly reset zoom scale & translations back to 100%
+  const resetZoom = useCallback(() => {
+    scale.value = withTiming(DEFAULT_ZOOM, { duration: 220 });
+    translateX.value = withTiming(0, { duration: 220 });
+    translateY.value = withTiming(0, { duration: 220 });
     savedScale.value = DEFAULT_ZOOM;
-    translateX.value = 0;
-    translateY.value = 0;
     savedTranslateX.value = 0;
     savedTranslateY.value = 0;
     zoomPercentRef.current = 100;
     setZoomPercent(100);
-    AsyncStorage.setItem(ZOOM_STORAGE_KEY, String(DEFAULT_ZOOM)).catch(() => {});
-  }, [scale, savedScale, translateX, translateY, savedTranslateX, savedTranslateY]);
+  }, [scale, translateX, translateY, savedScale, savedTranslateX, savedTranslateY]);
 
-  // Manual reset to 100%
-  const resetZoom = useCallback(() => {
-    scale.value = withTiming(DEFAULT_ZOOM, { duration: 250 });
-    translateX.value = withTiming(0, { duration: 250 });
-    translateY.value = withTiming(0, { duration: 250 });
-    savedScale.value = DEFAULT_ZOOM;
-    savedTranslateX.value = 0;
-    savedTranslateY.value = 0;
-    updateZoomState(DEFAULT_ZOOM);
-  }, [scale, translateX, translateY, savedScale, savedTranslateX, savedTranslateY, updateZoomState]);
+  const enableZoomMode = useCallback(() => {
+    isZoomModeSV.value = true;
+    isZoomModeRef.current = true;
+    setIsZoomMode(true);
+  }, [isZoomModeSV]);
 
-  // Set explicit zoom scale
+  const disableZoomMode = useCallback(() => {
+    isZoomModeSV.value = false;
+    isZoomModeRef.current = false;
+    setIsZoomMode(false);
+    resetZoom();
+  }, [isZoomModeSV, resetZoom]);
+
+  const toggleZoomMode = useCallback(() => {
+    if (isZoomModeRef.current) {
+      disableZoomMode();
+    } else {
+      enableZoomMode();
+    }
+  }, [disableZoomMode, enableZoomMode]);
+
   const setZoomScale = useCallback(
     (newScale: number) => {
-      const clamped = Math.min(Math.max(newScale, MIN_ZOOM), MAX_ZOOM);
-      scale.value = withTiming(clamped, { duration: 250 });
+      const clamped = clampScale(Math.round(newScale * 100) / 100);
+      scale.value = withTiming(clamped, { duration: 200 });
       savedScale.value = clamped;
-      if (clamped === DEFAULT_ZOOM) {
-        translateX.value = withTiming(0, { duration: 250 });
-        translateY.value = withTiming(0, { duration: 250 });
+
+      if (clamped <= DEFAULT_ZOOM) {
+        translateX.value = withTiming(0, { duration: 200 });
+        translateY.value = withTiming(0, { duration: 200 });
         savedTranslateX.value = 0;
         savedTranslateY.value = 0;
+      } else {
+        const clampedX = clampTranslationValue(
+          translateX.value,
+          viewportWidth.value,
+          clamped,
+        );
+        const clampedY = clampTranslationValue(
+          translateY.value,
+          viewportHeight.value,
+          clamped,
+        );
+        translateX.value = withTiming(clampedX, { duration: 200 });
+        translateY.value = withTiming(clampedY, { duration: 200 });
+        savedTranslateX.value = clampedX;
+        savedTranslateY.value = clampedY;
       }
-      updateZoomState(clamped);
+
+      const percent = Math.round(clamped * 100);
+      zoomPercentRef.current = percent;
+      setZoomPercent(percent);
     },
-    [scale, savedScale, translateX, translateY, savedTranslateX, savedTranslateY, updateZoomState],
+    [
+      scale,
+      savedScale,
+      translateX,
+      translateY,
+      savedTranslateX,
+      savedTranslateY,
+      viewportWidth,
+      viewportHeight,
+    ],
   );
 
-  // Zoom In step (+0.25x / +25%)
+  // Zoom In step (+0.1 / +10%)
   const zoomIn = useCallback(() => {
-    const nextScale = Math.min((zoomPercentRef.current + 25) / 100, MAX_ZOOM);
-    setZoomScale(Math.round(nextScale * 100) / 100);
+    const nextPercent = Math.min(
+      Math.round((zoomPercentRef.current + 10) / 10) * 10,
+      Math.round(MAX_ZOOM * 100),
+    );
+    setZoomScale(nextPercent / 100);
   }, [setZoomScale]);
 
-  // Zoom Out step (-0.25x / -25%)
+  // Zoom Out step (-0.1 / -10%)
   const zoomOut = useCallback(() => {
-    const nextScale = Math.max((zoomPercentRef.current - 25) / 100, MIN_ZOOM);
-    setZoomScale(Math.round(nextScale * 100) / 100);
+    const nextPercent = Math.max(
+      Math.round((zoomPercentRef.current - 10) / 10) * 10,
+      Math.round(MIN_ZOOM * 100),
+    );
+    setZoomScale(nextPercent / 100);
   }, [setZoomScale]);
 
-  // Callback to sync JS state when gesture ends
-  const onGestureEndJS = useCallback(
-    (finalScale: number) => {
-      updateZoomState(finalScale);
-    },
-    [updateZoomState],
-  );
-
-  // Fast & Responsive Pinch Gesture (2-finger pinch)
-  const pinchGesture = Gesture.Pinch()
-    .onUpdate((e) => {
-      const scaleDelta = (e.scale - 1) * 1.8;
-      let nextScale = savedScale.value * (1 + scaleDelta);
-      if (nextScale < MIN_ZOOM) {
-        nextScale = MIN_ZOOM;
-      } else if (nextScale > MAX_ZOOM) {
-        nextScale = MAX_ZOOM;
+  // Automatically disable Zoom Mode and reset scale when navigating to another screen
+  useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      if (isZoomModeRef.current || scale.value !== DEFAULT_ZOOM) {
+        isZoomModeSV.value = false;
+        isZoomModeRef.current = false;
+        setIsZoomMode(false);
+        scale.value = DEFAULT_ZOOM;
+        savedScale.value = DEFAULT_ZOOM;
+        translateX.value = 0;
+        translateY.value = 0;
+        savedTranslateX.value = 0;
+        savedTranslateY.value = 0;
+        zoomPercentRef.current = 100;
+        setZoomPercent(100);
       }
-      scale.value = nextScale;
-    })
-    .onEnd(() => {
-      savedScale.value = scale.value;
-      runOnJS(onGestureEndJS)(scale.value);
-    });
-
-  // Fast 2-Finger Pan Gesture for panning/moving left, right, up, down
-  const twoFingerPanGesture = Gesture.Pan()
-    .minPointers(2)
-    .maxPointers(2)
-    .onUpdate((e) => {
-      translateX.value = savedTranslateX.value + e.translationX * 1.4;
-      translateY.value = savedTranslateY.value + e.translationY * 1.4;
-    })
-    .onEnd(() => {
-      savedTranslateX.value = translateX.value;
-      savedTranslateY.value = translateY.value;
-    });
-
-  // Fast & Responsive Double Tap to Reset Zoom & Center Position
-  const doubleTapGesture = Gesture.Tap()
-    .numberOfTaps(2)
-    .maxDuration(300)
-    .onEnd((_e, success) => {
-      if (success) {
-        runOnJS(resetZoom)();
-      }
-    });
-
-  // Compose gestures so 2-finger pinch, 2-finger drag pan, and double-tap to reset work simultaneously
-  const composedGesture = Gesture.Simultaneous(
-    pinchGesture,
-    twoFingerPanGesture,
-    doubleTapGesture,
-  );
-
-  // Animated style applied to root content container
-  const animatedStyle = useAnimatedStyle(() => {
-    return {
-      transform: [
-        { translateX: translateX.value },
-        { translateY: translateY.value },
-        { scale: scale.value },
-      ],
-    };
-  });
+    }
+  }, [
+    pathname,
+    isZoomModeSV,
+    scale,
+    savedScale,
+    translateX,
+    translateY,
+    savedTranslateX,
+    savedTranslateY,
+  ]);
 
   const contextValue = useMemo<ZoomContextType>(
     () => ({
+      isZoomMode,
+      isZoomModeSV,
       scale,
+      savedScale,
+      translateX,
+      translateY,
+      savedTranslateX,
+      savedTranslateY,
+      viewportWidth,
+      viewportHeight,
       zoomPercent,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
+      zoomStep: ZOOM_STEP,
+      enableZoomMode,
+      disableZoomMode,
+      toggleZoomMode,
       resetZoom,
       setZoomScale,
       zoomIn,
       zoomOut,
+      syncZoomPercentFromGesture,
+      updateViewportSize,
     }),
-    [scale, zoomPercent, resetZoom, setZoomScale, zoomIn, zoomOut],
+    [
+      isZoomMode,
+      isZoomModeSV,
+      scale,
+      savedScale,
+      translateX,
+      translateY,
+      savedTranslateX,
+      savedTranslateY,
+      viewportWidth,
+      viewportHeight,
+      zoomPercent,
+      enableZoomMode,
+      disableZoomMode,
+      toggleZoomMode,
+      resetZoom,
+      setZoomScale,
+      zoomIn,
+      zoomOut,
+      syncZoomPercentFromGesture,
+      updateViewportSize,
+    ],
   );
 
   return (
     <ZoomContext.Provider value={contextValue}>
-      <GestureHandlerRootView style={styles.rootContainer}>
-        <GestureDetector gesture={composedGesture}>
-          <Animated.View style={[styles.animWrapper, animatedStyle]}>
-            {children}
-          </Animated.View>
-        </GestureDetector>
-      </GestureHandlerRootView>
+      {children}
     </ZoomContext.Provider>
   );
 }
-
-const styles = StyleSheet.create({
-  rootContainer: {
-    flex: 1,
-  },
-  animWrapper: {
-    flex: 1,
-  },
-});
-
-

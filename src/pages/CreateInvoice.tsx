@@ -35,6 +35,20 @@ import { TransactionData } from "../types/sharing";
 import { getMarkingConfig, normalizeMarkings, useCustomMarkings } from "../utils/markingUtils";
 import { createEntityClaimRegistry } from "../utils/entityDeduplication";
 
+const PAYMENT_METHOD_OPTIONS = [
+  { key: "Cash", icon: "payments" },
+  { key: "UPI", icon: "phone-android" },
+  { key: "Bank Transfer", icon: "account-balance" },
+  { key: "Cheque", icon: "offline-pin" },
+  { key: "Other", icon: "more-horiz" },
+] as const;
+
+type PaymentSplitRow = {
+  id: string;
+  method: string;
+  amount: string;
+};
+
 export default function CreateInvoice() {
   const { theme } = useTheme();
   const { kavBehavior, scrollBottomPadding } = useResponsive();
@@ -130,6 +144,8 @@ export default function CreateInvoice() {
   const [rate, setRate] = useState("0");
   const [paidAmount, setPaidAmount] = useState("0");
   const [paymentMethod, setPaymentMethod] = useState<string>("Cash");
+  const [isSplitPayment, setIsSplitPayment] = useState(false);
+  const [paymentSplits, setPaymentSplits] = useState<PaymentSplitRow[]>([]);
   const [deliveryPartnerId, setDeliveryPartnerId] = useState("");
   const [shipmentDistance, setShipmentDistance] = useState("0");
   const [shipmentChargeInput, setShipmentChargeInput] = useState("0");
@@ -723,6 +739,104 @@ export default function CreateInvoice() {
   const calculatedTotal = Math.max(0, subtotalBeforeDiscount - calculatedDiscountAmount);
   const calculatedBalanceDue = Math.max(0, calculatedTotal - Number(paidAmount));
 
+  const getMethodColor = (key: string) => {
+    switch (key) {
+      case "Cash":
+        return colors.accent.success;
+      case "UPI":
+        return colors.accent.info;
+      case "Bank Transfer":
+        return colors.accent.primary;
+      case "Cheque":
+        return colors.accent.warning;
+      default:
+        return colors.text.muted;
+    }
+  };
+
+  const syncSplitsToPaidAmount = (nextSplits: PaymentSplitRow[]) => {
+    setPaymentSplits(nextSplits);
+    const totalSplit = nextSplits.reduce((sum, row) => {
+      const val = parseFloat(row.amount);
+      return sum + (!isNaN(val) && val > 0 ? val : 0);
+    }, 0);
+    const rounded = Math.round(totalSplit * 100) / 100;
+    setPaidAmount(String(rounded));
+  };
+
+  const handleEnableSplitPayment = () => {
+    const firstMethod = paymentMethod || "Cash";
+    const currentAmtNum = parseFloat(paidAmount);
+    const firstAmount = !isNaN(currentAmtNum) && currentAmtNum > 0 ? String(currentAmtNum) : "";
+    const secondMethod =
+      PAYMENT_METHOD_OPTIONS.find((m) => m.key !== firstMethod)?.key || "UPI";
+    const nextSplits: PaymentSplitRow[] = [
+      { id: `split-1-${Date.now()}`, method: firstMethod, amount: firstAmount },
+      { id: `split-2-${Date.now() + 1}`, method: secondMethod, amount: "" },
+    ];
+    setIsSplitPayment(true);
+    syncSplitsToPaidAmount(nextSplits);
+  };
+
+  const handleDisableSplitPayment = () => {
+    const firstWithAmt = paymentSplits.find((r) => (parseFloat(r.amount) || 0) > 0);
+    if (firstWithAmt) {
+      setPaymentMethod(firstWithAmt.method);
+    } else if (paymentSplits[0]?.method) {
+      setPaymentMethod(paymentSplits[0].method);
+    }
+    setIsSplitPayment(false);
+    setPaymentSplits([]);
+  };
+
+  const handleAddSplitRow = () => {
+    const used = new Set(paymentSplits.map((r) => r.method));
+    const nextMethod =
+      PAYMENT_METHOD_OPTIONS.find((m) => !used.has(m.key))?.key || "Cash";
+    const nextSplits = [
+      ...paymentSplits,
+      { id: `split-${Date.now()}-${paymentSplits.length}`, method: nextMethod, amount: "" },
+    ];
+    syncSplitsToPaidAmount(nextSplits);
+  };
+
+  const handleUpdateSplitRow = (id: string, patch: Partial<PaymentSplitRow>) => {
+    const nextSplits = paymentSplits.map((r) => (r.id === id ? { ...r, ...patch } : r));
+    syncSplitsToPaidAmount(nextSplits);
+  };
+
+  const handleRemoveSplitRow = (id: string) => {
+    const remaining = paymentSplits.filter((r) => r.id !== id);
+    if (remaining.length <= 1) {
+      if (remaining[0]) {
+        setPaymentMethod(remaining[0].method);
+        const val = parseFloat(remaining[0].amount);
+        setPaidAmount(!isNaN(val) && val > 0 ? String(val) : "0");
+      }
+      setIsSplitPayment(false);
+      setPaymentSplits([]);
+      return;
+    }
+    syncSplitsToPaidAmount(remaining);
+  };
+
+  const applyQuickPaidAmount = (targetAmount: number) => {
+    if (!isSplitPayment || paymentSplits.length === 0) {
+      setPaidAmount(String(targetAmount));
+      return;
+    }
+    const lastIdx = paymentSplits.length - 1;
+    const otherSum = paymentSplits.slice(0, lastIdx).reduce((sum, r) => {
+      const val = parseFloat(r.amount);
+      return sum + (!isNaN(val) && val > 0 ? val : 0);
+    }, 0);
+    const remainder = Math.max(0, Math.round((targetAmount - otherSum) * 100) / 100);
+    const nextSplits = paymentSplits.map((r, idx) =>
+      idx === lastIdx ? { ...r, amount: remainder > 0 ? String(remainder) : "0" } : r
+    );
+    syncSplitsToPaidAmount(nextSplits);
+  };
+
   const handleSaveInvoice = async (shouldShare = false) => {
     let finalItems = [...addedItems];
 
@@ -766,6 +880,34 @@ export default function CreateInvoice() {
       Alert.alert("Error", "Please select an existing customer or enter a new customer.");
       return;
     }
+
+    // Validate split payments if enabled
+    const mergedPaymentSplits: { method: string; amount: number }[] = [];
+    if (isSplitPayment) {
+      for (const row of paymentSplits) {
+        const trimmed = row.amount.trim();
+        if (trimmed === "") continue;
+        const amt = Number(trimmed);
+        if (isNaN(amt) || amt < 0) {
+          Alert.alert("Invalid Payment", `Please enter a valid non-negative amount for ${row.method}.`);
+          return;
+        }
+        if (amt > 0) {
+          const roundedAmt = Math.round(amt * 100) / 100;
+          const existing = mergedPaymentSplits.find((s) => s.method === row.method);
+          if (existing) {
+            existing.amount = Math.round((existing.amount + roundedAmt) * 100) / 100;
+          } else {
+            mergedPaymentSplits.push({ method: row.method, amount: roundedAmt });
+          }
+        }
+      }
+    }
+
+    const resolvedPaymentMethod =
+      mergedPaymentSplits.length > 0
+        ? mergedPaymentSplits.map((s) => s.method).join(" + ")
+        : paymentMethod || "Cash";
 
     const cleanedNewCustomerPhones = Array.from(
       new Set(newCustomerPhones.map((p) => p.trim()).filter(Boolean))
@@ -963,9 +1105,10 @@ export default function CreateInvoice() {
         paidAmount: Number(paidAmount),
         advanceAmount: calcExcessAdv,
         excessAdvance: calcExcessAdv,
-        paymentMethod: paymentMethod || "Cash",
-        paymentMode: paymentMethod || "Cash",
-        paymentType: paymentMethod || "Cash",
+        paymentMethod: resolvedPaymentMethod,
+        paymentMode: resolvedPaymentMethod,
+        paymentType: resolvedPaymentMethod,
+        ...(mergedPaymentSplits.length > 1 ? { paymentSplits: mergedPaymentSplits } : {}),
         balanceDue: calculatedBalanceDue,
         previousBalance: previousBalanceVal,
         deliveryPartnerId: deliveryPartnerId || null,
@@ -1067,23 +1210,50 @@ export default function CreateInvoice() {
         // Log transaction to payments collection for full accounting audit
         if (paidAmountNum > 0 && finalCustomerId) {
           try {
-            await addDoc(collection(db, "payments"), {
-              customerId: finalCustomerId,
-              customerName: finalCustomerName,
-              amountReceived: paidAmountNum,
-              discountAmount: 0,
-              advanceAmount: excessAdvanceVal,
-              paymentMethod: paymentMethod || "Cash",
-              paymentMode: paymentMethod || "Cash",
-              paymentType: paymentMethod || "Cash",
-              notes: excessAdvanceVal > 0
-                ? `Bill payment (incl. ₹${excessAdvanceVal.toLocaleString("en-IN")} advance credited to customer profile)`
-                : `Payment for Bill #${orderId.slice(-6).toUpperCase()}`,
-              orderId: orderId,
-              createdAt: orderDate,
-              date: orderDate,
-              paymentDate: orderDate,
-            });
+            if (mergedPaymentSplits.length > 1) {
+              let remainingToSettle = totalToSettle;
+              for (const split of mergedPaymentSplits) {
+                const splitExcessAdv = Math.max(0, split.amount - remainingToSettle);
+                remainingToSettle = Math.max(0, remainingToSettle - split.amount);
+                await addDoc(collection(db, "payments"), {
+                  customerId: finalCustomerId,
+                  customerName: finalCustomerName,
+                  amountReceived: split.amount,
+                  discountAmount: 0,
+                  advanceAmount: Math.round(splitExcessAdv * 100) / 100,
+                  paymentMethod: split.method,
+                  paymentMode: split.method,
+                  paymentType: split.method,
+                  isSplitPayment: true,
+                  notes:
+                    splitExcessAdv > 0
+                      ? `Split payment (${split.method}) for Bill #${orderId.slice(-6).toUpperCase()} (incl. ₹${splitExcessAdv.toLocaleString("en-IN")} advance)`
+                      : `Split payment (${split.method}) for Bill #${orderId.slice(-6).toUpperCase()}`,
+                  orderId: orderId,
+                  createdAt: orderDate,
+                  date: orderDate,
+                  paymentDate: orderDate,
+                });
+              }
+            } else {
+              await addDoc(collection(db, "payments"), {
+                customerId: finalCustomerId,
+                customerName: finalCustomerName,
+                amountReceived: paidAmountNum,
+                discountAmount: 0,
+                advanceAmount: excessAdvanceVal,
+                paymentMethod: resolvedPaymentMethod,
+                paymentMode: resolvedPaymentMethod,
+                paymentType: resolvedPaymentMethod,
+                notes: excessAdvanceVal > 0
+                  ? `Bill payment (incl. ₹${excessAdvanceVal.toLocaleString("en-IN")} advance credited to customer profile)`
+                  : `Payment for Bill #${orderId.slice(-6).toUpperCase()}`,
+                orderId: orderId,
+                createdAt: orderDate,
+                date: orderDate,
+                paymentDate: orderDate,
+              });
+            }
           } catch (pErr) {
             console.error("Failed to log payment entry:", pErr);
           }
@@ -2381,7 +2551,7 @@ export default function CreateInvoice() {
                         },
                         pressed && { opacity: 0.7 },
                       ]}
-                      onPress={() => setPaidAmount(String(calculatedTotal))}
+                      onPress={() => applyQuickPaidAmount(calculatedTotal)}
                     >
                       <MaterialIcons name="check-circle" size={14} color={colors.accent.primary} />
                       <Text style={{ fontSize: 11, fontWeight: "700", color: colors.accent.primary }} numberOfLines={1}>
@@ -2407,7 +2577,7 @@ export default function CreateInvoice() {
                           },
                           pressed && { opacity: 0.7 },
                         ]}
-                        onPress={() => setPaidAmount(String(totalWithOldDues))}
+                        onPress={() => applyQuickPaidAmount(totalWithOldDues)}
                       >
                         <MaterialIcons name="account-balance-wallet" size={14} color={colors.accent.danger} />
                         <Text style={{ fontSize: 11, fontWeight: "700", color: colors.accent.danger }} numberOfLines={1}>
@@ -2417,65 +2587,193 @@ export default function CreateInvoice() {
                     )}
                   </View>
                 </View>
-                <TextInput
-                  value={paidAmount}
-                  onChangeText={setPaidAmount}
-                  keyboardType="numeric"
-                  placeholder="0"
-                  placeholderTextColor={colors.text.muted}
-                  style={styles.input}
-                />
 
-                {/* Payment Method Selector */}
-                <View style={{ marginTop: 10, marginBottom: 8 }}>
-                  <Text style={[styles.label, { marginBottom: 8 }]}>Payment Method</Text>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    {[
-                      { key: "Cash", icon: "payments", color: colors.accent.success },
-                      { key: "UPI", icon: "phone-android", color: colors.accent.info },
-                      { key: "Bank Transfer", icon: "account-balance", color: colors.accent.primary },
-                      { key: "Cheque", icon: "offline-pin", color: colors.accent.warning },
-                      { key: "Other", icon: "more-horiz", color: colors.text.muted },
-                    ].map((method) => {
-                      const isSelected = paymentMethod === method.key;
-                      return (
+                {!isSplitPayment ? (
+                  <>
+                    <TextInput
+                      value={paidAmount}
+                      onChangeText={setPaidAmount}
+                      keyboardType="numeric"
+                      placeholder="0"
+                      placeholderTextColor={colors.text.muted}
+                      style={styles.input}
+                    />
+
+                    {/* Payment Method Selector */}
+                    <View style={{ marginTop: 10, marginBottom: 8 }}>
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                        <Text style={[styles.label, { marginBottom: 0 }]}>Payment Method</Text>
                         <Pressable
-                          key={method.key}
                           style={({ pressed }) => [
-                            {
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 6,
-                              paddingVertical: 7,
-                              paddingHorizontal: 12,
-                              borderRadius: 8,
-                              borderWidth: 1.5,
-                              borderColor: isSelected ? method.color : colors.border.subtle,
-                              backgroundColor: isSelected ? `${method.color}15` : colors.bg.primary,
-                            },
+                            styles.splitToggleBtn,
                             pressed && { opacity: 0.75 },
                           ]}
-                          onPress={() => setPaymentMethod(method.key)}
+                          onPress={handleEnableSplitPayment}
                         >
-                          <MaterialIcons
-                            name={method.icon as any}
-                            size={16}
-                            color={isSelected ? method.color : colors.text.muted}
-                          />
-                          <Text
-                            style={{
-                              fontSize: 12,
-                              fontWeight: isSelected ? "700" : "600",
-                              color: isSelected ? method.color : colors.text.secondary,
-                            }}
-                          >
-                            {method.key}
-                          </Text>
+                          <MaterialIcons name="call-split" size={14} color={colors.accent.primary} />
+                          <Text style={styles.splitToggleBtnText}>+ Split / Multiple</Text>
                         </Pressable>
+                      </View>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                        {PAYMENT_METHOD_OPTIONS.map((method) => {
+                          const methodColor = getMethodColor(method.key);
+                          const isSelected = paymentMethod === method.key;
+                          return (
+                            <Pressable
+                              key={method.key}
+                              style={({ pressed }) => [
+                                {
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  paddingVertical: 7,
+                                  paddingHorizontal: 12,
+                                  borderRadius: 8,
+                                  borderWidth: 1.5,
+                                  borderColor: isSelected ? methodColor : colors.border.subtle,
+                                  backgroundColor: isSelected ? `${methodColor}15` : colors.bg.primary,
+                                },
+                                pressed && { opacity: 0.75 },
+                              ]}
+                              onPress={() => setPaymentMethod(method.key)}
+                            >
+                              <MaterialIcons
+                                name={method.icon as any}
+                                size={16}
+                                color={isSelected ? methodColor : colors.text.muted}
+                              />
+                              <Text
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: isSelected ? "700" : "600",
+                                  color: isSelected ? methodColor : colors.text.secondary,
+                                }}
+                              >
+                                {method.key}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  </>
+                ) : (
+                  <View style={styles.splitPaymentBox}>
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <MaterialIcons name="call-split" size={16} color={colors.accent.primary} />
+                        <Text style={[styles.label, { marginBottom: 0 }]}>
+                          Split Payments ({paymentSplits.length})
+                        </Text>
+                      </View>
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.splitToggleBtn,
+                          { borderColor: colors.border.medium, backgroundColor: colors.bg.card },
+                          pressed && { opacity: 0.75 },
+                        ]}
+                        onPress={handleDisableSplitPayment}
+                      >
+                        <Text style={[styles.splitToggleBtnText, { color: colors.text.secondary }]}>
+                          Single Method
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    {paymentSplits.map((row, idx) => {
+                      const activeColor = getMethodColor(row.method);
+                      return (
+                        <View key={row.id} style={styles.splitRowCard}>
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                            <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text.muted }}>
+                              Payment #{idx + 1}
+                            </Text>
+                            <Pressable
+                              onPress={() => handleRemoveSplitRow(row.id)}
+                              hitSlop={8}
+                              style={{ padding: 2 }}
+                            >
+                              <MaterialIcons name="close" size={16} color={colors.accent.danger} />
+                            </Pressable>
+                          </View>
+
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                            {PAYMENT_METHOD_OPTIONS.map((method) => {
+                              const mColor = getMethodColor(method.key);
+                              const isSelected = row.method === method.key;
+                              return (
+                                <Pressable
+                                  key={method.key}
+                                  style={({ pressed }) => [
+                                    {
+                                      flexDirection: "row",
+                                      alignItems: "center",
+                                      gap: 4,
+                                      paddingVertical: 5,
+                                      paddingHorizontal: 9,
+                                      borderRadius: 7,
+                                      borderWidth: 1.2,
+                                      borderColor: isSelected ? mColor : colors.border.subtle,
+                                      backgroundColor: isSelected ? `${mColor}15` : colors.bg.card,
+                                    },
+                                    pressed && { opacity: 0.75 },
+                                  ]}
+                                  onPress={() => handleUpdateSplitRow(row.id, { method: method.key })}
+                                >
+                                  <MaterialIcons
+                                    name={method.icon as any}
+                                    size={13}
+                                    color={isSelected ? mColor : colors.text.muted}
+                                  />
+                                  <Text
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: isSelected ? "700" : "600",
+                                      color: isSelected ? mColor : colors.text.secondary,
+                                    }}
+                                  >
+                                    {method.key}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                            <Text style={{ fontSize: 14, fontWeight: "700", color: activeColor }}>₹</Text>
+                            <TextInput
+                              value={row.amount}
+                              onChangeText={(txt) => handleUpdateSplitRow(row.id, { amount: txt })}
+                              keyboardType="numeric"
+                              placeholder={`Amount via ${row.method}`}
+                              placeholderTextColor={colors.text.muted}
+                              style={[styles.input, { flex: 1, marginBottom: 0, paddingVertical: 8 }]}
+                            />
+                          </View>
+                        </View>
                       );
                     })}
+
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.addSplitRowBtn,
+                          pressed && { opacity: 0.75 },
+                        ]}
+                        onPress={handleAddSplitRow}
+                      >
+                        <MaterialIcons name="add-circle-outline" size={15} color={colors.accent.primary} />
+                        <Text style={{ fontSize: 12, fontWeight: "700", color: colors.accent.primary }}>
+                          Add Another Method
+                        </Text>
+                      </Pressable>
+
+                      <Text style={{ fontSize: 12.5, fontWeight: "800", color: colors.text.primary }}>
+                        Total Paid: ₹{(Number(paidAmount) || 0).toLocaleString("en-IN")}
+                      </Text>
+                    </View>
                   </View>
-                </View>
+                )}
 
                 <View style={styles.divider} />
 
@@ -3236,6 +3534,50 @@ const getStyles = (theme: any) => {
   },
   prevRateBtnTextApplied: {
     color: colors.accent.success,
+  },
+  splitToggleBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: `${colors.accent.primary}45`,
+    backgroundColor: `${colors.accent.primary}12`,
+  },
+  splitToggleBtnText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: colors.accent.primary,
+  },
+  splitPaymentBox: {
+    marginTop: 4,
+    marginBottom: 8,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+    backgroundColor: colors.bg.primary,
+    gap: 8,
+  },
+  splitRowCard: {
+    padding: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+    backgroundColor: colors.bg.card,
+  },
+  addSplitRowBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: `${colors.accent.primary}12`,
+    borderWidth: 1,
+    borderColor: `${colors.accent.primary}35`,
   },
   calcRow: {
     flexDirection: "row",

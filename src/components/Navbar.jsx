@@ -2,10 +2,9 @@ import React, { useContext, useMemo } from "react";
 import { View, Text, StyleSheet, Pressable } from "react-native";
 import { Image } from "expo-image";
 import { useRouter, usePathname } from "expo-router";
-import { MaterialIcons } from "@expo/vector-icons";
 import { UserContext } from "../context/UserContext";
 import { useTheme } from "../context/ThemeContext";
-import { useZoom } from "../context/ZoomContext";
+import ZoomToggleButton from "./ZoomToggleButton";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNetwork } from "../context/NetworkContext";
 
@@ -16,7 +15,6 @@ function Navbar() {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { isOnline, wasOffline } = useNetwork();
-  const { zoomPercent, resetZoom } = useZoom();
   
   const showBanner = !isOnline || wasOffline;
   const styles = useMemo(() => getStyles(theme, insets, showBanner), [theme, insets, showBanner]);
@@ -45,32 +43,8 @@ function Navbar() {
             </Text>
           </Pressable>
 
-          {/* Quick Zoom Reset Button Nearby Business Name */}
-          <Pressable
-            style={({ pressed }) => [
-              styles.zoomResetBtn,
-              zoomPercent !== 100 && styles.zoomResetBtnActive,
-              pressed && { opacity: 0.75 },
-            ]}
-            onPress={resetZoom}
-            hitSlop={6}
-          >
-            <MaterialIcons
-              name={zoomPercent === 100 ? "zoom-in" : "restart-alt"}
-              size={13}
-              color={zoomPercent === 100 ? theme.colors.text.muted : theme.colors.accent.primary}
-            />
-            <Text
-              style={[
-                styles.zoomResetText,
-                zoomPercent !== 100 && styles.zoomResetTextActive,
-              ]}
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.15}
-            >
-              {zoomPercent}%
-            </Text>
-          </Pressable>
+          {/* Interactive Zoom Mode ON/OFF Toggle Button */}
+          <ZoomToggleButton />
         </View>
 
         <View style={styles.subtitleRow}>
@@ -135,31 +109,6 @@ const getStyles = (theme, insets, showBanner) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-  },
-  zoomResetBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    backgroundColor: theme.colors.bg.primary,
-    borderWidth: 1,
-    borderColor: theme.colors.border.medium,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 12,
-    flexShrink: 0,
-  },
-  zoomResetBtnActive: {
-    backgroundColor: theme.colors.accent.primary + "18",
-    borderColor: theme.colors.accent.primary,
-  },
-  zoomResetText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: theme.colors.text.muted,
-  },
-  zoomResetTextActive: {
-    color: theme.colors.accent.primary,
-    fontWeight: "800",
   },
   title: {
     color: theme.colors.text.primary,

@@ -11,7 +11,11 @@ import {
   ShareSettings,
   formatCustomerPhonesDisplay,
 } from '../../types/sharing';
-import { formatCustomerAddressWithIcon, getPaymentDiscountBreakdown } from '../../utils/customerStatementHelper';
+import {
+  formatCustomerAddressWithIcon,
+  formatLedgerPaymentMethodDisplay,
+  getPaymentDiscountBreakdown,
+} from '../../utils/customerStatementHelper';
 
 export type { AppaBillTheme };
 
@@ -567,7 +571,8 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
                                 if (item.unloadingCharge) extras.push(`இறக்கு கூலி: ₹${Number(item.unloadingCharge).toLocaleString('en-IN')}`);
                                 if (item.extraAmount) extras.push(`கூடுதல்: ₹${Number(item.extraAmount).toLocaleString('en-IN')}`);
                                 if (item.notes) extras.push(`notes: ${item.notes}`);
-                                if (extras.length === 0) return null;
+                                const payMethodText = creditVal > 0 ? formatLedgerPaymentMethodDisplay(item) : '';
+                                if (extras.length === 0 && !payMethodText) return null;
                                 return (
                                   <View style={{ marginTop: 2 }}>
                                     {extras.map((extra, idx) => (
@@ -575,6 +580,11 @@ export const AppaEstimateBillView = React.forwardRef<any, AppaEstimateBillViewPr
                                         • {extra}
                                       </Text>
                                     ))}
+                                    {payMethodText ? (
+                                      <Text style={{ fontSize: 10, color: '#047857', fontWeight: '700', marginTop: 2 }}>
+                                        • வரவு (Payment): {payMethodText}
+                                      </Text>
+                                    ) : null}
                                   </View>
                                 );
                               })()}

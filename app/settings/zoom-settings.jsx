@@ -8,12 +8,12 @@ import ProtectedRoute from "../../src/components/ProtectedRoute";
 import BackButton from "../../src/components/BackButton";
 
 const ZOOM_PRESETS = [
-  { label: "75% (Min)", value: 0.75 },
   { label: "100% (Default)", value: 1.0 },
-  { label: "125%", value: 1.25 },
+  { label: "120%", value: 1.2 },
   { label: "150%", value: 1.5 },
   { label: "200%", value: 2.0 },
-  { label: "250% (Max)", value: 2.5 },
+  { label: "250%", value: 2.5 },
+  { label: "300% (Max)", value: 3.0 },
 ];
 
 export default function ZoomSettingsScreen() {
@@ -21,7 +21,16 @@ export default function ZoomSettingsScreen() {
   const { theme } = useTheme();
   const { colors } = theme;
   const styles = useMemo(() => getStyles(theme), [theme]);
-  const { zoomPercent, resetZoom, setZoomScale, zoomIn, zoomOut } = useZoom();
+  const {
+    isZoomMode,
+    zoomPercent,
+    enableZoomMode,
+    toggleZoomMode,
+    resetZoom,
+    setZoomScale,
+    zoomIn,
+    zoomOut,
+  } = useZoom();
 
   const handleResetZoom = () => {
     resetZoom();
@@ -40,6 +49,31 @@ export default function ZoomSettingsScreen() {
           </Text>
         </View>
 
+        {/* Zoom Mode Toggle Card */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Zoom Mode</Text>
+          <Text style={styles.cardDesc}>
+            Enable Zoom Mode to unlock two-finger pinch zoom (100%–300%), single-finger panning, and the top zoom control bar.
+          </Text>
+          <Pressable
+            style={({ pressed }) => [
+              styles.resetBtn,
+              { backgroundColor: isZoomMode ? "#2563EB" : colors.bg.card, borderWidth: 1.5, borderColor: isZoomMode ? "#1D4ED8" : colors.border.medium },
+              pressed && styles.btnPressed,
+            ]}
+            onPress={toggleZoomMode}
+          >
+            <MaterialIcons
+              name="zoom-in"
+              size={20}
+              color={isZoomMode ? "#FFFFFF" : colors.text.primary}
+            />
+            <Text style={[styles.resetBtnText, !isZoomMode && { color: colors.text.primary }]}>
+              {isZoomMode ? "Zoom Mode: ON (Tap to Disable)" : "Zoom Mode: OFF (Tap to Enable)"}
+            </Text>
+          </Pressable>
+        </View>
+
         {/* Current Zoom Card */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Current Zoom Scale</Text>
@@ -47,7 +81,10 @@ export default function ZoomSettingsScreen() {
           <View style={styles.zoomGaugeRow}>
             <Pressable
               style={({ pressed }) => [styles.stepBtn, pressed && styles.btnPressed]}
-              onPress={zoomOut}
+              onPress={() => {
+                if (!isZoomMode) enableZoomMode();
+                zoomOut();
+              }}
             >
               <MaterialIcons name="zoom-out" size={24} color={colors.text.primary} />
             </Pressable>
@@ -57,15 +94,16 @@ export default function ZoomSettingsScreen() {
               <Text style={styles.zoomSubtitle}>
                 {zoomPercent === 100
                   ? "Standard (1.0x)"
-                  : zoomPercent < 100
-                  ? "Scaled Down"
                   : "Magnified"}
               </Text>
             </View>
 
             <Pressable
               style={({ pressed }) => [styles.stepBtn, pressed && styles.btnPressed]}
-              onPress={zoomIn}
+              onPress={() => {
+                if (!isZoomMode) enableZoomMode();
+                zoomIn();
+              }}
             >
               <MaterialIcons name="zoom-in" size={24} color={colors.text.primary} />
             </Pressable>
@@ -97,7 +135,10 @@ export default function ZoomSettingsScreen() {
                     active && styles.presetPillActive,
                     pressed && styles.btnPressed,
                   ]}
-                  onPress={() => setZoomScale(preset.value)}
+                  onPress={() => {
+                    if (!isZoomMode && preset.value > 1) enableZoomMode();
+                    setZoomScale(preset.value);
+                  }}
                 >
                   <Text
                     style={[
@@ -122,9 +163,9 @@ export default function ZoomSettingsScreen() {
               <MaterialIcons name="pinch" size={22} color={colors.accent.primary} />
             </View>
             <View style={styles.guideContent}>
-              <Text style={styles.guideTitle}>Two-Finger Pinch</Text>
+              <Text style={styles.guideTitle}>Two-Finger Pinch (Zoom Mode ON)</Text>
               <Text style={styles.guideDesc}>
-                Pinch anywhere on the screen with two fingers to smoothly scale the app between 75% and 250%.
+                Tap the zoom button next to the company name to enable Zoom Mode, then pinch with two fingers to zoom smoothly between 100% and 300%.
               </Text>
             </View>
           </View>
@@ -134,21 +175,21 @@ export default function ZoomSettingsScreen() {
               <MaterialIcons name="open-with" size={22} color={colors.accent.warning} />
             </View>
             <View style={styles.guideContent}>
-              <Text style={styles.guideTitle}>Two-Finger Pan & Move</Text>
+              <Text style={styles.guideTitle}>Single-Finger Pan (Above 100%)</Text>
               <Text style={styles.guideDesc}>
-                Drag with two fingers in any direction (left, right, up, down) to move and navigate around the zoomed screen.
+                When zoomed above 100%, drag with one finger horizontally and vertically to explore the enlarged page without blank borders.
               </Text>
             </View>
           </View>
 
           <View style={styles.guideRow}>
             <View style={styles.guideIconWrapper}>
-              <MaterialIcons name="touch-app" size={22} color={colors.accent.success} />
+              <MaterialIcons name="close" size={22} color={colors.accent.success} />
             </View>
             <View style={styles.guideContent}>
-              <Text style={styles.guideTitle}>Double Tap to Reset</Text>
+              <Text style={styles.guideTitle}>Exit & Auto-Reset</Text>
               <Text style={styles.guideDesc}>
-                Double tap anywhere on the screen to reset zoom scale and position back to center at 100%.
+                Tap the zoom toggle again or press X in the zoom control bar to disable Zoom Mode and return to 100%. Navigating to another screen also resets Zoom Mode automatically.
               </Text>
             </View>
           </View>
@@ -158,9 +199,9 @@ export default function ZoomSettingsScreen() {
               <MaterialIcons name="save" size={22} color={colors.accent.info} />
             </View>
             <View style={styles.guideContent}>
-              <Text style={styles.guideTitle}>App Launch Normalization</Text>
+              <Text style={styles.guideTitle}>Fixed Header & Navigation</Text>
               <Text style={styles.guideDesc}>
-                Whenever the app is closed and opened again, the screen scale automatically normalizes back to 100% default scale.
+                Only the main page content zooms. The header, zoom controls, and bottom navigation bar always stay fixed at their original size.
               </Text>
             </View>
           </View>

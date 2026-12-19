@@ -9,7 +9,89 @@ import { CustomerShareData } from '../types/sharing';
 export function formatSharePaymentMethod(method?: string | null, fallback: string = 'Cash'): string {
   const raw = String(method || fallback).trim();
   if (!raw) return fallback;
+  if (raw.includes('+')) {
+    return raw
+      .split('+')
+      .map((part) => {
+        const trimmed = part.trim();
+        return trimmed.toLowerCase() === 'other' ? 'UPI' : trimmed;
+      })
+      .filter(Boolean)
+      .join(' + ');
+  }
   return raw.toLowerCase() === 'other' ? 'UPI' : raw;
+}
+
+/**
+ * Resolves paymentMethod and optional paymentSplits for a customer order or payment entry.
+ */
+export function resolveOrderPaymentDetails(
+  orig: any,
+  linkedPayments: any[] = []
+): { paymentMethod?: string; paymentSplits?: { method: string; amount: number }[] } {
+  if (Array.isArray(orig?.paymentSplits) && orig.paymentSplits.length > 0) {
+    const normalizedSplits = orig.paymentSplits
+      .map((s: any) => ({
+        method: formatSharePaymentMethod(s?.method, 'Cash'),
+        amount: roundCurrency(Number(s?.amount || 0)),
+      }))
+      .filter((s: { method: string; amount: number }) => s.amount > 0);
+    if (normalizedSplits.length > 1) {
+      return {
+        paymentMethod: normalizedSplits.map((s: { method: string }) => s.method).join(' + '),
+        paymentSplits: normalizedSplits,
+      };
+    }
+    if (normalizedSplits.length === 1) {
+      return { paymentMethod: normalizedSplits[0].method };
+    }
+  }
+
+  if (linkedPayments.length > 0) {
+    const byMethod = new Map<string, number>();
+    linkedPayments.forEach((p: any) => {
+      const m = formatSharePaymentMethod(p?.paymentMethod || p?.paymentMode || p?.paymentType, 'Cash');
+      const amt = roundCurrency(Number(p?.amountReceived ?? p?.amount ?? 0));
+      if (amt > 0) {
+        byMethod.set(m, roundCurrency((byMethod.get(m) || 0) + amt));
+      }
+    });
+    if (byMethod.size > 1) {
+      const splits = Array.from(byMethod.entries()).map(([method, amount]) => ({ method, amount }));
+      return {
+        paymentMethod: splits.map((s) => s.method).join(' + '),
+        paymentSplits: splits,
+      };
+    }
+    if (byMethod.size === 1) {
+      const [onlyMethod] = Array.from(byMethod.keys());
+      return { paymentMethod: onlyMethod };
+    }
+  }
+
+  const rawMethod = orig?.paymentMethod || orig?.paymentMode || orig?.paymentType;
+  if (rawMethod) {
+    return { paymentMethod: formatSharePaymentMethod(rawMethod, 'Cash') };
+  }
+  return {};
+}
+
+/**
+ * Formats a ledger entry's payment method (single or split) for display in statement Particulars.
+ */
+export function formatLedgerPaymentMethodDisplay(item: any): string {
+  if (Array.isArray(item?.paymentSplits) && item.paymentSplits.length > 1) {
+    return item.paymentSplits
+      .map(
+        (s: any) =>
+          `${formatSharePaymentMethod(s?.method, 'Cash')} (₹${Number(s?.amount || 0).toLocaleString('en-IN')})`
+      )
+      .join(' + ');
+  }
+  if (item?.paymentMethod) {
+    return formatSharePaymentMethod(item.paymentMethod, 'Cash');
+  }
+  return '';
 }
 
 /**
@@ -417,6 +499,14 @@ export function buildCustomerShareData(
       );
       const rawPaid = roundCurrency(basePaid + discAmt);
       const rawAmount = roundCurrency(l.orderAmount || (l.type === 'order' ? l.amount : 0) || 0);
+      const linkedOrderPayments =
+        l.type === 'order' && orig?.id
+          ? customerPayments.filter((p: any) => p.orderId === orig.id)
+          : [];
+      const resolvedPayDetails =
+        rawPaid > 0 || l.type === 'payment'
+          ? resolveOrderPaymentDetails(orig, linkedOrderPayments)
+          : {};
 
       return {
         id: l.id || String(Math.random()),
@@ -440,6 +530,7 @@ export function buildCustomerShareData(
         taxAmount: orig.taxAmount,
         discountAmount: discAmt,
         paymentReceived: basePaid,
+        ...resolvedPayDetails,
       };
     }),
   };

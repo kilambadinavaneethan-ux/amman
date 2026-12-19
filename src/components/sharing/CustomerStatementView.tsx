@@ -5,7 +5,11 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { UnscaledTextContext } from '../../context/ThemeContext';
 import { CustomerShareData, ShareSettings, InvoiceTemplate, formatCustomerPhonesDisplay } from '../../types/sharing';
 import { getInvoiceLabels } from '../../utils/invoiceLocalization';
-import { formatCustomerAddressWithIcon, getPaymentDiscountBreakdown } from '../../utils/customerStatementHelper';
+import {
+  formatCustomerAddressWithIcon,
+  formatLedgerPaymentMethodDisplay,
+  getPaymentDiscountBreakdown,
+} from '../../utils/customerStatementHelper';
 
 interface CustomerStatementViewProps {
   data: CustomerShareData;
@@ -472,6 +476,12 @@ const CustomerStatementViewComponent: React.ForwardRefRenderFunction<any, Custom
                             </Text>
                           ) : null}
                         </View>
+                      ) : null}
+
+                      {!isPayment && creditAmount > 0 && formatLedgerPaymentMethodDisplay(item) ? (
+                        <Text style={{ fontSize: 8.5, color: '#059669', fontWeight: '700', marginTop: 2 }}>
+                          💳 Payment: {formatLedgerPaymentMethodDisplay(item)}
+                        </Text>
                       ) : null}
                     </View>
 

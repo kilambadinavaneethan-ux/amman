@@ -623,7 +623,9 @@ function RawMaterialDetailsScreen() {
   const handleOpenConsumption = () => {
     setEditingLog(null);
     setTxDate(new Date());
-    const lastConsumption = (materialLogs || []).find((l) => l.type === "consumption");
+    const lastConsumption = (materialLogs || []).find(
+      (l) => l.type === "consumption" && Number(l.quantity || 0) > 0,
+    );
     if (lastConsumption && lastConsumption.quantity !== undefined && lastConsumption.quantity !== null) {
       setTxQty(String(lastConsumption.quantity));
     } else {
@@ -1567,7 +1569,9 @@ function RawMaterialDetailsScreen() {
             <MaterialIcons name="warning" size={40} color="#e11d48" style={{ marginBottom: 12 }} />
             <Text style={styles.modalTitle}>Delete Log Entry?</Text>
             <Text style={styles.modalDesc}>
-              This will remove the transaction record and roll back the stock adjustment (reverse stock count effect).
+              {logs.find((l) => l.id === activeLogId)?.attendanceId
+                ? "This consumption log is linked to a worker attendance entry. Deleting it will automatically mark that worker attendance as Absent and roll back worker wages, attendance days, finished product stock, and raw material stock."
+                : "This will remove the transaction record and roll back the stock adjustment (reverse stock count effect)."}
             </Text>
             <View style={styles.modalActions}>
               <Pressable

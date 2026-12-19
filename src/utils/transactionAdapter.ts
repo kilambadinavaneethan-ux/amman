@@ -200,7 +200,12 @@ export function adaptToTransactionData(
                             : 0)))))
     ),
     paymentStatus,
-    paymentMethod: rawItem.paymentMethod || 'Cash',
+    paymentMethod:
+      Array.isArray(rawItem.paymentSplits) && rawItem.paymentSplits.length > 1
+        ? rawItem.paymentSplits
+            .map((s: any) => `${s.method} (₹${Number(s.amount || 0).toLocaleString('en-IN')})`)
+            .join(' + ')
+        : rawItem.paymentMethod || 'Cash',
     notes: rawItem.notes || rawItem.description || rawItem.remarks || '',
     company: companyDetails,
   };

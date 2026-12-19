@@ -642,6 +642,9 @@ export function OrderProvider({ children }: { children: ReactNode }) {
           paymentMethod: paymentMethod || paymentMode || paymentType || "Cash",
           paymentMode: paymentMode || paymentMethod || paymentType || "Cash",
           paymentType: paymentType || paymentMethod || paymentMode || "Cash",
+          ...(Array.isArray(orderData.paymentSplits) && orderData.paymentSplits.length > 0
+            ? { paymentSplits: orderData.paymentSplits }
+            : {}),
           balanceDue: roundCurrency(Number(balanceDue || 0)),
           previousBalance: roundCurrency(Number(orderData.previousBalance || 0)),
           status: deliveryPartnerId ? "in-transit" : "pending",

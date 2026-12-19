@@ -10,7 +10,7 @@ import {
     where,
 } from "firebase/firestore";
 import { getDocsOfflineSafe } from "../../../src/utils/offlineHelpers";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
     ActivityIndicator,
     KeyboardAvoidingView,
@@ -45,7 +45,7 @@ function AutomationManagementScreen() {
   const { insets, kavBehavior, scrollBottomPadding } = useResponsive();
   const styles = useMemo(() => getStyles(theme), [theme]);
   const router = useRouter();
-  const { workers, bulkLogAttendance, todayAttendance } =
+  const { workers, bulkLogAttendance } =
     useContext(WorkerContext);
 
   const [loading, setLoading] = useState(true);
@@ -84,6 +84,7 @@ function AutomationManagementScreen() {
   const [simulationModalVisible, setSimulationModalVisible] = useState(false);
   const [simulationResult, setSimulationResult] = useState(null);
   const [simulating, setSimulating] = useState(false);
+  const simulatingRef = useRef(false);
 
   // Custom Calendar modal
   const [calendarVisible, setCalendarVisible] = useState(false);
@@ -392,128 +393,148 @@ function AutomationManagementScreen() {
 
   // Run Test Simulation
   const handleRunSimulation = async () => {
+    if (simulatingRef.current) return;
     if (selectedWorkers.length === 0) {
       alert("Please select at least one worker for automatic attendance.");
       return;
     }
 
+    simulatingRef.current = true;
     setSimulating(true);
     setSimulationModalVisible(true);
     setSimulationResult(null);
 
-    // Auto-save settings in database before running the simulation to stay in sync
     try {
-      const docRef = doc(db, "automations", "attendance_scheduler");
-      await setDoc(
-        docRef,
-        {
-          enabled: autoAttendance,
-          scheduleType,
-          oneTimeDate,
-          repeatDays,
-          startDate,
-          endDate,
-          triggerTime,
-          defaultStatus,
-          saveAttendance,
-          workerIds: selectedWorkers,
-          defaultProductionQty,
-          userId: "default_user",
-        },
-        { merge: true },
-      );
-    } catch (e) {
-      console.error("Failed to auto-save scheduler configs before run", e);
-    }
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      const todayEnd = new Date();
+      todayEnd.setHours(23, 59, 59, 999);
+      const todayStr = getTodayDateString();
 
-    // Short timeout to show visual progress/loader micro-animation
-    setTimeout(async () => {
-      try {
-        let workersLogged = 0;
-        let workersSkipped = 0;
-        const entries = [];
+      // Fetch fresh attendance from Firestore instead of relying on a stale React closure
+      const attSnap = await getDocsOfflineSafe(collection(db, "workerAttendance"));
+      const markedWorkerIdsToday = new Set();
+      attSnap.docs.forEach((d) => {
+        const data = d.data();
+        const rawDate = data.createdAt ?? data.date;
+        if (!rawDate || !data.workerId) return;
+        const dt = normalizeDateValue(rawDate);
+        if (dt >= todayStart && dt <= todayEnd) {
+          markedWorkerIdsToday.add(String(data.workerId));
+        }
+      });
 
-        for (const workerId of selectedWorkers) {
-          const workerObj = workers.find((w) => w.id === workerId);
-          if (!workerObj) continue;
+      const uniqueWorkerIds = Array.from(new Set(selectedWorkers.map(String)));
+      let workersSkipped = 0;
+      const entries = [];
 
-          // Check if today's attendance doc already exists for this worker
-          const alreadyLogged = todayAttendance.find(
-            (a) => a.workerId === workerId,
-          );
-          if (alreadyLogged) {
-            workersSkipped++;
-            continue;
-          }
+      for (const workerId of uniqueWorkerIds) {
+        const workerObj = workers.find((w) => String(w.id) === workerId);
+        if (!workerObj) continue;
 
-          entries.push({
-            workerId,
-            status: defaultStatus,
-            overtimeHours: 0,
-            piecesProduced:
-              defaultStatus === "present"
-                ? defaultProductionQty
-                : defaultStatus === "half-day"
-                  ? Number((defaultProductionQty / 2).toFixed(2))
-                  : 0,
-            notes: "Created automatically by Attendance Scheduler",
-            workerType: workerObj.workerType || "regular",
-            createdAutomatically: true,
-          });
-          workersLogged++;
+        if (markedWorkerIdsToday.has(workerId)) {
+          workersSkipped++;
+          continue;
         }
 
-        // Call bulk log context method if saveAttendance is enabled and there are records to save
-        if (saveAttendance && entries.length > 0) {
-          await bulkLogAttendance(entries);
-        }
-
-        // Add history log in Firestore
-        const logData = {
-          userId: "default_user",
-          date: getTodayDateString(),
-          time: triggerTime,
-          workerCount: workersLogged,
-          skippedCount: workersSkipped,
-          defaultStatus: defaultStatus,
-          statusText: saveAttendance ? "Completed" : "Draft Saved",
-          createdAt: new Date(),
-        };
-
-        const docRef = await addDoc(
-          collection(db, "automation_attendance_logs"),
-          logData,
-        );
-
-        // Add locally to list
-        const localLog = { id: docRef.id, ...logData, createdAt: new Date() };
-        setLogs((prev) => {
-          const nextLogs = [localLog, ...prev];
-          return Array.from(
-            nextLogs
-              .reduce((map, item) => {
-                const key =
-                  item.id ||
-                  `${item.date}-${item.time}-${item.createdAt.getTime()}`;
-                if (!map.has(key)) map.set(key, item);
-                return map;
-              }, new Map())
-              .values(),
-          );
+        entries.push({
+          workerId,
+          status: defaultStatus,
+          overtimeHours: 0,
+          piecesProduced:
+            defaultStatus === "present"
+              ? defaultProductionQty
+              : defaultStatus === "half-day"
+                ? Number((defaultProductionQty / 2).toFixed(2))
+                : 0,
+          notes: "Created automatically by Attendance Scheduler",
+          workerType: workerObj.workerType || "regular",
+          createdAutomatically: true,
         });
-
-        setSimulationResult({
-          logged: workersLogged,
-          skipped: workersSkipped,
-          status: saveAttendance ? "Completed" : "Draft Mode (Not Saved)",
-        });
-      } catch (err) {
-        console.error(err);
-        alert("An error occurred during attendance simulation.");
-      } finally {
-        setSimulating(false);
       }
-    }, 1800);
+
+      let workersLogged = entries.length;
+      let statusLabel = saveAttendance ? "Completed" : "Draft Mode (Not Saved)";
+
+      // Save entries before updating the scheduler doc so the live scheduler does not race
+      if (saveAttendance && entries.length > 0) {
+        const bulkResult = await bulkLogAttendance(entries);
+        if (!Array.isArray(bulkResult)) {
+          alert(
+            bulkResult?.message ||
+              "Failed to save attendance during simulation. Please check stock and try again.",
+          );
+          setSimulationModalVisible(false);
+          return;
+        }
+        workersLogged = bulkResult.length;
+        workersSkipped += Math.max(0, entries.length - workersLogged);
+      }
+
+      // Sync scheduler config after saving attendance (and mark today as run when saved)
+      const schedulerPayload = {
+        enabled: autoAttendance,
+        scheduleType,
+        oneTimeDate,
+        repeatDays,
+        startDate,
+        endDate,
+        triggerTime,
+        defaultStatus,
+        saveAttendance,
+        workerIds: uniqueWorkerIds,
+        defaultProductionQty,
+        userId: "default_user",
+        ...(saveAttendance ? { lastRunDate: todayStr, lastRunTime: triggerTime } : {}),
+      };
+      await setDoc(doc(db, "automations", "attendance_scheduler"), schedulerPayload, {
+        merge: true,
+      });
+
+      const logData = {
+        userId: "default_user",
+        date: todayStr,
+        time: triggerTime,
+        workerCount: workersLogged,
+        skippedCount: workersSkipped,
+        defaultStatus: defaultStatus,
+        statusText: saveAttendance ? "Completed" : "Draft Saved",
+        createdAt: new Date(),
+      };
+
+      const logDocRef = await addDoc(
+        collection(db, "automation_attendance_logs"),
+        logData,
+      );
+
+      const localLog = { id: logDocRef.id, ...logData, createdAt: new Date() };
+      setLogs((prev) => {
+        const nextLogs = [localLog, ...prev];
+        return Array.from(
+          nextLogs
+            .reduce((map, item) => {
+              const key =
+                item.id ||
+                `${item.date}-${item.time}-${item.createdAt.getTime()}`;
+              if (!map.has(key)) map.set(key, item);
+              return map;
+            }, new Map())
+            .values(),
+        );
+      });
+
+      setSimulationResult({
+        logged: workersLogged,
+        skipped: workersSkipped,
+        status: statusLabel,
+      });
+    } catch (err) {
+      console.error(err);
+      alert("An error occurred during attendance simulation.");
+    } finally {
+      simulatingRef.current = false;
+      setSimulating(false);
+    }
   };
 
   const handleOpenCalendar = (target) => {
@@ -1028,9 +1049,10 @@ function AutomationManagementScreen() {
                   <Pressable
                     style={({ pressed }) => [
                       styles.simulationBtn,
-                      pressed && { opacity: 0.85 },
+                      (pressed || simulating) && { opacity: 0.7 },
                     ]}
                     onPress={handleRunSimulation}
+                    disabled={simulating}
                   >
                     <MaterialIcons
                       name="play-circle-outline"

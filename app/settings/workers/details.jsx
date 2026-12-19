@@ -1,7 +1,7 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { collection, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -52,6 +52,14 @@ const formatStmtBalSuffix = (val) => {
   const num = Number(val || 0);
   if (Math.abs(num) < 0.01) return "Settled";
   return num > 0 ? "Due" : "Adv";
+};
+
+const formatLocalDateString = (dateObj) => {
+  const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
 };
 
 function WorkerDetails() {
@@ -556,6 +564,7 @@ function WorkerDetails() {
   const [attPieces, setAttPieces] = useState("");
   const [attNotes, setAttNotes] = useState("");
   const [attSaving, setAttSaving] = useState(false);
+  const attSavingRef = useRef(false);
 
   // Financial Summary Details modals
   const [showEarnedDetailsModal, setShowEarnedDetailsModal] = useState(false);
@@ -625,11 +634,14 @@ function WorkerDetails() {
           status: editAttStatus,
           hoursWorked: parseFloat(editAttHours) || 0,
           overtimeHours: parseFloat(editAttOvertime) || 0,
-          piecesProduced: worker.billingSystem === "Piece-Rate" ? parseFloat(editAttPieces) || 0 : 0,
+          piecesProduced:
+            editAttStatus !== "absent" && worker.billingSystem === "Piece-Rate"
+              ? parseFloat(editAttPieces) || 0
+              : 0,
           pieceRate: !isNaN(parsedRate) && parsedRate >= 0 ? parsedRate : undefined,
           rate: !isNaN(parsedRate) && parsedRate >= 0 ? parsedRate : undefined,
           notes: editAttNotes.trim(),
-          date: editLogDate.toISOString().split("T")[0],
+          date: formatLocalDateString(editLogDate),
         };
         const success = await editAttendance(selectedLog.id, updatedData, selectedLog);
         if (success) {
@@ -1062,9 +1074,9 @@ function WorkerDetails() {
     };
   }, [id, workers]);
 
-  // Self-heal Firestore worker totals if they drift
+  // Self-heal Firestore worker totals if they drift (only when viewing all-time totals)
   useEffect(() => {
-    if (!worker || loadingLogs) return;
+    if (!worker || loadingLogs || dateFilter !== "all") return;
     const curEarned = Number(worker.totalWages || 0);
     const curPaid = Number(worker.totalPaid || 0);
     const curPending = worker.totalPending !== undefined ? Number(worker.totalPending) : (curEarned - curPaid);
@@ -1085,7 +1097,7 @@ function WorkerDetails() {
         console.log("Worker profile self-healing sync error:", err);
       }
     }
-  }, [worker, liveTotalWages, liveTotalPaid, liveNetPending, loadingLogs]);
+  }, [worker, liveTotalWages, liveTotalPaid, liveNetPending, loadingLogs, dateFilter]);
 
   const handleLogBonus = async () => {
     const amount = parseFloat(bonusAmount);
@@ -1145,27 +1157,33 @@ function WorkerDetails() {
   };
 
   const handleLogAttendance = async () => {
+    if (attSavingRef.current) return;
+    attSavingRef.current = true;
     setAttSaving(true);
-    const result = await logAttendance(id, {
-      status: attStatus,
-      hoursWorked: parseFloat(attHours) || 0,
-      overtimeHours: parseFloat(attOvertime) || 0,
-      piecesProduced:
-        worker.billingSystem === "Piece-Rate" ? parseFloat(attPieces) || 0 : 0,
-      notes: attNotes.trim(),
-      date: new Date().toISOString().split("T")[0],
-    });
-    setAttSaving(false);
-    if (result) {
-      setShowAttendanceModal(false);
-      setAttStatus("present");
-      setAttHours("8");
-      setAttOvertime("0");
-      setAttPieces("");
-      setAttNotes("");
-      Alert.alert("Success", "Attendance logged successfully.");
-    } else {
-      Alert.alert("Error", "Failed to log attendance.");
+    try {
+      const result = await logAttendance(id, {
+        status: attStatus,
+        hoursWorked: parseFloat(attHours) || 0,
+        overtimeHours: parseFloat(attOvertime) || 0,
+        piecesProduced:
+          worker.billingSystem === "Piece-Rate" ? parseFloat(attPieces) || 0 : 0,
+        notes: attNotes.trim(),
+        date: formatLocalDateString(new Date()),
+      });
+      if (result) {
+        setShowAttendanceModal(false);
+        setAttStatus("present");
+        setAttHours("8");
+        setAttOvertime("0");
+        setAttPieces("");
+        setAttNotes("");
+        Alert.alert("Success", "Attendance logged successfully.");
+      } else {
+        Alert.alert("Error", "Failed to log attendance.");
+      }
+    } finally {
+      attSavingRef.current = false;
+      setAttSaving(false);
     }
   };
 
